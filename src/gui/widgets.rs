@@ -7,13 +7,41 @@ use super::theme;
 
 pub const FIELD_WIDTH: f32 = 78.0;
 pub const FIELD_HEIGHT: f32 = 20.0;
+pub const STEP_BUTTON_SIZE: f32 = 18.0;
 const FIELD_PADDING: f32 = 3.0;
 /// Fixed width for the unit label inside a numeric field. Reserving the same
 /// slot for `CPS`, `MS`, `%`, `X` and `Y` keeps every field box and slider end
 /// aligned instead of shifting with the suffix width.
 const SUFFIX_SLOT: f32 = 20.0;
 const INPUT_GAP: f32 = 3.0;
-const INPUT_WIDTH: f32 = FIELD_WIDTH + INPUT_GAP + SUFFIX_SLOT;
+
+/// Widths of a numeric field. The compact variant keeps the value and unit
+/// readable but frees enough room for the step buttons in the narrow Simple
+/// layout.
+#[derive(Clone, Copy)]
+struct FieldMetrics {
+    value: f32,
+    gap: f32,
+    suffix: f32,
+}
+
+const STANDARD_FIELD: FieldMetrics = FieldMetrics {
+    value: FIELD_WIDTH,
+    gap: INPUT_GAP,
+    suffix: SUFFIX_SLOT,
+};
+
+const COMPACT_FIELD: FieldMetrics = FieldMetrics {
+    value: 52.0,
+    gap: 2.0,
+    suffix: 16.0,
+};
+
+impl FieldMetrics {
+    fn width(self) -> f32 {
+        self.value + self.gap + self.suffix
+    }
+}
 
 /// A small pin that toggles the always-on-top window level.
 pub fn pin_button(ui: &mut Ui, active: bool) -> Response {
@@ -59,6 +87,63 @@ pub fn pin_button(ui: &mut Ui, active: bool) -> Response {
     painter.line_segment(
         [center + vec2(0.0, 2.0), center + vec2(0.0, 7.0)],
         Stroke::new(1.4_f32, color),
+    );
+
+    response
+}
+
+/// A compact `-` / `+` button used around sliders. Disabled buttons keep their
+/// slot so the track never jumps when a value reaches a range boundary.
+pub fn step_button(ui: &mut Ui, glyph: &str, enabled: bool) -> Response {
+    let enabled = enabled && ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::splat(STEP_BUTTON_SIZE),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let response = if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    };
+
+    let hot = enabled && response.hovered();
+    let (fill, stroke, color) = if !enabled {
+        (
+            theme::alpha(theme::field(), 130),
+            theme::line(),
+            theme::dim(),
+        )
+    } else if hot {
+        (
+            theme::alpha(theme::accent(), 18),
+            theme::alpha(theme::accent(), 180),
+            theme::text(),
+        )
+    } else {
+        (theme::field(), theme::line(), theme::muted())
+    };
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(6);
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let galley = painter.layout_no_wrap(glyph.to_owned(), theme::mono_medium(12.0), color);
+    painter.galley(
+        pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        color,
     );
 
     response
@@ -421,10 +506,16 @@ fn paint_field_border(ui: &Ui, rect: Rect, hovered: bool, focused: bool) {
 /// reserve enough space without clipping the field. The suffix slot is fixed,
 /// which is what makes all slider tracks and field boxes line up.
 pub fn numeric_row_width() -> f32 {
-    INPUT_WIDTH
+    STANDARD_FIELD.width()
 }
 
-fn configure_field_child(ui: &mut Ui, rect: Rect) -> Ui {
+/// Width of the compact field used by the Simple layout, where the row must
+/// also fit the two step buttons.
+pub fn compact_numeric_row_width() -> f32 {
+    COMPACT_FIELD.width()
+}
+
+fn configure_field_child(ui: &mut Ui, rect: Rect, value_width: f32) -> Ui {
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -433,7 +524,7 @@ fn configure_field_child(ui: &mut Ui, rect: Rect) -> Ui {
     child.style_mut().override_text_style = Some(TextStyle::Monospace);
     child.style_mut().override_font_id = Some(theme::mono_medium(11.5));
     child.spacing_mut().interact_size =
-        Vec2::new(FIELD_WIDTH - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0);
+        Vec2::new(value_width - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0);
     child.spacing_mut().button_padding = Vec2::new(FIELD_PADDING, 1.0);
     child.visuals_mut().extreme_bg_color = if theme::glass() {
         Color32::TRANSPARENT
@@ -449,17 +540,23 @@ fn configure_field_child(ui: &mut Ui, rect: Rect) -> Ui {
     child
 }
 
-fn add_field(ui: &mut Ui, suffix: &str, value: impl egui::widgets::Widget) -> bool {
+fn add_field(
+    ui: &mut Ui,
+    suffix: &str,
+    value: impl egui::widgets::Widget,
+    metrics: FieldMetrics,
+) -> bool {
     // One rectangle for the whole input: value on the left, unit on the right.
     // Its width never depends on the suffix, so every row shares the same
     // right edge as the segmented controls.
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(INPUT_WIDTH, FIELD_HEIGHT), Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(metrics.width(), FIELD_HEIGHT), Sense::hover());
     paint_field_fill(ui, rect);
 
-    let value_rect = Rect::from_min_size(rect.min, Vec2::new(FIELD_WIDTH, rect.height()));
-    let mut child = configure_field_child(ui, value_rect);
+    let value_rect = Rect::from_min_size(rect.min, Vec2::new(metrics.value, rect.height()));
+    let mut child = configure_field_child(ui, value_rect, metrics.value);
     let response = child.add_sized(
-        Vec2::new(FIELD_WIDTH - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0),
+        Vec2::new(metrics.value - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0),
         value,
     );
 
@@ -468,7 +565,7 @@ fn add_field(ui: &mut Ui, suffix: &str, value: impl egui::widgets::Widget) -> bo
             .layout_no_wrap(suffix.to_owned(), theme::mono_medium(8.5), theme::dim());
     ui.painter().galley(
         pos2(
-            rect.right() - INPUT_GAP - galley.size().x,
+            rect.right() - metrics.gap - galley.size().x,
             rect.center().y - galley.size().y * 0.5,
         ),
         galley,
@@ -497,6 +594,27 @@ pub fn numeric_field(
             .range(range)
             .speed(speed)
             .max_decimals(decimals),
+        STANDARD_FIELD,
+    )
+}
+
+/// Same numeric field as [`numeric_field`], narrowed for the Simple layout.
+pub fn numeric_field_compact(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    speed: f64,
+    decimals: usize,
+    suffix: &str,
+) -> bool {
+    add_field(
+        ui,
+        suffix,
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(speed)
+            .max_decimals(decimals),
+        COMPACT_FIELD,
     )
 }
 
@@ -553,6 +671,7 @@ pub fn integer_field(
             .range(range)
             .speed(speed)
             .max_decimals(0),
+        STANDARD_FIELD,
     )
 }
 
@@ -562,6 +681,7 @@ pub fn coordinate_field(ui: &mut Ui, value: &mut i32, suffix: &str) -> bool {
         ui,
         suffix,
         egui::DragValue::new(value).speed(1.0).max_decimals(0),
+        STANDARD_FIELD,
     )
 }
 

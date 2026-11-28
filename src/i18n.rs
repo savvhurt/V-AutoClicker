@@ -409,6 +409,14 @@ define_strings! {
         "AVANZADO",
         "AVANÇADO"
     ],
+    HintLayout: [
+        "Switch between the compact and full interface",
+        "Переключить компактный и полный интерфейс",
+        "Zwischen kompakter und vollständiger Oberfläche wechseln",
+        "Basculer entre l'interface compacte et complète",
+        "Cambiar entre la interfaz compacta y completa",
+        "Alternar entre a interface compacta e completa"
+    ],
     RowSpeed: ["Speed", "Скорость", "Geschwindigkeit", "Vitesse", "Velocidad", "Velocidade"],
     HintSpeed: [
         "Clicks per second",

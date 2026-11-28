@@ -30,15 +30,15 @@ const START_GUARD: Duration = Duration::from_millis(1500);
 const CONTENT_WIDTH: f32 = 424.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
-const WINDOW_SIZE: [f32; 2] = [460.0, 560.0];
+const WINDOW_SIZE: [f32; 2] = [460.0, 540.0];
 #[cfg(not(windows))]
-const WINDOW_SIZE: [f32; 2] = [460.0, 600.0];
+const WINDOW_SIZE: [f32; 2] = [460.0, 580.0];
 #[cfg(windows)]
 const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 480.0];
 #[cfg(not(windows))]
 const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 520.0];
-const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 260.0];
-const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 250.0];
+const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 236.0];
+const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 226.0];
 const LABEL_WIDTH: f32 = 124.0;
 const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
@@ -1583,26 +1583,37 @@ impl GuiApp {
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let toggle = if self.simple_mode {
-                    Key::ModeAdvanced
-                } else {
-                    Key::ModeSimple
-                };
-                if widgets::text_button(ui, self.t(toggle), theme::muted(), theme::accent())
-                    .clicked()
-                {
-                    toggle_mode = true;
-                }
-
                 if always_on_top_supported() {
-                    ui.add_space(4.0);
                     if widgets::pin_button(ui, self.always_on_top)
                         .on_hover_text(self.t(Key::RowAlwaysOnTop))
                         .clicked()
                     {
                         toggle_pin = true;
                     }
+                    ui.add_space(4.0);
                 }
+
+                let mut simple = self.simple_mode;
+                let switch = ui.allocate_ui_with_layout(
+                    Vec2::new(156.0, 24.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_width(156.0);
+                        widgets::segmented(
+                            ui,
+                            "layout_switch",
+                            &mut simple,
+                            &[
+                                (true, self.t(Key::ModeSimple)),
+                                (false, self.t(Key::ModeAdvanced)),
+                            ],
+                        )
+                    },
+                );
+                if switch.inner {
+                    toggle_mode = true;
+                }
+                switch.response.on_hover_text(self.t(Key::HintLayout));
             });
         });
 
@@ -1622,12 +1633,8 @@ impl GuiApp {
             self.draw_hero(ui);
         });
 
-        // The compact window keeps only notices that need attention; the idle
-        // "ready" strip would push the controls card out of 380x260.
-        if self.simple_notice_visible() {
-            ui.add_space(6.0);
-            self.draw_notice(ui);
-        }
+        // Notices are folded into the hero subtitle in Simple mode so the
+        // controls always fit inside the compact 380x236 window.
         ui.add_space(8.0);
 
         theme::card_show(ui, |ui| {
@@ -1651,7 +1658,7 @@ impl GuiApp {
 
             theme::rule(ui);
             changed |= if draft.mode == ClickMode::Random {
-                compact_slider_row(
+                compact_slider_row_simple(
                     ui,
                     self.t(Key::RowRandomInterval),
                     self.t(Key::HintRandomInterval),
@@ -1665,7 +1672,7 @@ impl GuiApp {
                     },
                 )
             } else {
-                compact_slider_row(
+                compact_slider_row_simple(
                     ui,
                     self.t(Key::RowSpeed),
                     self.t(Key::HintSpeed),
@@ -1705,6 +1712,15 @@ impl GuiApp {
     fn draw_hero(&mut self, ui: &mut Ui) {
         let active = self.online && self.enabled;
         let pending = self.pending_toggle.map(|(start, _)| start);
+        // The Simple window is too short for a separate notice card, so fold
+        // the notice into the hero subtitle instead of pushing the controls
+        // out of the window.
+        let notice = if self.simple_mode && self.simple_notice_visible() {
+            let (tone, label, text) = self.notice_data();
+            Some((tone, format!("{label} · {text}")))
+        } else {
+            None
+        };
 
         let (title, description) = if let Some(start) = pending {
             (
@@ -1768,10 +1784,19 @@ impl GuiApp {
             )
         };
 
+        let description_text = notice
+            .as_ref()
+            .map(|(_, text)| text.as_str())
+            .unwrap_or(description.as_str());
+        let description_color = notice
+            .as_ref()
+            .map(|(tone, _)| *tone)
+            .unwrap_or_else(theme::muted);
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let busy = pending.is_some() || self.start_guard.is_some();
-            let response = widgets::power_button(ui, active, busy, 60.0);
+            let response = widgets::power_button(ui, active, busy, 48.0);
             if response.clicked() && pending.is_none() {
                 if self.start_guard.is_some() {
                     self.cancel_start_guard();
@@ -1782,37 +1807,43 @@ impl GuiApp {
                 }
             }
 
-            ui.add_space(12.0);
+            ui.add_space(10.0);
             let width = ui.available_width();
             ui.allocate_ui_with_layout(
-                Vec2::new(width, 60.0),
+                Vec2::new(width, 48.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    ui.add_space(2.0);
+                    ui.add_space(1.0);
                     ui.label(
                         RichText::new(title)
-                            .font(theme::sans_semibold(19.0))
+                            .font(theme::sans_semibold(17.0))
                             .color(theme::text()),
                     );
 
                     ui.add_space(1.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(description)
-                                .font(theme::sans(10.5))
-                                .color(theme::muted()),
-                        )
-                        .wrap(),
+                    let label = egui::Label::new(
+                        RichText::new(description_text)
+                            .font(theme::sans(10.0))
+                            .color(description_color),
                     );
+                    let label = if notice.is_some() {
+                        label.truncate()
+                    } else {
+                        label.wrap()
+                    };
+                    let response = ui.add(label);
+                    if let Some((_, text)) = &notice {
+                        response.on_hover_text(text);
+                    }
                 },
             );
         });
     }
 
     fn draw_metrics(&self, ui: &mut Ui) {
-        ui.add_space(2.0);
+        ui.add_space(1.0);
         theme::rule(ui);
-        ui.add_space(4.0);
+        ui.add_space(3.0);
         ui.columns(2, |columns| {
             metric(
                 &mut columns[0],
@@ -3740,12 +3771,41 @@ fn row_label_bare(ui: &mut Ui, title: &str, height: f32) -> egui::Response {
     response
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldStyle {
+    Standard,
+    Compact,
+}
+
 fn compact_slider_row(
     ui: &mut Ui,
     title: &str,
     hint: &str,
     value: &mut f64,
     spec: SliderSpec<'_>,
+) -> bool {
+    compact_slider_row_style(ui, title, hint, value, spec, FieldStyle::Standard)
+}
+
+/// Slider row with the narrower field used by the Simple layout, leaving room
+/// for the step buttons without shrinking the track to a few pixels.
+fn compact_slider_row_simple(
+    ui: &mut Ui,
+    title: &str,
+    hint: &str,
+    value: &mut f64,
+    spec: SliderSpec<'_>,
+) -> bool {
+    compact_slider_row_style(ui, title, hint, value, spec, FieldStyle::Compact)
+}
+
+fn compact_slider_row_style(
+    ui: &mut Ui,
+    title: &str,
+    hint: &str,
+    value: &mut f64,
+    spec: SliderSpec<'_>,
+    style: FieldStyle,
 ) -> bool {
     let mut changed = false;
 
@@ -3756,8 +3816,31 @@ fn compact_slider_row(
         let _ = row_label_bare(ui, title, 20.0);
         ui.add_space(6.0);
 
-        let field_width = widgets::numeric_row_width();
-        let slider_width = (ui.available_width() - field_width - 6.0).max(60.0);
+        let field_width = match style {
+            FieldStyle::Standard => widgets::numeric_row_width(),
+            FieldStyle::Compact => widgets::compact_numeric_row_width(),
+        };
+        let step_width = widgets::STEP_BUTTON_SIZE;
+        let step_gap = 3.0;
+        let steps_width = 2.0 * step_width + 2.0 * step_gap;
+        // Keep at least a usable track; on extremely tight rows the buttons
+        // are dropped instead of squeezing the slider into a dot.
+        let available = ui.available_width();
+        let with_steps = available - field_width - 6.0 - steps_width >= 50.0;
+        let controls_width = if with_steps { steps_width } else { 0.0 };
+        let slider_width = (available - field_width - 6.0 - controls_width).max(60.0);
+
+        if with_steps {
+            let can_decrease = *value > *spec.range.start();
+            if widgets::step_button(ui, "-", can_decrease)
+                .on_hover_text("-1")
+                .clicked()
+            {
+                changed |= nudge(value, -1.0, &spec.range, spec.decimals);
+            }
+            ui.add_space(step_gap);
+        }
+
         ui.allocate_ui_with_layout(
             Vec2::new(slider_width, 20.0),
             Layout::left_to_right(Align::Center),
@@ -3773,22 +3856,61 @@ fn compact_slider_row(
                 .changed();
             },
         );
+
+        if with_steps {
+            ui.add_space(step_gap);
+            let can_increase = *value < *spec.range.end();
+            if widgets::step_button(ui, "+", can_increase)
+                .on_hover_text("+1")
+                .clicked()
+            {
+                changed |= nudge(value, 1.0, &spec.range, spec.decimals);
+            }
+        }
         ui.add_space(6.0);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            changed |= widgets::numeric_field(
-                ui,
-                value,
-                spec.range,
-                spec.step,
-                spec.decimals,
-                spec.suffix,
-            );
+            changed |= match style {
+                FieldStyle::Standard => widgets::numeric_field(
+                    ui,
+                    value,
+                    spec.range,
+                    spec.step,
+                    spec.decimals,
+                    spec.suffix,
+                ),
+                FieldStyle::Compact => widgets::numeric_field_compact(
+                    ui,
+                    value,
+                    spec.range,
+                    spec.step,
+                    spec.decimals,
+                    spec.suffix,
+                ),
+            };
         });
     });
     let _ = row.response.on_hover_text(hint);
 
     changed
+}
+
+/// Add exactly `delta` in display units, clamp to the range and snap to the
+/// row precision so repeated clicks never accumulate float noise.
+fn nudge(
+    value: &mut f64,
+    delta: f64,
+    range: &std::ops::RangeInclusive<f64>,
+    decimals: usize,
+) -> bool {
+    let scale = 10f64.powi(decimals as i32);
+    let next = ((*value + delta).clamp(*range.start(), *range.end()) * scale).round() / scale;
+    let next = next.clamp(*range.start(), *range.end());
+    if (next - *value).abs() <= f64::EPSILON {
+        return false;
+    }
+    *value = next;
+    true
 }
 
 fn compact_integer_row(
@@ -3903,12 +4025,12 @@ fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str) {
             .font(theme::mono_medium(7.0))
             .color(theme::muted()),
     );
-    ui.add_space(2.0);
+    ui.add_space(1.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             RichText::new(value)
-                .font(theme::mono_medium(16.0))
+                .font(theme::mono_medium(15.0))
                 .color(theme::text()),
         );
         ui.label(
@@ -3943,16 +4065,16 @@ mod tests {
 
     #[test]
     fn automatic_scale_fits_the_screen() {
-        let advanced = [460.0, 560.0];
+        let advanced = [460.0, 580.0];
         assert!((scale(Vec2::new(1920.0, 1080.0), advanced) - 1.0).abs() < 0.001);
         assert!((scale(Vec2::new(1366.0, 768.0), advanced) - 1.0).abs() < 0.001);
-        assert!((scale(Vec2::new(1092.0, 614.0), advanced) - 0.925).abs() < 0.001);
+        assert!((scale(Vec2::new(1092.0, 614.0), advanced) - 0.893).abs() < 0.001);
         assert!((scale(Vec2::new(910.0, 512.0), advanced) - 0.75).abs() < 0.001);
 
         // The shorter Windows layout needs less zoom on the same screen.
-        let compact = [460.0, 520.0];
-        assert!((scale(Vec2::new(1092.0, 614.0), compact) - 0.996).abs() < 0.001);
-        assert!((scale(Vec2::new(910.0, 512.0), compact) - 0.8).abs() < 0.001);
+        let compact = [460.0, 540.0];
+        assert!((scale(Vec2::new(1092.0, 614.0), compact) - 0.959).abs() < 0.001);
+        assert!((scale(Vec2::new(910.0, 512.0), compact) - 0.770).abs() < 0.001);
     }
 
     #[test]
@@ -3969,6 +4091,30 @@ mod tests {
     #[test]
     fn simple_window_uses_its_own_scale() {
         let monitor = Vec2::new(400.0, 330.0);
-        assert!((auto_scale_for(monitor, 1.0, SIMPLE_WINDOW_SIZE) - 0.9).abs() < 0.001);
+        assert!((auto_scale_for(monitor, 1.0, SIMPLE_WINDOW_SIZE) - 0.926).abs() < 0.001);
+    }
+
+    #[test]
+    fn step_nudge_rounds_clamps_and_stops_at_the_edges() {
+        let speed = 0.2..=1000.0;
+        let mut value = 50.0;
+        assert!(nudge(&mut value, 1.0, &speed, 1));
+        assert_eq!(value, 51.0);
+        assert!(nudge(&mut value, -1.0, &speed, 1));
+        assert_eq!(value, 50.0);
+
+        let mut at_min = 0.2;
+        assert!(!nudge(&mut at_min, -1.0, &speed, 1));
+        assert_eq!(at_min, 0.2);
+
+        let mut near_max = 999.6;
+        assert!(nudge(&mut near_max, 1.0, &speed, 1));
+        assert_eq!(near_max, 1000.0);
+        assert!(!nudge(&mut near_max, 1.0, &speed, 1));
+
+        let jitter = 0.0..=100.0;
+        let mut value = 12.345;
+        assert!(nudge(&mut value, 1.0, &jitter, 2));
+        assert_eq!(value, 13.35);
     }
 }

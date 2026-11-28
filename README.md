@@ -222,7 +222,7 @@ control is hidden there instead of silently doing nothing.
 
 Settings apply live, including while clicking.
 
-The window opens at 380×260 in Simple and 460×560 in Advanced (460×600 on
+The window opens at 380×236 in Simple and 460×540 in Advanced (460×580 on
 Linux, where the daemon footer takes the extra row). A tiling compositor may
 override this: on **niri** the GUI is tiled by default, so the compact size only
 applies when the window floats. To keep it at the designed size, add:
