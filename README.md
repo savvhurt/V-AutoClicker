@@ -37,8 +37,8 @@ Native input, four click modes, twenty-nine themes, one small binary.
 - **Simple and Advanced layouts** - a compact Start/Stop panel or the full
   tabbed interface, switchable at any time.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
-- **Click profiles** with four built-in presets, portable `.toml` export and
-  import, and one-click switching in the System tab.
+- **Click profiles** with portable `.toml` export and import, and one-click
+  switching in the System tab.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
 - **Hold-to-click** on Windows with a second hotkey.
 - **Autostart** on both platforms, plus optional **minimize to tray** on Windows.
@@ -245,7 +245,7 @@ parameter: speed, button, hold, jitter, limit, delay, multi-click, mode, points
 and intervals. Theme, language and hotkeys stay global, so switching profiles
 never changes how the window looks or how the shortcut works.
 
-- Four read-only presets: **Default**, **Precise**, **Fast** and **Double click**.
+- One read-only **Default** preset, plus any profiles you create.
 - **Save** updates the selected user profile; **Save as…** creates a new one.
 - **Export…** writes the current settings to any file path. A `.toml` extension
   is added automatically and an existing file is replaced after a warning.
@@ -258,7 +258,7 @@ like this:
 
 ```toml
 format = 1
-name = "Precise"
+name = "Gaming"
 
 [settings]
 cps = 10.0

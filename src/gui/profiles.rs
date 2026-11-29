@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Key;
-use crate::state::{Button, Settings};
+use crate::state::Settings;
 
 use super::config::PersistedClickSettings;
 
@@ -23,29 +23,26 @@ const PROFILE_FORMAT: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Default,
-    Precise,
-    Fast,
-    Double,
 }
 
 impl Preset {
-    pub const ALL: [Self; 4] = [Self::Default, Self::Precise, Self::Fast, Self::Double];
+    pub const ALL: [Self; 1] = [Self::Default];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Default => "default",
-            Self::Precise => "precise",
-            Self::Fast => "fast",
-            Self::Double => "double",
         }
     }
 
+    /// Older releases shipped `precise`, `fast` and `double` presets. They are
+    /// gone now, so their names decode to the default preset instead of
+    /// invalidating a saved config.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "default" | "normal" | "обычный" => Some(Self::Default),
-            "precise" | "accurate" | "точный" => Some(Self::Precise),
-            "fast" | "rapid" | "быстрый" => Some(Self::Fast),
-            "double" | "doubleclick" | "double-click" | "двойной" => Some(Self::Double),
+            "default" | "normal" | "обычный" | "precise" | "accurate" | "точный" | "fast"
+            | "rapid" | "быстрый" | "double" | "doubleclick" | "double-click" | "двойной" => {
+                Some(Self::Default)
+            }
             _ => None,
         }
     }
@@ -53,25 +50,12 @@ impl Preset {
     pub fn label_key(self) -> Key {
         match self {
             Self::Default => Key::ProfilePresetDefault,
-            Self::Precise => Key::ProfilePresetPrecise,
-            Self::Fast => Key::ProfilePresetFast,
-            Self::Double => Key::ProfilePresetDouble,
         }
     }
 
     pub fn settings(self) -> Settings {
         match self {
             Self::Default => Settings::default(),
-            Self::Precise => {
-                Settings::new(10.0, Button::Left, 40.0, 0.0).expect("the precise preset is valid")
-            }
-            Self::Fast => {
-                Settings::new(100.0, Button::Left, 5.0, 2.0).expect("the fast preset is valid")
-            }
-            Self::Double => Settings::new(10.0, Button::Left, 10.0, 0.0)
-                .expect("the double preset is valid")
-                .with_multi_click(2)
-                .expect("the double preset is valid"),
         }
     }
 }
@@ -342,13 +326,9 @@ mod tests {
     #[test]
     fn active_profile_round_trips_and_accepts_legacy_names() {
         let profiles = vec![
-            Profile::new("Gaming", Preset::Fast.settings()),
-            Profile::new("Работа", Preset::Precise.settings()),
+            Profile::new("Gaming", Preset::Default.settings()),
+            Profile::new("Работа", Preset::Default.settings()),
         ];
-        assert_eq!(
-            ActiveProfile::decode("preset:double", &profiles),
-            ActiveProfile::Preset(Preset::Double)
-        );
         assert_eq!(
             ActiveProfile::decode("user:Gaming", &profiles),
             ActiveProfile::User("Gaming".to_string())
@@ -362,7 +342,7 @@ mod tests {
             ActiveProfile::Preset(Preset::Default)
         );
         for active in [
-            ActiveProfile::Preset(Preset::Fast),
+            ActiveProfile::Preset(Preset::Default),
             ActiveProfile::User("Gaming".to_string()),
         ] {
             assert_eq!(ActiveProfile::decode(&active.encode(), &profiles), active);
@@ -370,10 +350,30 @@ mod tests {
     }
 
     #[test]
+    fn removed_presets_decode_to_the_default() {
+        let profiles = vec![Profile::new("Gaming", Preset::Default.settings())];
+        for legacy in [
+            "preset:precise",
+            "preset:fast",
+            "preset:double",
+            "precise",
+            "fast",
+            "double",
+            "preset:unknown",
+        ] {
+            assert_eq!(
+                ActiveProfile::decode(legacy, &profiles),
+                ActiveProfile::Preset(Preset::Default),
+                "{legacy}"
+            );
+        }
+    }
+
+    #[test]
     fn duplicate_names_get_a_suffix() {
         let profiles = vec![
-            Profile::new("Gaming", Preset::Fast.settings()),
-            Profile::new("gaming (2)", Preset::Fast.settings()),
+            Profile::new("Gaming", Preset::Default.settings()),
+            Profile::new("gaming (2)", Preset::Default.settings()),
         ];
         assert_eq!(unique_name("Gaming", &profiles), "Gaming (3)");
         assert_eq!(unique_name("Office", &profiles), "Office");
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn export_and_import_round_trip() {
-        let settings = Preset::Double.settings();
+        let settings = Preset::Default.settings();
         let directory =
             std::env::temp_dir().join(format!("v-autoclicker-profile-test-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
@@ -417,7 +417,7 @@ mod tests {
         let file = ProfileFile {
             format: PROFILE_FORMAT,
             name: String::new(),
-            settings: PersistedClickSettings::new(&Preset::Precise.settings()),
+            settings: PersistedClickSettings::new(&Preset::Default.settings()),
         };
         fs::write(&path, toml::to_string_pretty(&file).unwrap()).unwrap();
         assert_eq!(import_file(&path).unwrap().name, "Office");

@@ -921,8 +921,14 @@ mod tests {
             minimize_to_tray: true,
             check_updates: false,
             profiles: vec![
-                Profile::new("Gaming", Preset::Fast.settings()),
-                Profile::new("Работа", Preset::Precise.settings()),
+                Profile::new(
+                    "Gaming",
+                    Settings::new(100.0, Button::Left, 5.0, 2.0).unwrap(),
+                ),
+                Profile::new(
+                    "Работа",
+                    Settings::new(10.0, Button::Left, 40.0, 0.0).unwrap(),
+                ),
             ],
             active_profile: ActiveProfile::User("Работа".to_string()),
         }
@@ -1073,7 +1079,7 @@ mod tests {
         assert!(
             loaded.profiles[0]
                 .settings
-                .equivalent(&Preset::Fast.settings())
+                .equivalent(&Settings::new(100.0, Button::Left, 5.0, 2.0).unwrap())
         );
         assert_eq!(
             loaded.active_profile,
@@ -1093,7 +1099,10 @@ mod tests {
         let loaded = loaded.config;
         assert_eq!(loaded.profiles.len(), 1);
         assert_eq!(loaded.profiles[0].name, "Gaming");
-        assert_eq!(loaded.active_profile, ActiveProfile::Preset(Preset::Fast));
+        assert_eq!(
+            loaded.active_profile,
+            ActiveProfile::Preset(Preset::Default)
+        );
     }
 
     #[test]

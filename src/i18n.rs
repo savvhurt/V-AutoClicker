@@ -927,16 +927,6 @@ define_strings! {
     ],
     ProfileDelete: ["DELETE", "УДАЛИТЬ", "LÖSCHEN", "SUPPRIMER", "ELIMINAR", "EXCLUIR"],
     ProfilePresetDefault: ["Default", "Обычный", "Standard", "Standard", "Estándar", "Padrão"],
-    ProfilePresetPrecise: ["Precise", "Точный", "Präzise", "Précis", "Preciso", "Preciso"],
-    ProfilePresetFast: ["Fast", "Быстрый", "Schnell", "Rapide", "Rápido", "Rápido"],
-    ProfilePresetDouble: [
-        "Double click",
-        "Двойной",
-        "Doppelklick",
-        "Double clic",
-        "Doble clic",
-        "Clique duplo"
-    ],
     ProfileSaved: [
         "Profile saved.",
         "Профиль сохранён.",
