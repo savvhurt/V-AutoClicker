@@ -1,4 +1,8 @@
 <p align="center">
+  <b>English</b> · <a href="README_RU.md">Русский</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/savvhurt/V-AutoClicker/releases">
     <img src="https://img.shields.io/github/downloads/savvhurt/V-AutoClicker/total?style=for-the-badge&color=brightgreen&label=DOWNLOADS" alt="Downloads">
   </a>
@@ -63,7 +67,8 @@ Grab the latest archive from the
 | Windows 10/11 x86_64 | `v-autoclicker-windows-x86_64.zip` |
 | Linux x86_64 | `v-autoclicker-linux-x86_64.tar.gz` |
 
-Both archives contain the binary, this README and `FONT-LICENSE.txt`.
+Both archives contain the binary, this README, `README_RU.md` and
+`FONT-LICENSE.txt`.
 
 ## Linux
 
