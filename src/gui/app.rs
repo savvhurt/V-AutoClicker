@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -80,7 +81,7 @@ enum UpdateState {
     UpToDate,
     Available(Release),
     Downloading { progress: f32 },
-    Ready { release: Release, bytes: Vec<u8> },
+    Ready { release: Release, path: PathBuf },
     Installing,
     Failed(String),
 }
@@ -88,7 +89,7 @@ enum UpdateState {
 enum UpdateEvent {
     Checked(std::result::Result<Option<Release>, String>),
     Progress(f32),
-    Downloaded(std::result::Result<(Release, Vec<u8>), (Release, String)>),
+    Downloaded(std::result::Result<(Release, PathBuf), (Release, String)>),
 }
 
 struct SliderSpec<'a> {
@@ -634,7 +635,7 @@ impl GuiApp {
                 }
                 UpdateEvent::Downloaded(result) => {
                     self.update = match result {
-                        Ok((release, bytes)) => UpdateState::Ready { release, bytes },
+                        Ok((release, path)) => UpdateState::Ready { release, path },
                         Err((release, error)) => {
                             self.notice = Some(self.fill(Key::UpdateDownloadFailed, &[error]));
                             UpdateState::Available(release)
@@ -703,7 +704,7 @@ impl GuiApp {
                     }
                 });
                 let event = match result {
-                    Ok(bytes) => UpdateEvent::Downloaded(Ok((release, bytes))),
+                    Ok(path) => UpdateEvent::Downloaded(Ok((release, path))),
                     Err(error) => UpdateEvent::Downloaded(Err((release, format!("{error:#}")))),
                 };
                 let _ = sender.send(event);
@@ -722,7 +723,7 @@ impl GuiApp {
         if !matches!(self.update, UpdateState::Ready { .. }) {
             return;
         }
-        let UpdateState::Ready { release, bytes } =
+        let UpdateState::Ready { release, path } =
             std::mem::replace(&mut self.update, UpdateState::Installing)
         else {
             unreachable!("state was checked above");
@@ -755,22 +756,23 @@ impl GuiApp {
             thread::sleep(Duration::from_millis(50));
         }
 
-        match update::install(&bytes) {
+        match update::install(&path) {
             Ok(executable) => match update::relaunch(&executable) {
                 Ok(()) => {
+                    let _ = std::fs::remove_file(&path);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Err(error) => {
                     self.restart_worker(ctx);
                     self.notice =
                         Some(self.fill(Key::UpdateRestartFailed, &[format!("{error:#}")]));
-                    self.update = UpdateState::Ready { release, bytes };
+                    self.update = UpdateState::Ready { release, path };
                 }
             },
             Err(error) => {
                 self.restart_worker(ctx);
                 self.notice = Some(self.fill(Key::UpdateInstallFailed, &[format!("{error:#}")]));
-                self.update = UpdateState::Ready { release, bytes };
+                self.update = UpdateState::Ready { release, path };
             }
         }
     }
@@ -3680,7 +3682,12 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
         viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnTop);
     }
 
-    let config = SoftwareBackendAppConfiguration::new().viewport_builder(viewport);
+    let config = SoftwareBackendAppConfiguration::new()
+        .viewport_builder(viewport)
+        // The cached tiled canvas costs roughly one extra frame buffer plus a
+        // copy of every cached primitive. This UI is mostly static, so render
+        // straight into the frame buffer and keep the peak RSS lower.
+        .caching(false);
 
     egui_software_backend::run_app_with_software_backend(config, move |ctx| {
         GuiApp::new(ctx, start_hidden)

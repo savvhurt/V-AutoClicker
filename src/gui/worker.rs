@@ -14,9 +14,10 @@ use crate::state::{Settings, Status};
 /// a session runs and slowly when the window is only showing an idle daemon.
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1000);
-/// Re-send an unchanged status once a second. This doubles as a repaint
-/// heartbeat: if the software backend misses a paint request, the window still
-/// refreshes and never shows stale "clicking stopped" data.
+/// Re-send an unchanged status once a second while a session runs. This
+/// doubles as a repaint heartbeat: if the software backend misses a paint
+/// request, the window still refreshes and never shows stale "clicking
+/// stopped" data. Idle sessions skip it so an unattended window stays asleep.
 const STATUS_HEARTBEAT: Duration = Duration::from_millis(1000);
 /// A bounded event queue keeps memory flat when the window is hidden in the
 /// tray and the GUI cannot drain status updates.
@@ -444,7 +445,12 @@ fn poll(events: &SyncSender<Event>, ctx: &egui::Context, session: &mut Session) 
                 session.online = true;
                 session.last_offline = None;
                 let changed = session.last_status.as_ref() != Some(&status);
-                let heartbeat = session.last_status_sent.elapsed() >= STATUS_HEARTBEAT;
+                // While clicking, counters change every poll and already force
+                // a repaint. An idle window shows nothing new, so skip the
+                // heartbeat and let the GUI sleep instead of redrawing once a
+                // second for no visible change.
+                let heartbeat = (status.enabled || status.starting)
+                    && session.last_status_sent.elapsed() >= STATUS_HEARTBEAT;
 
                 if changed || heartbeat {
                     if changed {

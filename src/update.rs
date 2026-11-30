@@ -218,12 +218,14 @@ fn select_release(
     }))
 }
 
-/// Download the release binary, verify it against the published SHA-256
-/// checksum, and return the verified bytes.
+/// Download the release binary to a temporary file, verify it against the
+/// published SHA-256 checksum, and return the verified file path.
 ///
+/// Streaming to disk keeps the installer out of the GUI's heap, which matters
+/// for the software renderer: a release binary can be several megabytes.
 /// The callback receives progress in `0.0..=1.0` when the server reports a
 /// content length.
-pub fn download(release: &Release, progress: &mut dyn FnMut(f32)) -> Result<Vec<u8>> {
+pub fn download(release: &Release, progress: &mut dyn FnMut(f32)) -> Result<PathBuf> {
     let agent = agent();
     let checksums = fetch_checksums(&agent, &release.checksums_url)?;
     let expected = checksums
@@ -247,38 +249,61 @@ pub fn download(release: &Release, progress: &mut dyn FnMut(f32)) -> Result<Vec<
         .or(Some(release.asset_size))
         .filter(|total| *total > 0);
 
+    let path = env::temp_dir().join(format!(
+        ".v-autoclicker-update-{}-{}",
+        std::process::id(),
+        release.asset_name
+    ));
+    let mut file =
+        fs::File::create(&path).with_context(|| format!("failed to create {}", path.display()))?;
+
     let mut reader = response
         .body_mut()
         .with_config()
         .limit(MAX_DOWNLOAD_BYTES)
         .reader();
-    let mut bytes = Vec::new();
     let mut buffer = vec![0u8; 32 * 1024];
+    let mut hasher = Sha256::new();
+    let mut written = 0u64;
 
-    loop {
-        let read = reader
-            .read(&mut buffer)
-            .context("failed to read the update download")?;
-        if read == 0 {
-            break;
+    let result = (|| -> Result<()> {
+        loop {
+            let read = reader
+                .read(&mut buffer)
+                .context("failed to read the update download")?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read])
+                .with_context(|| format!("failed to write {}", path.display()))?;
+            hasher.update(&buffer[..read]);
+            written += read as u64;
+            if let Some(total) = total {
+                progress((written as f32 / total as f32).clamp(0.0, 1.0));
+            }
         }
-        bytes.extend_from_slice(&buffer[..read]);
-        if let Some(total) = total {
-            progress((bytes.len() as f32 / total as f32).clamp(0.0, 1.0));
+
+        if written == 0 {
+            bail!("the downloaded update is empty");
         }
+        file.sync_all()
+            .with_context(|| format!("failed to flush {}", path.display()))?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let _ = fs::remove_file(&path);
+        return Err(error);
     }
 
-    if bytes.is_empty() {
-        bail!("the downloaded update is empty");
-    }
-
-    let actual = sha256_hex(&bytes);
+    let actual = hex_digest(hasher.finalize());
     if !actual.eq_ignore_ascii_case(&expected) {
+        let _ = fs::remove_file(&path);
         bail!("the downloaded update failed its SHA-256 check");
     }
 
     progress(1.0);
-    Ok(bytes)
+    Ok(path)
 }
 
 fn fetch_checksums(agent: &ureq::Agent, url: &str) -> Result<HashMap<String, String>> {
@@ -323,24 +348,29 @@ fn parse_checksums(text: &str) -> HashMap<String, String> {
     checksums
 }
 
+#[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut text = String::with_capacity(digest.len() * 2);
-    for byte in digest {
+    hex_digest(Sha256::digest(bytes))
+}
+
+fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
+    let bytes = bytes.as_ref();
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         use std::fmt::Write as _;
         let _ = write!(text, "{byte:02x}");
     }
     text
 }
 
-/// Replace the running executable with `bytes`.
+/// Replace the running executable with the verified file at `source`.
 ///
 /// Returns the path of the replaced executable. On Unix the rename is atomic;
 /// on Windows the running image is first renamed aside because a loaded
 /// executable cannot be overwritten.
-pub fn install(bytes: &[u8]) -> Result<PathBuf> {
+pub fn install(source: &Path) -> Result<PathBuf> {
     let target = current_executable()?;
-    replace_binary(&target, bytes)?;
+    replace_binary(&target, source)?;
     Ok(target)
 }
 
@@ -367,7 +397,7 @@ fn resolve_executable(executable: PathBuf) -> PathBuf {
     }
 }
 
-fn replace_binary(target: &Path, bytes: &[u8]) -> Result<()> {
+fn replace_binary(target: &Path, source: &Path) -> Result<()> {
     let directory = target
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", target.display()))?;
@@ -388,7 +418,7 @@ fn replace_binary(target: &Path, bytes: &[u8]) -> Result<()> {
             )
         })?;
 
-        if let Err(error) = write_staged(&staged, bytes).and_then(|()| {
+        if let Err(error) = write_staged(&staged, source).and_then(|()| {
             fs::rename(&staged, target)
                 .with_context(|| format!("failed to replace {}", target.display()))
         }) {
@@ -400,7 +430,7 @@ fn replace_binary(target: &Path, bytes: &[u8]) -> Result<()> {
 
     #[cfg(not(windows))]
     {
-        write_staged(&staged, bytes)?;
+        write_staged(&staged, source)?;
         if let Err(error) = fs::rename(&staged, target) {
             let _ = fs::remove_file(&staged);
             return Err(error).with_context(|| {
@@ -416,7 +446,7 @@ fn replace_binary(target: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
+fn write_staged(path: &Path, source: &Path) -> Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -428,7 +458,9 @@ fn write_staged(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = options
         .open(path)
         .with_context(|| format!("failed to create {}", path.display()))?;
-    file.write_all(bytes)
+    let mut source =
+        fs::File::open(source).with_context(|| format!("failed to open {}", source.display()))?;
+    std::io::copy(&mut source, &mut file)
         .with_context(|| format!("failed to write {}", path.display()))?;
     file.sync_all()
         .with_context(|| format!("failed to flush {}", path.display()))?;
@@ -720,8 +752,10 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         let target = directory.join("v-autoclicker");
         fs::write(&target, b"old").unwrap();
+        let source = directory.join("download");
+        fs::write(&source, b"new binary").unwrap();
 
-        replace_binary(&target, b"new binary").unwrap();
+        replace_binary(&target, &source).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new binary");
 
         #[cfg(unix)]
