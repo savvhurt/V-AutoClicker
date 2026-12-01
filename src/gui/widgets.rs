@@ -239,7 +239,7 @@ pub fn tabs<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 30.0, true)
+    segmented_impl(ui, id_salt, selected, options, 30.0, true, false)
 }
 
 pub fn segmented<T: Copy + PartialEq>(
@@ -248,7 +248,17 @@ pub fn segmented<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 24.0, false)
+    segmented_impl(ui, id_salt, selected, options, 24.0, false, false)
+}
+
+/// Stacked version of [`segmented`] for narrow columns next to a card.
+pub fn segmented_vertical<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash,
+    selected: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    segmented_impl(ui, id_salt, selected, options, 24.0, false, true)
 }
 
 fn segmented_impl<T: Copy + PartialEq>(
@@ -258,26 +268,43 @@ fn segmented_impl<T: Copy + PartialEq>(
     options: &[(T, &str)],
     height: f32,
     emphasize: bool,
+    vertical: bool,
 ) -> bool {
     if options.is_empty() {
         return false;
     }
 
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let count = options.len();
+    let total_height = if vertical {
+        height * count as f32
+    } else {
+        height
+    };
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), total_height),
+        Sense::hover(),
+    );
     let response = ui
         .interact(rect, ui.make_persistent_id(id_salt), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    let count = options.len();
     let segment_width = rect.width() / count as f32;
+    let segment_height = rect.height() / count as f32;
+    let index_at = |position: Pos2| -> usize {
+        if vertical {
+            ((position.y - rect.top()) / segment_height)
+                .floor()
+                .clamp(0.0, (count - 1) as f32) as usize
+        } else {
+            ((position.x - rect.left()) / segment_width)
+                .floor()
+                .clamp(0.0, (count - 1) as f32) as usize
+        }
+    };
 
     let pointer = ui.ctx().pointer_hover_pos();
     let hovered = pointer.and_then(|position| {
         if rect.contains(position) {
-            Some(
-                ((position.x - rect.left()) / segment_width)
-                    .floor()
-                    .clamp(0.0, (count - 1) as f32) as usize,
-            )
+            Some(index_at(position))
         } else {
             None
         }
@@ -287,11 +314,7 @@ fn segmented_impl<T: Copy + PartialEq>(
     if response.clicked() {
         if let Some(position) = response.interact_pointer_pos() {
             if rect.contains(position) {
-                clicked = Some(
-                    ((position.x - rect.left()) / segment_width)
-                        .floor()
-                        .clamp(0.0, (count - 1) as f32) as usize,
-                );
+                clicked = Some(index_at(position));
             }
         }
     }
@@ -330,10 +353,20 @@ fn segmented_impl<T: Copy + PartialEq>(
     );
 
     for (index, (value, label)) in options.iter().enumerate() {
-        let segment = Rect::from_min_size(
-            pos2(rect.left() + index as f32 * segment_width, rect.top() + 2.0),
-            vec2(segment_width, rect.height() - 4.0),
-        );
+        let segment = if vertical {
+            Rect::from_min_size(
+                pos2(
+                    rect.left() + 2.0,
+                    rect.top() + index as f32 * segment_height + 1.0,
+                ),
+                vec2(rect.width() - 4.0, segment_height - 2.0),
+            )
+        } else {
+            Rect::from_min_size(
+                pos2(rect.left() + index as f32 * segment_width, rect.top() + 2.0),
+                vec2(segment_width, rect.height() - 4.0),
+            )
+        };
         let is_selected = *value == before;
         let is_hovered = hovered == Some(index);
         let segment_radius = CornerRadius::same(if glass {

@@ -48,7 +48,7 @@ Native input, five click modes, twenty-nine themes, one small binary.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
 - **Hold-to-click** on Windows with a second hotkey.
 - **Autostart** on both platforms, plus optional **minimize to tray** on Windows.
-- **Always on top** on Windows and X11, with a pin in the top bar.
+- **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
 - **29 themes**, including **Liquid Glass**, seasonal wallpapers, space and
@@ -226,8 +226,8 @@ the mouse button and the speed slider on one compact screen; in Random mode the
 speed slider becomes the random interval, and in Hold mode it is replaced by a
 short reminder that the button stays down until you stop. **Advanced** is the full interface
 with the **Clicks**, **Mode**, **Hotkeys** and **System** tabs. The
-Simple/Advanced toggle is always visible in the top bar, and the choice is saved
-in `gui.toml`. The pin in the top bar toggles **Always on top**; the same switch
+Simple/Advanced toggle sits next to the session report, and the choice is saved
+in `gui.toml`. The pin above it toggles **Always on top**; the same switch
 is available in the **System** tab.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the

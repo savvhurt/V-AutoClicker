@@ -29,6 +29,8 @@ const STATUS_STALE_AFTER: Duration = Duration::from_secs(3);
 const WORKER_RESTART_COOLDOWN: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_millis(1500);
 const CONTENT_WIDTH: f32 = 424.0;
+/// Width of the stacked Simple/Advanced switch beside the click report card.
+const LAYOUT_SWITCH_WIDTH: f32 = 88.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
 const WINDOW_SIZE: [f32; 2] = [460.0, 540.0];
@@ -1575,47 +1577,72 @@ impl GuiApp {
         let _ = self.commands.send(Command::QuitDaemon);
     }
 
-    fn draw_topbar(&mut self, ui: &mut Ui) {
+    fn draw_header(&mut self, ui: &mut Ui, advanced: bool) {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
 
-        // The title used to sit on the left. Without it the layout switch can
-        // take the full width of the header, which also gives both segments a
-        // much larger hit target in the compact window.
+        // The report card and the layout switch share one row: the switch is
+        // stacked in a narrow column on the right, so the card can keep most
+        // of the width and the extra header row is no longer needed.
         ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if always_on_top_supported() {
-                    if widgets::pin_button(ui, self.always_on_top)
-                        .on_hover_text(self.t(Key::RowAlwaysOnTop))
-                        .clicked()
-                    {
-                        toggle_pin = true;
-                    }
-                    ui.add_space(4.0);
-                }
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 8.0).max(180.0);
 
-                let mut simple = self.simple_mode;
-                let switch = ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 24.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
+            let hero = ui.allocate_ui_with_layout(
+                Vec2::new(hero_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    theme::card_show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        widgets::segmented(
-                            ui,
-                            "layout_switch",
-                            &mut simple,
-                            &[
-                                (true, self.t(Key::ModeSimple)),
-                                (false, self.t(Key::ModeAdvanced)),
-                            ],
-                        )
-                    },
-                );
-                if switch.inner {
-                    toggle_mode = true;
-                }
-                switch.response.on_hover_text(self.t(Key::HintLayout));
-            });
+                        self.draw_hero(ui);
+                        if advanced {
+                            self.draw_metrics(ui);
+                        }
+                    });
+                },
+            );
+
+            let pinned = always_on_top_supported();
+            let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 48.0;
+            ui.allocate_ui_with_layout(
+                Vec2::new(LAYOUT_SWITCH_WIDTH, hero.response.rect.height()),
+                Layout::top_down(Align::Center),
+                |ui| {
+                    ui.add_space(((hero.response.rect.height() - content_height) * 0.5).max(0.0));
+
+                    if pinned {
+                        if widgets::pin_button(ui, self.always_on_top)
+                            .on_hover_text(self.t(Key::RowAlwaysOnTop))
+                            .clicked()
+                        {
+                            toggle_pin = true;
+                        }
+                        ui.add_space(4.0);
+                    }
+
+                    let mut simple = self.simple_mode;
+                    let switch = ui.allocate_ui_with_layout(
+                        Vec2::new(LAYOUT_SWITCH_WIDTH, 48.0),
+                        Layout::top_down(Align::Center),
+                        |ui| {
+                            ui.set_width(LAYOUT_SWITCH_WIDTH);
+                            widgets::segmented_vertical(
+                                ui,
+                                "layout_switch",
+                                &mut simple,
+                                &[
+                                    (true, self.t(Key::ModeSimple)),
+                                    (false, self.t(Key::ModeAdvanced)),
+                                ],
+                            )
+                        },
+                    );
+                    if switch.inner {
+                        toggle_mode = true;
+                    }
+                    switch.response.on_hover_text(self.t(Key::HintLayout));
+                },
+            );
         });
 
         if toggle_mode {
@@ -1629,15 +1656,9 @@ impl GuiApp {
     }
 
     fn draw_simple_body(&mut self, ui: &mut Ui) {
-        theme::card_show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            self.draw_hero(ui);
-        });
-
-        // Notices are folded into the hero subtitle in Simple mode so the
-        // controls always fit inside the compact 380x236 window.
-        ui.add_space(8.0);
-
+        // The report card is drawn by `draw_header`; this card keeps only the
+        // compact controls. Notices are folded into the hero subtitle in
+        // Simple mode so the controls always fit inside 380x236.
         theme::card_show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut draft = self.settings;
@@ -3627,18 +3648,11 @@ impl egui_software_backend::App for GuiApp {
 
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                    self.draw_topbar(ui);
-                    ui.add_space(8.0);
+                    let advanced = !self.simple_mode;
+                    self.draw_header(ui, advanced);
+                    ui.add_space(if advanced { 6.0 } else { 8.0 });
 
-                    if self.simple_mode {
-                        self.draw_simple_body(ui);
-                    } else {
-                        theme::card_show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.draw_hero(ui);
-                            self.draw_metrics(ui);
-                        });
-                        ui.add_space(6.0);
+                    if advanced {
                         self.draw_notice(ui);
                         ui.add_space(8.0);
                         self.draw_tabs(ui);
@@ -3658,6 +3672,8 @@ impl egui_software_backend::App for GuiApp {
                                     }
                                 });
                             });
+                    } else {
+                        self.draw_simple_body(ui);
                     }
                 });
             });
