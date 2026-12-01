@@ -64,12 +64,16 @@ pub struct ClickArgs {
     pub multi_click: u8,
 
     /// Click at this X coordinate instead of the current cursor position
-    #[arg(long, value_name = "X", requires = "y")]
+    #[arg(long, value_name = "X", requires = "y", conflicts_with = "hold_button")]
     pub x: Option<i32>,
 
     /// Click at this Y coordinate instead of the current cursor position
-    #[arg(long, value_name = "Y", requires = "x")]
+    #[arg(long, value_name = "Y", requires = "x", conflicts_with = "hold_button")]
     pub y: Option<i32>,
+
+    /// Press the button once and keep it down until clicking is toggled off
+    #[arg(long, conflicts_with_all = ["x", "y"])]
+    pub hold_button: bool,
 }
 
 #[derive(Args, Debug)]
@@ -134,7 +138,9 @@ impl ClickArgs {
                 .with_delay_ms(self.delay_ms)?
                 .with_multi_click(self.multi_click)?
                 .with_target(target)?
-                .with_mode(if target.is_some() {
+                .with_mode(if self.hold_button {
+                    ClickMode::Hold
+                } else if target.is_some() {
                     ClickMode::Point
                 } else {
                     ClickMode::Cursor

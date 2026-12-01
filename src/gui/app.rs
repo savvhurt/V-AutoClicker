@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Ui, Vec2};
+use egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Sense, Ui, Vec2};
 use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
 use super::config::{self, Theme};
@@ -493,6 +493,12 @@ impl GuiApp {
         if !self.online {
             return;
         }
+        // The worker only forwards unchanged statuses as a heartbeat while a
+        // session is running. When idle there is nothing to expect, so a quiet
+        // worker is healthy and must not be restarted just for being quiet.
+        if !(self.enabled || self.starting) {
+            return;
+        }
         let Some(last) = self.last_status_at else {
             return;
         };
@@ -517,11 +523,11 @@ impl GuiApp {
         }
     }
 
-    /// In cursor mode the first click lands wherever the pointer is, which may
-    /// be the power button itself. Give the user a moment to move the pointer
-    /// outside the window before the session starts.
+    /// In cursor and hold modes the first press lands wherever the pointer is,
+    /// which may be the power button itself. Give the user a moment to move
+    /// the pointer outside the window before the session starts.
     fn request_start(&mut self) {
-        if self.settings.mode != ClickMode::Cursor {
+        if !matches!(self.settings.mode, ClickMode::Cursor | ClickMode::Hold) {
             self.request_toggle(true);
             return;
         }
@@ -1573,17 +1579,10 @@ impl GuiApp {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
 
+        // The title used to sit on the left. Without it the layout switch can
+        // take the full width of the header, which also gives both segments a
+        // much larger hit target in the compact window.
         ui.horizontal(|ui| {
-            let (mark, _) = ui.allocate_exact_size(Vec2::splat(7.0), Sense::hover());
-            ui.painter()
-                .rect_filled(mark, CornerRadius::same(2), theme::accent());
-
-            ui.label(
-                RichText::new("V-AutoClicker")
-                    .font(theme::sans_semibold(16.0))
-                    .color(theme::text()),
-            );
-
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if always_on_top_supported() {
                     if widgets::pin_button(ui, self.always_on_top)
@@ -1597,10 +1596,10 @@ impl GuiApp {
 
                 let mut simple = self.simple_mode;
                 let switch = ui.allocate_ui_with_layout(
-                    Vec2::new(156.0, 24.0),
+                    Vec2::new(ui.available_width(), 24.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        ui.set_width(156.0);
+                        ui.set_width(ui.available_width());
                         widgets::segmented(
                             ui,
                             "layout_switch",
@@ -1673,6 +1672,16 @@ impl GuiApp {
                         suffix: self.t(Key::UnitMs),
                     },
                 )
+            } else if draft.mode == ClickMode::Hold {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::HintHoldMode))
+                            .font(theme::sans(10.0))
+                            .color(theme::muted()),
+                    )
+                    .wrap(),
+                );
+                false
             } else {
                 compact_slider_row_simple(
                     ui,
@@ -1746,6 +1755,11 @@ impl GuiApp {
                     &[format!("{:.1}", self.delay_left_ms as f64 / 1000.0)],
                 ),
                 self.t(Key::HeroDelayText).to_string(),
+            )
+        } else if active && self.settings.mode == ClickMode::Hold {
+            (
+                self.t(Key::HeroButtonHeldTitle).to_string(),
+                self.t(Key::HeroButtonHeldText).to_string(),
             )
         } else if self.hold_active {
             (
@@ -1973,8 +1987,18 @@ impl GuiApp {
         };
         let mut draft = self.settings;
         let mut changed = false;
+        let hold_mode = draft.mode == ClickMode::Hold;
 
-        if draft.mode == ClickMode::Random {
+        if hold_mode {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::HintHoldMode))
+                        .font(theme::sans(10.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        } else if draft.mode == ClickMode::Random {
             let random_hint = format!(
                 "{} {}",
                 self.t(Key::HintRandomInterval),
@@ -2036,7 +2060,7 @@ impl GuiApp {
         theme::rule(ui);
 
         let ms = self.t(Key::UnitMs);
-        if draft.mode != ClickMode::Random {
+        if !hold_mode && draft.mode != ClickMode::Random {
             changed |= compact_slider_row(
                 ui,
                 self.t(Key::RowHold),
@@ -2070,17 +2094,19 @@ impl GuiApp {
             theme::rule(ui);
         }
 
-        let pieces = self.t(Key::UnitPieces);
-        changed |= compact_integer_row(
-            ui,
-            self.t(Key::RowLimit),
-            self.t(Key::HintLimit),
-            &mut draft.limit,
-            0..=MAX_LIMIT,
-            pieces,
-        );
+        if !hold_mode {
+            let pieces = self.t(Key::UnitPieces);
+            changed |= compact_integer_row(
+                ui,
+                self.t(Key::RowLimit),
+                self.t(Key::HintLimit),
+                &mut draft.limit,
+                0..=MAX_LIMIT,
+                pieces,
+            );
 
-        theme::rule(ui);
+            theme::rule(ui);
+        }
 
         changed |= compact_slider_row(
             ui,
@@ -2100,15 +2126,18 @@ impl GuiApp {
             ClickMode::Sequence => draft.point_interval_ms,
             ClickMode::Random => draft.random_interval_ms,
             ClickMode::Cursor | ClickMode::Point => 1000.0 / draft.cps.max(0.2),
+            ClickMode::Hold => 1000.0,
         };
         let effective_hold = draft.hold_ms.min((period_ms - 0.2).max(0.1));
-        let feedback = if draft.mode != ClickMode::Random && draft.hold_ms > effective_hold + 0.001
+        let feedback = if !hold_mode
+            && draft.mode != ClickMode::Random
+            && draft.hold_ms > effective_hold + 0.001
         {
             Some((
                 theme::warning(),
                 self.fill(Key::HintHoldClamped, &[format_decimal(effective_hold, 2)]),
             ))
-        } else if draft.limit > 0 {
+        } else if !hold_mode && draft.limit > 0 {
             Some((
                 theme::muted(),
                 self.fill(Key::HintLimitOn, &[group_digits(draft.limit)]),
@@ -2154,6 +2183,7 @@ impl GuiApp {
                 self.t(Key::HintTarget),
                 self.t(Key::HintRandomMode)
             ),
+            ClickMode::Hold => format!("{} {}", self.t(Key::HintTarget), self.t(Key::ModeHoldHint)),
             _ => self.t(Key::HintTarget).to_string(),
         };
         let target_row = ui.horizontal(|ui| {
@@ -2173,6 +2203,7 @@ impl GuiApp {
                             (ClickMode::Point, self.t(Key::TargetPoint)),
                             (ClickMode::Sequence, self.t(Key::TargetSequence)),
                             (ClickMode::Random, self.t(Key::TargetRandom)),
+                            (ClickMode::Hold, self.t(Key::TargetHold)),
                         ],
                     );
                 },
@@ -2195,7 +2226,8 @@ impl GuiApp {
         }
 
         let blocked = self.target_blocked_reason();
-        if blocked.is_some() && draft.mode != ClickMode::Cursor {
+        let target_mode = matches!(draft.mode, ClickMode::Point | ClickMode::Sequence);
+        if blocked.is_some() && target_mode {
             if let Some(reason) = blocked {
                 ui.add_space(2.0);
                 ui.add(
@@ -2365,25 +2397,27 @@ impl GuiApp {
             }
         }
 
-        theme::rule(ui);
+        if !matches!(draft.mode, ClickMode::Random | ClickMode::Hold) {
+            theme::rule(ui);
 
-        let mut multi = draft.multi_click;
-        let multi_hint = format!("{} {}", self.t(Key::HintMulti), self.t(Key::MultiHint));
-        let multi_changed = compact_choice_row(ui, self.t(Key::RowMulti), &multi_hint, |ui| {
-            widgets::segmented(
-                ui,
-                "multi_click",
-                &mut multi,
-                &[
-                    (1, self.t(Key::MultiOne)),
-                    (2, self.t(Key::MultiDouble)),
-                    (3, self.t(Key::MultiTriple)),
-                ],
-            )
-        });
-        if multi_changed {
-            draft.multi_click = multi;
-            changed = true;
+            let mut multi = draft.multi_click;
+            let multi_hint = format!("{} {}", self.t(Key::HintMulti), self.t(Key::MultiHint));
+            let multi_changed = compact_choice_row(ui, self.t(Key::RowMulti), &multi_hint, |ui| {
+                widgets::segmented(
+                    ui,
+                    "multi_click",
+                    &mut multi,
+                    &[
+                        (1, self.t(Key::MultiOne)),
+                        (2, self.t(Key::MultiDouble)),
+                        (3, self.t(Key::MultiTriple)),
+                    ],
+                )
+            });
+            if multi_changed {
+                draft.multi_click = multi;
+                changed = true;
+            }
         }
 
         if let Some(index) = remove_point {

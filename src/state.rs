@@ -61,6 +61,7 @@ pub enum ClickMode {
     Point,
     Sequence,
     Random,
+    Hold,
 }
 
 impl ClickMode {
@@ -70,6 +71,7 @@ impl ClickMode {
             Self::Point => "point",
             Self::Sequence => "sequence",
             Self::Random => "random",
+            Self::Hold => "hold",
         }
     }
 
@@ -79,6 +81,9 @@ impl ClickMode {
             "point" => Some(Self::Point),
             "sequence" | "points" | "multi-point" => Some(Self::Sequence),
             "random" | "rand" => Some(Self::Random),
+            "hold" | "hold-button" | "button-hold" | "зажатие" | "удержание" => {
+                Some(Self::Hold)
+            }
             _ => None,
         }
     }
@@ -309,6 +314,7 @@ impl Settings {
                 Ok(())
             }
             ClickMode::Random => Ok(()),
+            ClickMode::Hold => Ok(()),
         }
     }
 
@@ -353,6 +359,7 @@ impl Settings {
             ClickMode::Random => {
                 wire.push_str(&format!(" {}", format_number(self.random_interval_ms())));
             }
+            ClickMode::Hold => {}
         }
 
         wire
@@ -1159,6 +1166,9 @@ mod tests {
             random.to_wire_command("ON"),
             "ON 125 left 10 0 0 0 1 random 750"
         );
+
+        let hold = base.with_mode(ClickMode::Hold);
+        assert_eq!(hold.to_wire_command("ON"), "ON 125 left 10 0 0 0 1 hold");
     }
 
     #[test]
@@ -1385,6 +1395,39 @@ mod tests {
         assert_eq!(parsed, status);
         assert_eq!(parsed.settings.mode, ClickMode::Random);
         assert!((parsed.settings.random_interval_ms() - 875.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn status_wire_round_trips_hold_mode() {
+        let settings = Settings::new(50.0, Button::Right, 10.0, 0.0)
+            .unwrap()
+            .with_mode(ClickMode::Hold);
+        let status = Status {
+            protocol: PROTOCOL,
+            enabled: true,
+            settings,
+            actual_cps: 0.0,
+            clicks: 0,
+            session_clicks: 0,
+            starting: false,
+            delay_left_ms: 0,
+            stop_reason: None,
+            hotkey: "ctrl+alt+c".to_string(),
+            hotkey_active: String::new(),
+            hold_hotkey: String::new(),
+            hold_hotkey_active: String::new(),
+            hold_active: false,
+            hotkey_paused: false,
+            hotkey_error: None,
+            last_error: None,
+        };
+
+        let parsed = Status::from_wire(&status.to_wire()).unwrap();
+
+        assert_eq!(parsed, status);
+        assert_eq!(parsed.settings.mode, ClickMode::Hold);
+        assert_eq!(ClickMode::parse("hold"), Some(ClickMode::Hold));
+        assert_eq!(ClickMode::parse("hold-button"), Some(ClickMode::Hold));
     }
 
     #[test]

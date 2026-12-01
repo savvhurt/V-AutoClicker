@@ -270,6 +270,22 @@ define_strings! {
         "Los clics siguen mientras se mantiene la tecla.",
         "Os cliques continuam enquanto a tecla é mantida."
     ],
+    HeroButtonHeldTitle: [
+        "Button held",
+        "Кнопка зажата",
+        "Taste gehalten",
+        "Bouton maintenu",
+        "Botón mantenido",
+        "Botão pressionado"
+    ],
+    HeroButtonHeldText: [
+        "The button stays down until you press the hotkey or stop.",
+        "Кнопка остаётся зажатой, пока вы не нажмёте хоткей или не остановите.",
+        "Die Taste bleibt gedrückt, bis du die Tastenkombination drückst oder stoppst.",
+        "Le bouton reste enfoncé jusqu'à ce que vous appuyiez sur le raccourci ou arrêtiez.",
+        "El botón sigue pulsado hasta que uses la tecla de acceso rápido o detengas.",
+        "O botão permanece pressionado até você usar o atalho ou parar."
+    ],
     HeroSessionProgress: [
         "{} of {} session clicks.",
         "{} из {} кликов сессии.",
@@ -490,14 +506,14 @@ define_strings! {
         "Límite de {} clics por sesión; 0 desactiva el límite.",
         "Limite de {} cliques por sessão; 0 desativa o limite."
     ],
-    RowTarget: ["Target", "Цель", "Ziel", "Cible", "Objetivo", "Alvo"],
+    RowTarget: ["Mode", "Режим", "Modus", "Mode", "Modo", "Modo"],
     HintTarget: [
-        "Where the clicks are sent",
-        "Куда отправлять клики",
-        "Wohin die Klicks gehen",
-        "Où envoyer les clics",
-        "Adónde van los clics",
-        "Para onde vão os cliques"
+        "How and where clicks are sent",
+        "Как и куда отправляются клики",
+        "Wie und wohin die Klicks gehen",
+        "Comment et où les clics sont envoyés",
+        "Cómo y adónde van los clics",
+        "Como e para onde vão os cliques"
     ],
     TargetCursor: ["CURSOR", "КУРСОР", "CURSOR", "CURSEUR", "CURSOR", "CURSOR"],
     TargetPoint: ["POINT", "ТОЧКА", "PUNKT", "POINT", "PUNTO", "PONTO"],
@@ -700,6 +716,7 @@ define_strings! {
     ],
     TargetSequence: ["SEQUENCE", "СЕРИЯ", "SEQUENZ", "SÉQUENCE", "SECUENCIA", "SEQUÊNCIA"],
     TargetRandom: ["RANDOM", "СЛУЧАЙНО", "ZUFALL", "ALÉATOIRE", "ALEATORIO", "ALEATÓRIO"],
+    TargetHold: ["HOLD", "ЗАЖАТИЕ", "HALTEN", "MAINTIEN", "MANTENER", "SEGURAR"],
     PickWaiting: [
         "Click anywhere to pick a point. Esc cancels.",
         "Кликните в любом месте, чтобы выбрать точку. Esc — отмена.",
@@ -756,6 +773,22 @@ define_strings! {
         "Les clics tombent à des endroits aléatoires sur tout le bureau. Vitesse, maintien et variation sont ignorés.",
         "Los clics caen en puntos aleatorios por todo el escritorio. La velocidad, el mantenimiento y la variación se ignoran.",
         "Os cliques caem em pontos aleatórios por toda a área de trabalho. Velocidade, duração e variação são ignorados."
+    ],
+    HintHoldMode: [
+        "Press Start or the hotkey to hold the selected button; press again to release.",
+        "Нажмите «Старт» или хоткей, чтобы зажать выбранную кнопку; нажмите ещё раз, чтобы отпустить.",
+        "Start oder die Tastenkombination drücken, um die gewählte Taste zu halten; erneut drücken zum Loslassen.",
+        "Appuyez sur Démarrer ou le raccourci pour maintenir le bouton choisi ; appuyez à nouveau pour relâcher.",
+        "Pulsa Iniciar o el atajo para mantener pulsado el botón elegido; pulsa otra vez para soltarlo.",
+        "Pressione Iniciar ou o atalho para manter o botão escolhido pressionado; pressione de novo para soltar."
+    ],
+    ModeHoldHint: [
+        "The selected button stays pressed until you stop.",
+        "Выбранная кнопка остаётся зажатой до остановки.",
+        "Die gewählte Taste bleibt bis zum Stopp gedrückt.",
+        "Le bouton choisi reste enfoncé jusqu'à l'arrêt.",
+        "El botón elegido sigue pulsado hasta detener.",
+        "O botão escolhido permanece pressionado até parar."
     ],
     HintRandomClicks: [
         "Random mode clicks once per interval. The limit 0 means unlimited.",

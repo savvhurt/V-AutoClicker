@@ -412,6 +412,7 @@ fn parse_settings(
                             .map_err(|_| "ERR invalid random_interval_ms\n".to_string())?;
                     }
                 }
+                ClickMode::Hold => {}
             }
         } else {
             // Protocol 1-3 commands append the fixed point directly after
@@ -569,6 +570,18 @@ mod tests {
         assert_eq!(status.settings.point_at(0), Some(Point::new(-10, 20)));
         assert_eq!(status.settings.point_at(2), Some(Point::new(500, 600)));
         assert!((status.settings.point_interval_ms() - 250.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_command_accepts_hold_mode() {
+        let shared = SharedState::new(Settings::default(), false);
+
+        assert_eq!(process("SET 50 right 10 0 0 0 1 hold", &shared), "OK\n");
+        assert_eq!(process("ON 50 middle 10 0 0 0 1 hold", &shared), "OK\n");
+
+        let status = shared.status();
+        assert_eq!(status.settings.mode, ClickMode::Hold);
+        assert_eq!(status.settings.button, Button::Middle);
     }
 
     #[test]

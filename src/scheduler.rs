@@ -64,6 +64,14 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
         }
 
         let settings = snapshot.settings;
+
+        // Hold mode is not a click series: press once and keep the button
+        // down until the session stops or the settings change.
+        if settings.mode == ClickMode::Hold {
+            hold_button(shared, backend, settings, initial.version);
+            break;
+        }
+
         let period = jittered_period(settings, rng);
         let hold = if settings.mode == ClickMode::Random {
             clamp_hold(RANDOM_HOLD, period)
@@ -129,6 +137,8 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
                 single.multi_click = 1;
                 click_burst(shared, backend, single, hold, initial.version)
             }
+            // Hold mode is handled before the period is computed.
+            ClickMode::Hold => Burst::Interrupted,
         };
 
         match outcome {
@@ -144,6 +154,25 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
         if deadline <= Instant::now() {
             deadline = Instant::now();
         }
+    }
+}
+
+/// Press the selected button once and keep it down until the session ends.
+///
+/// The release always runs, including when the stop comes from the hotkey, a
+/// settings change or daemon shutdown.
+fn hold_button(shared: &SharedState, backend: &mut dyn Backend, settings: Settings, version: u64) {
+    if let Err(error) = backend.press(settings.button) {
+        shared.set_error(format!("press failed: {error:#}"));
+        shared.off();
+        return;
+    }
+
+    while !shared.wait_for_stop(version, MAX_SLEEP_SLICE) {}
+
+    if let Err(error) = backend.release(settings.button) {
+        shared.set_error(format!("release failed: {error:#}"));
+        shared.off();
     }
 }
 
@@ -216,7 +245,9 @@ fn jittered_period(settings: Settings, rng: &mut Rng) -> Duration {
         ClickMode::Random => {
             return settings.random_interval.clamp(MIN_PERIOD, MAX_PERIOD);
         }
-        ClickMode::Cursor | ClickMode::Point => Duration::from_secs_f64(1.0 / settings.cps),
+        ClickMode::Cursor | ClickMode::Point | ClickMode::Hold => {
+            Duration::from_secs_f64(1.0 / settings.cps)
+        }
     };
     jittered_interval(base, settings.jitter_pct, rng)
 }
@@ -416,6 +447,40 @@ mod tests {
         assert_eq!(
             presses.load(Ordering::SeqCst),
             releases.load(Ordering::SeqCst)
+        );
+
+        shared.quit();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn hold_mode_keeps_the_button_down_until_the_session_stops() {
+        let settings = Settings::default().with_mode(ClickMode::Hold);
+        let (shared, presses, releases, _moves, handle) = spawn_clicker(settings);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while presses.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 1, "one press is expected");
+
+        thread::sleep(Duration::from_millis(40));
+        assert_eq!(
+            releases.load(Ordering::SeqCst),
+            0,
+            "the button must stay down while the session runs"
+        );
+
+        shared.off();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while releases.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            releases.load(Ordering::SeqCst),
+            1,
+            "stopping must release the held button"
         );
 
         shared.quit();

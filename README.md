@@ -22,7 +22,7 @@
 # V-AutoClicker
 
 **A fast, minimal, lightweight autoclicker written on Rust for Windows and Linux.**<br>
-Native input, four click modes, twenty-nine themes, one small binary.
+Native input, five click modes, twenty-nine themes, one small binary.
 
 [Download](https://github.com/savvhurt/V-AutoClicker/releases/latest) ·
 [CLI](#cli) ·
@@ -38,6 +38,8 @@ Native input, four click modes, twenty-nine themes, one small binary.
 - **Cursor, Point, Sequence and Random modes** - click where the mouse is, at
   fixed coordinates, through up to 16 points in order, or at random points
   across the whole desktop.
+- **Hold mode** - press down the left, right or middle button and keep it held
+  until you press the hotkey or stop, then release it.
 - **Simple and Advanced layouts** - a compact Start/Stop panel or the full
   tabbed interface, switchable at any time.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
@@ -141,6 +143,14 @@ Random mode ignores CPS, hold, jitter and multi-click: it simply waits for the
 session limit and start delay still apply. Points are kept 8 px away from the
 edges and cover every monitor, including negative virtual-desktop coordinates.
 
+### Hold mode
+
+Hold mode does not repeat clicks. It presses the chosen button once and keeps it
+down until you stop: press the power button or the global toggle hotkey again,
+and the button is released. CPS, hold time, jitter, multi-click and the session
+limit are ignored; the start delay still applies. Choose it in the **Mode**
+segment or pass `--hold-button` on the command line.
+
 ## Windows
 
 ### Quick start
@@ -188,6 +198,7 @@ One-off run (Ctrl+C stops):
 v-autoclicker run --cps 50 --button left --hold-ms 10
 v-autoclicker on --cps 100 --button right --limit 200 --delay-ms 1500
 v-autoclicker on --cps 20 --multi-click 2 --x 640 --y 360
+v-autoclicker on --button left --hold-button
 ```
 
 | Option | Default | Description |
@@ -200,6 +211,7 @@ v-autoclicker on --cps 20 --multi-click 2 --x 640 --y 360
 | `--delay-ms MS` | `0` | Delay before a new session, `0-10000` |
 | `--multi-click N` | `1` | Clicks per pulse: `1`, `2` or `3` |
 | `--x X`, `--y Y` | - | Fixed point; both are required together |
+| `--hold-button` | - | Hold the selected button down until toggled off |
 | `--duration-secs SECS` | - | `run` only: stop after N seconds |
 | `--hotkey COMBO` | `ctrl+alt+c` | Windows only, applied live |
 | `--hold-hotkey COMBO` | - | Windows hold-to-click key |
@@ -211,7 +223,8 @@ Sequence and random mode intervals are configured in the GUI.
 
 The GUI has two layouts. **Simple** keeps only Start/Stop, the session state,
 the mouse button and the speed slider on one compact screen; in Random mode the
-speed slider becomes the random interval. **Advanced** is the full interface
+speed slider becomes the random interval, and in Hold mode it is replaced by a
+short reminder that the button stays down until you stop. **Advanced** is the full interface
 with the **Clicks**, **Mode**, **Hotkeys** and **System** tabs. The
 Simple/Advanced toggle is always visible in the top bar, and the choice is saved
 in `gui.toml`. The pin in the top bar toggles **Always on top**; the same switch
