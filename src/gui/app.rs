@@ -4068,7 +4068,7 @@ fn hotkey_field(
             theme::line()
         },
     ))
-    .corner_radius(CornerRadius::same(7))
+    .corner_radius(egui::CornerRadius::same(7))
     .min_size(Vec2::new(width, 24.0));
 
     ui.add(button)
