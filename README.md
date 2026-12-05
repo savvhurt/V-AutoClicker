@@ -28,7 +28,7 @@ Native input, five click modes, twenty-nine themes, one small binary.
 [CLI](#cli) ·
 [Build from source](#build-from-source)
 
-<img src="docs/gui.png" alt="V-AutoClicker interface" width="460">
+<img src="docs/gui.png" alt="V-AutoClicker interface" width="420">
 
 </div>
 
@@ -240,7 +240,7 @@ control is hidden there instead of silently doing nothing.
 
 Settings apply live, including while clicking.
 
-The window opens at 380×214 in Simple and 460×450 in Advanced (460×470 on
+The window opens at 380×214 in Simple and 420×450 in Advanced (420×470 on
 Linux, where the daemon footer takes the extra row). A tiling compositor may
 override this: on **niri** the GUI is tiled by default, so the compact size only
 applies when the window floats. To keep it at the designed size, add:
@@ -255,7 +255,7 @@ window-rule {
 ### Profiles
 
 <p align="center">
-  <img src="docs/gui-profiles.png" alt="Click profiles in the System tab" width="460">
+  <img src="docs/gui-profiles.png" alt="Click profiles in the System tab" width="420">
 </p>
 
 The **System** tab starts with a profile selector. A profile stores every click
@@ -330,7 +330,7 @@ cards:
 </p>
 
 <p align="center">
-  <img src="docs/gui-glass.png" alt="V-AutoClicker Liquid Glass theme" width="460">
+  <img src="docs/gui-glass.png" alt="V-AutoClicker Liquid Glass theme" width="420">
 </p>
 
 Languages: Auto, English, Русский, Deutsch, Français, Español, Português.

@@ -28,18 +28,18 @@ const TOGGLE_TIMEOUT: Duration = Duration::from_secs(3);
 const STATUS_STALE_AFTER: Duration = Duration::from_secs(3);
 const WORKER_RESTART_COOLDOWN: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_millis(1500);
-const CONTENT_WIDTH: f32 = 424.0;
+const CONTENT_WIDTH: f32 = 396.0;
 /// Width of the stacked Simple/Advanced switch beside the click report card.
 const LAYOUT_SWITCH_WIDTH: f32 = 88.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
-const WINDOW_SIZE: [f32; 2] = [460.0, 450.0];
+const WINDOW_SIZE: [f32; 2] = [420.0, 450.0];
 #[cfg(not(windows))]
-const WINDOW_SIZE: [f32; 2] = [460.0, 470.0];
+const WINDOW_SIZE: [f32; 2] = [420.0, 470.0];
 #[cfg(windows)]
-const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 420.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 420.0];
 #[cfg(not(windows))]
-const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 440.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 440.0];
 const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 214.0];
 const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 200.0];
 const LABEL_WIDTH: f32 = 124.0;
@@ -1581,68 +1581,69 @@ impl GuiApp {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
 
-        // The report card and the layout switch share one row: the switch is
-        // stacked in a narrow column on the right, so the card can keep most
-        // of the width and the extra header row is no longer needed.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 6.0).max(180.0);
+        // One card holds the report, the power button and the layout switch.
+        // Keeping the switch inside the card removes the separate side column,
+        // which is what lets the window be narrower.
+        theme::card_show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 6.0).max(160.0);
 
-            let hero = ui.allocate_ui_with_layout(
-                Vec2::new(hero_width, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    theme::card_show(ui, |ui| {
-                        ui.set_width(ui.available_width());
+                let hero = ui.allocate_ui_with_layout(
+                    Vec2::new(hero_width, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
                         self.draw_hero(ui);
                         if advanced {
                             self.draw_metrics(ui);
                         }
-                    });
-                },
-            );
+                    },
+                );
 
-            let pinned = always_on_top_supported();
-            let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 44.0;
-            ui.allocate_ui_with_layout(
-                Vec2::new(LAYOUT_SWITCH_WIDTH, hero.response.rect.height()),
-                Layout::top_down(Align::Center),
-                |ui| {
-                    ui.add_space(((hero.response.rect.height() - content_height) * 0.5).max(0.0));
+                let pinned = always_on_top_supported();
+                let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 44.0;
+                let column_height = hero.response.rect.height().max(content_height);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(LAYOUT_SWITCH_WIDTH, column_height),
+                    Layout::top_down(Align::Center),
+                    |ui| {
+                        ui.add_space(((column_height - content_height) * 0.5).max(0.0));
 
-                    if pinned {
-                        if widgets::pin_button(ui, self.always_on_top)
-                            .on_hover_text(self.t(Key::RowAlwaysOnTop))
-                            .clicked()
-                        {
-                            toggle_pin = true;
+                        if pinned {
+                            if widgets::pin_button(ui, self.always_on_top)
+                                .on_hover_text(self.t(Key::RowAlwaysOnTop))
+                                .clicked()
+                            {
+                                toggle_pin = true;
+                            }
+                            ui.add_space(4.0);
                         }
-                        ui.add_space(4.0);
-                    }
 
-                    let mut simple = self.simple_mode;
-                    let switch = ui.allocate_ui_with_layout(
-                        Vec2::new(LAYOUT_SWITCH_WIDTH, 44.0),
-                        Layout::top_down(Align::Center),
-                        |ui| {
-                            ui.set_width(LAYOUT_SWITCH_WIDTH);
-                            widgets::segmented_vertical(
-                                ui,
-                                "layout_switch",
-                                &mut simple,
-                                &[
-                                    (true, self.t(Key::ModeSimple)),
-                                    (false, self.t(Key::ModeAdvanced)),
-                                ],
-                            )
-                        },
-                    );
-                    if switch.inner {
-                        toggle_mode = true;
-                    }
-                    switch.response.on_hover_text(self.t(Key::HintLayout));
-                },
-            );
+                        let mut simple = self.simple_mode;
+                        let switch = ui.allocate_ui_with_layout(
+                            Vec2::new(LAYOUT_SWITCH_WIDTH, 44.0),
+                            Layout::top_down(Align::Center),
+                            |ui| {
+                                ui.set_width(LAYOUT_SWITCH_WIDTH);
+                                widgets::segmented_vertical(
+                                    ui,
+                                    "layout_switch",
+                                    &mut simple,
+                                    &[
+                                        (true, self.t(Key::ModeSimple)),
+                                        (false, self.t(Key::ModeAdvanced)),
+                                    ],
+                                )
+                            },
+                        );
+                        if switch.inner {
+                            toggle_mode = true;
+                        }
+                        switch.response.on_hover_text(self.t(Key::HintLayout));
+                    },
+                );
+            });
         });
 
         if toggle_mode {
@@ -1830,6 +1831,21 @@ impl GuiApp {
             .map(|(tone, _)| *tone)
             .unwrap_or_else(theme::muted);
 
+        // Advanced carries the product name as its headline and keeps the
+        // session state as a compact line, so the brand is back without adding
+        // another row to the card.
+        let show_brand = !self.simple_mode;
+        let display_title = if show_brand {
+            "V-AutoClicker"
+        } else {
+            title.as_str()
+        };
+        let subtitle = if show_brand {
+            format!("{title} · {description}")
+        } else {
+            description_text.to_string()
+        };
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let busy = pending.is_some() || self.start_guard.is_some();
@@ -1852,24 +1868,26 @@ impl GuiApp {
                 |ui| {
                     ui.add_space(1.0);
                     ui.label(
-                        RichText::new(title)
+                        RichText::new(display_title)
                             .font(theme::sans_semibold(16.0))
                             .color(theme::text()),
                     );
 
                     ui.add_space(1.0);
                     let label = egui::Label::new(
-                        RichText::new(description_text)
+                        RichText::new(&subtitle)
                             .font(theme::sans(10.0))
                             .color(description_color),
                     );
-                    let label = if notice.is_some() {
+                    let label = if show_brand || notice.is_some() {
                         label.truncate()
                     } else {
                         label.wrap()
                     };
                     let response = ui.add(label);
-                    if let Some((_, text)) = &notice {
+                    if show_brand {
+                        response.on_hover_text(&subtitle);
+                    } else if let Some((_, text)) = &notice {
                         response.on_hover_text(text);
                     }
                 },
