@@ -226,9 +226,9 @@ the mouse button and the speed slider on one compact screen; in Random mode the
 speed slider becomes the random interval, and in Hold mode it is replaced by a
 short reminder that the button stays down until you stop. **Advanced** is the full interface
 with the **Clicks**, **Mode**, **Hotkeys** and **System** tabs. The
-Simple/Advanced toggle sits next to the session report, and the choice is saved
-in `gui.toml`. The pin above it toggles **Always on top**; the same switch
-is available in the **System** tab.
+Simple/Advanced button sits in the top-right corner of the session report card,
+and the choice is saved in `gui.toml`. The pin beside it toggles **Always on
+top**; the same switch is available in the **System** tab.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the
 compositor owns window stacking (and niri has no always-on-top action), so the

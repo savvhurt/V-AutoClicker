@@ -29,8 +29,6 @@ const STATUS_STALE_AFTER: Duration = Duration::from_secs(3);
 const WORKER_RESTART_COOLDOWN: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_millis(1500);
 const CONTENT_WIDTH: f32 = 396.0;
-/// Width of the stacked Simple/Advanced switch beside the click report card.
-const LAYOUT_SWITCH_WIDTH: f32 = 88.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
 const WINDOW_SIZE: [f32; 2] = [420.0, 450.0];
@@ -1582,68 +1580,51 @@ impl GuiApp {
         let mut toggle_pin = false;
 
         // One card holds the report, the power button and the layout switch.
-        // Keeping the switch inside the card removes the separate side column,
-        // which is what lets the window be narrower.
         theme::card_show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 6.0).max(160.0);
 
-                let hero = ui.allocate_ui_with_layout(
-                    Vec2::new(hero_width, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| {
-                        self.draw_hero(ui);
-                        if advanced {
-                            self.draw_metrics(ui);
-                        }
-                    },
-                );
+            let pinned = always_on_top_supported();
+            let controls_width =
+                widgets::LAYOUT_TOGGLE_WIDTH + if pinned { 4.0 + 26.0 } else { 0.0 };
+            let controls_rect = egui::Rect::from_min_size(
+                egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
+                Vec2::new(controls_width, 26.0),
+            );
 
-                let pinned = always_on_top_supported();
-                let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 44.0;
-                let column_height = hero.response.rect.height().max(content_height);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(LAYOUT_SWITCH_WIDTH, column_height),
-                    Layout::top_down(Align::Center),
-                    |ui| {
-                        ui.add_space(((column_height - content_height) * 0.5).max(0.0));
+            self.draw_hero(ui, controls_width + 6.0);
+            if advanced {
+                self.draw_metrics(ui);
+            }
 
-                        if pinned {
-                            if widgets::pin_button(ui, self.always_on_top)
-                                .on_hover_text(self.t(Key::RowAlwaysOnTop))
-                                .clicked()
-                            {
-                                toggle_pin = true;
-                            }
-                            ui.add_space(4.0);
-                        }
-
-                        let mut simple = self.simple_mode;
-                        let switch = ui.allocate_ui_with_layout(
-                            Vec2::new(LAYOUT_SWITCH_WIDTH, 44.0),
-                            Layout::top_down(Align::Center),
-                            |ui| {
-                                ui.set_width(LAYOUT_SWITCH_WIDTH);
-                                widgets::segmented_vertical(
-                                    ui,
-                                    "layout_switch",
-                                    &mut simple,
-                                    &[
-                                        (true, self.t(Key::ModeSimple)),
-                                        (false, self.t(Key::ModeAdvanced)),
-                                    ],
-                                )
-                            },
-                        );
-                        if switch.inner {
-                            toggle_mode = true;
-                        }
-                        switch.response.on_hover_text(self.t(Key::HintLayout));
-                    },
-                );
-            });
+            // The toggle sits in the card's top-right corner, above the
+            // metrics, instead of taking a full column beside the report.
+            let mut controls = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(controls_rect)
+                    .layout(Layout::right_to_left(Align::Min)),
+            );
+            if widgets::layout_toggle(
+                &mut controls,
+                self.t(if self.simple_mode {
+                    Key::ModeSimple
+                } else {
+                    Key::ModeAdvanced
+                }),
+            )
+            .on_hover_text(self.t(Key::HintLayout))
+            .clicked()
+            {
+                toggle_mode = true;
+            }
+            if pinned {
+                controls.add_space(4.0);
+                if widgets::pin_button(&mut controls, self.always_on_top)
+                    .on_hover_text(self.t(Key::RowAlwaysOnTop))
+                    .clicked()
+                {
+                    toggle_pin = true;
+                }
+            }
         });
 
         if toggle_mode {
@@ -1742,7 +1723,7 @@ impl GuiApp {
         }
     }
 
-    fn draw_hero(&mut self, ui: &mut Ui) {
+    fn draw_hero(&mut self, ui: &mut Ui, right_inset: f32) {
         let active = self.online && self.enabled;
         let pending = self.pending_toggle.map(|(start, _)| start);
         // The Simple window is too short for a separate notice card, so fold
@@ -1861,12 +1842,11 @@ impl GuiApp {
             }
 
             ui.add_space(9.0);
-            let width = ui.available_width();
+            let width = (ui.available_width() - right_inset).max(80.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(width, 42.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    ui.add_space(1.0);
                     ui.label(
                         RichText::new(display_title)
                             .font(theme::sans_semibold(16.0))

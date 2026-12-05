@@ -43,6 +43,98 @@ impl FieldMetrics {
     }
 }
 
+/// Width and height of the single Simple/Advanced toggle button.
+pub const LAYOUT_TOGGLE_WIDTH: f32 = 92.0;
+pub const LAYOUT_TOGGLE_HEIGHT: f32 = 24.0;
+
+/// Single-button layout toggle. Shows the active layout and swaps it on click.
+pub fn layout_toggle(ui: &mut Ui, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(LAYOUT_TOGGLE_WIDTH, LAYOUT_TOGGLE_HEIGHT),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("layout_toggle_hover"),
+        response.hovered(),
+        0.16,
+    );
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(7);
+    painter.rect_filled(
+        rect,
+        radius,
+        theme::alpha(theme::accent(), (16.0 + 12.0 * hover).round() as u8),
+    );
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(
+            1.0_f32,
+            theme::alpha(theme::accent(), (110.0 + 60.0 * hover).round() as u8),
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let color = theme::text();
+    let galley = painter.layout_no_wrap(label.to_owned(), theme::mono_medium(9.0), color);
+    painter.galley(
+        pos2(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        color,
+    );
+    paint_swap_icon(
+        painter,
+        pos2(rect.right() - 12.0, rect.center().y),
+        theme::accent(),
+    );
+
+    response
+}
+
+fn paint_swap_icon(painter: &Painter, center: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.1_f32, color);
+    let half = 3.4;
+    let y = 1.9;
+    painter.line_segment(
+        [center + vec2(-half, -y), center + vec2(half - 1.2, -y)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + vec2(half - 2.1, -y - 1.3),
+            center + vec2(half - 1.0, -y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + vec2(half - 2.1, -y + 1.3),
+            center + vec2(half - 1.0, -y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [center + vec2(-half + 1.2, y), center + vec2(half, y)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + vec2(-half + 2.1, y - 1.3),
+            center + vec2(-half + 1.0, y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            center + vec2(-half + 2.1, y + 1.3),
+            center + vec2(-half + 1.0, y),
+        ],
+        stroke,
+    );
+}
+
 /// A small pin that toggles the always-on-top window level.
 pub fn pin_button(ui: &mut Ui, active: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
@@ -239,7 +331,7 @@ pub fn tabs<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 26.0, true, false)
+    segmented_impl(ui, id_salt, selected, options, 26.0, true)
 }
 
 pub fn segmented<T: Copy + PartialEq>(
@@ -248,17 +340,7 @@ pub fn segmented<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 24.0, false, false)
-}
-
-/// Stacked version of [`segmented`] for narrow columns next to a card.
-pub fn segmented_vertical<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
-    selected: &mut T,
-    options: &[(T, &str)],
-) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 22.0, false, true)
+    segmented_impl(ui, id_salt, selected, options, 24.0, false)
 }
 
 fn segmented_impl<T: Copy + PartialEq>(
@@ -268,37 +350,21 @@ fn segmented_impl<T: Copy + PartialEq>(
     options: &[(T, &str)],
     height: f32,
     emphasize: bool,
-    vertical: bool,
 ) -> bool {
     if options.is_empty() {
         return false;
     }
 
     let count = options.len();
-    let total_height = if vertical {
-        height * count as f32
-    } else {
-        height
-    };
-    let (rect, _) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), total_height),
-        Sense::hover(),
-    );
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
     let response = ui
         .interact(rect, ui.make_persistent_id(id_salt), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     let segment_width = rect.width() / count as f32;
-    let segment_height = rect.height() / count as f32;
     let index_at = |position: Pos2| -> usize {
-        if vertical {
-            ((position.y - rect.top()) / segment_height)
-                .floor()
-                .clamp(0.0, (count - 1) as f32) as usize
-        } else {
-            ((position.x - rect.left()) / segment_width)
-                .floor()
-                .clamp(0.0, (count - 1) as f32) as usize
-        }
+        ((position.x - rect.left()) / segment_width)
+            .floor()
+            .clamp(0.0, (count - 1) as f32) as usize
     };
 
     let pointer = ui.ctx().pointer_hover_pos();
@@ -353,20 +419,10 @@ fn segmented_impl<T: Copy + PartialEq>(
     );
 
     for (index, (value, label)) in options.iter().enumerate() {
-        let segment = if vertical {
-            Rect::from_min_size(
-                pos2(
-                    rect.left() + 2.0,
-                    rect.top() + index as f32 * segment_height + 1.0,
-                ),
-                vec2(rect.width() - 4.0, segment_height - 2.0),
-            )
-        } else {
-            Rect::from_min_size(
-                pos2(rect.left() + index as f32 * segment_width, rect.top() + 2.0),
-                vec2(segment_width, rect.height() - 4.0),
-            )
-        };
+        let segment = Rect::from_min_size(
+            pos2(rect.left() + index as f32 * segment_width, rect.top() + 2.0),
+            vec2(segment_width, rect.height() - 4.0),
+        );
         let is_selected = *value == before;
         let is_hovered = hovered == Some(index);
         let segment_radius = CornerRadius::same(if glass {
