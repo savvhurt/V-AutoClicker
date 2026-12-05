@@ -753,14 +753,14 @@ pub fn card() -> egui::Frame {
             .fill(alpha(Color32::WHITE, 118))
             .stroke(Stroke::new(1.0_f32, alpha(Color32::WHITE, 195)))
             .corner_radius(CornerRadius::same(GLASS_CARD_RADIUS))
-            .inner_margin(Margin::symmetric(14, 8));
+            .inner_margin(Margin::symmetric(12, 6));
     }
 
     egui::Frame::new()
         .fill(panel())
         .stroke(Stroke::new(1.0_f32, line_soft()))
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(12, 8))
+        .inner_margin(Margin::symmetric(11, 6))
 }
 
 /// Draw a card and add the thin specular edge that makes the glass read as a
@@ -1693,7 +1693,7 @@ pub fn notice_frame(tone: Color32) -> egui::Frame {
     egui::Frame::new()
         .fill(alpha(tone, if palette().dark { 18 } else { 12 }))
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(9, 3))
+        .inner_margin(Margin::symmetric(9, 2))
 }
 
 fn install_fonts(ctx: &egui::Context) {

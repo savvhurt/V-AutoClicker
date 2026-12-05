@@ -33,15 +33,15 @@ const CONTENT_WIDTH: f32 = 424.0;
 const LAYOUT_SWITCH_WIDTH: f32 = 88.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
-const WINDOW_SIZE: [f32; 2] = [460.0, 540.0];
+const WINDOW_SIZE: [f32; 2] = [460.0, 450.0];
 #[cfg(not(windows))]
-const WINDOW_SIZE: [f32; 2] = [460.0, 580.0];
+const WINDOW_SIZE: [f32; 2] = [460.0, 470.0];
 #[cfg(windows)]
-const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 480.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 420.0];
 #[cfg(not(windows))]
-const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 520.0];
-const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 236.0];
-const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 226.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [420.0, 440.0];
+const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 214.0];
+const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 200.0];
 const LABEL_WIDTH: f32 = 124.0;
 const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
@@ -1585,8 +1585,8 @@ impl GuiApp {
         // stacked in a narrow column on the right, so the card can keep most
         // of the width and the extra header row is no longer needed.
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 8.0).max(180.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let hero_width = (ui.available_width() - LAYOUT_SWITCH_WIDTH - 6.0).max(180.0);
 
             let hero = ui.allocate_ui_with_layout(
                 Vec2::new(hero_width, 0.0),
@@ -1603,7 +1603,7 @@ impl GuiApp {
             );
 
             let pinned = always_on_top_supported();
-            let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 48.0;
+            let content_height = if pinned { 26.0 + 4.0 } else { 0.0 } + 44.0;
             ui.allocate_ui_with_layout(
                 Vec2::new(LAYOUT_SWITCH_WIDTH, hero.response.rect.height()),
                 Layout::top_down(Align::Center),
@@ -1622,7 +1622,7 @@ impl GuiApp {
 
                     let mut simple = self.simple_mode;
                     let switch = ui.allocate_ui_with_layout(
-                        Vec2::new(LAYOUT_SWITCH_WIDTH, 48.0),
+                        Vec2::new(LAYOUT_SWITCH_WIDTH, 44.0),
                         Layout::top_down(Align::Center),
                         |ui| {
                             ui.set_width(LAYOUT_SWITCH_WIDTH);
@@ -1747,7 +1747,7 @@ impl GuiApp {
         // The Simple window is too short for a separate notice card, so fold
         // the notice into the hero subtitle instead of pushing the controls
         // out of the window.
-        let notice = if self.simple_mode && self.simple_notice_visible() {
+        let notice = if self.simple_mode && self.notice_visible() {
             let (tone, label, text) = self.notice_data();
             Some((tone, format!("{label} · {text}")))
         } else {
@@ -1833,7 +1833,7 @@ impl GuiApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let busy = pending.is_some() || self.start_guard.is_some();
-            let response = widgets::power_button(ui, active, busy, 48.0);
+            let response = widgets::power_button(ui, active, busy, 42.0);
             if response.clicked() && pending.is_none() {
                 if self.start_guard.is_some() {
                     self.cancel_start_guard();
@@ -1844,16 +1844,16 @@ impl GuiApp {
                 }
             }
 
-            ui.add_space(10.0);
+            ui.add_space(9.0);
             let width = ui.available_width();
             ui.allocate_ui_with_layout(
-                Vec2::new(width, 48.0),
+                Vec2::new(width, 42.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.add_space(1.0);
                     ui.label(
                         RichText::new(title)
-                            .font(theme::sans_semibold(17.0))
+                            .font(theme::sans_semibold(16.0))
                             .color(theme::text()),
                     );
 
@@ -1878,9 +1878,8 @@ impl GuiApp {
     }
 
     fn draw_metrics(&self, ui: &mut Ui) {
-        ui.add_space(1.0);
         theme::rule(ui);
-        ui.add_space(3.0);
+        ui.add_space(2.0);
         ui.columns(2, |columns| {
             metric(
                 &mut columns[0],
@@ -1901,7 +1900,6 @@ impl GuiApp {
                 &limit,
             );
         });
-        ui.add_space(1.0);
     }
 
     fn notice_data(&self) -> (Color32, &'static str, Cow<'_, str>) {
@@ -1958,7 +1956,7 @@ impl GuiApp {
         )
     }
 
-    fn simple_notice_visible(&self) -> bool {
+    fn notice_visible(&self) -> bool {
         let (_, title, _) = self.notice_data();
         title != self.t(Key::NoticeReady)
     }
@@ -1968,7 +1966,7 @@ impl GuiApp {
         theme::notice_frame(tone).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 20.0),
+                Vec2::new(ui.available_width(), 18.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     widgets::notice_line(ui, tone, title, &text);
@@ -3614,49 +3612,58 @@ impl egui_software_backend::App for GuiApp {
 
         theme::paint_backdrop(ui);
 
+        // Reserve the footer before the central panel: nesting the bottom panel
+        // inside the central panel makes the content area keep its full height
+        // instead of shrinking around the footer.
+        #[cfg(not(windows))]
+        if !self.simple_mode {
+            // Keep the footer pinned, but draw it as a regular card so it
+            // matches the hero and tab sections instead of reading as a flat
+            // full-width bar.
+            egui::Panel::bottom("daemon_footer")
+                .frame(
+                    Frame::new()
+                        .fill(theme::backdrop_fill())
+                        .inner_margin(Margin::symmetric(0, 0)),
+                )
+                .show_separator_line(false)
+                .show_inside(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
+                        ui.add_space(4.0);
+                        theme::card_show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.draw_footer(ui);
+                        });
+                        ui.add_space(6.0);
+                    });
+                });
+        }
+
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
                     .fill(theme::backdrop_fill())
-                    .inner_margin(Margin::symmetric(16, 10)),
+                    .inner_margin(Margin::symmetric(12, 8)),
             )
             .show_inside(ui, |ui| {
-                #[cfg(not(windows))]
-                if !self.simple_mode {
-                    // Keep the footer pinned, but draw it as a regular card so
-                    // it matches the hero and tab sections instead of reading
-                    // as a flat full-width bar.
-                    egui::Panel::bottom("daemon_footer")
-                        .frame(
-                            Frame::new()
-                                .fill(Color32::TRANSPARENT)
-                                .inner_margin(Margin::symmetric(0, 0)),
-                        )
-                        .show_separator_line(false)
-                        .show_inside(ui, |ui| {
-                            ui.vertical_centered(|ui| {
-                                ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                                ui.add_space(6.0);
-                                theme::card_show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    self.draw_footer(ui);
-                                });
-                                ui.add_space(8.0);
-                            });
-                        });
-                }
-
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
                     let advanced = !self.simple_mode;
                     self.draw_header(ui, advanced);
-                    ui.add_space(if advanced { 6.0 } else { 8.0 });
+                    ui.add_space(if advanced { 4.0 } else { 6.0 });
 
                     if advanced {
-                        self.draw_notice(ui);
-                        ui.add_space(8.0);
+                        // The neutral "ready" strip is only reassurance; skip
+                        // it so the compact window does not spend a whole row
+                        // on a message the footer already covers. Errors and
+                        // warnings still get their own strip.
+                        if self.notice_visible() {
+                            self.draw_notice(ui);
+                            ui.add_space(5.0);
+                        }
                         self.draw_tabs(ui);
-                        ui.add_space(8.0);
+                        ui.add_space(5.0);
 
                         egui::ScrollArea::vertical()
                             .id_salt(("tab_scroll", self.tab))
@@ -4087,7 +4094,7 @@ fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str) {
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             RichText::new(value)
-                .font(theme::mono_medium(15.0))
+                .font(theme::mono_medium(14.0))
                 .color(theme::text()),
         );
         ui.label(

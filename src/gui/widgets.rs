@@ -239,7 +239,7 @@ pub fn tabs<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 30.0, true, false)
+    segmented_impl(ui, id_salt, selected, options, 26.0, true, false)
 }
 
 pub fn segmented<T: Copy + PartialEq>(
@@ -258,7 +258,7 @@ pub fn segmented_vertical<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, &str)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 24.0, false, true)
+    segmented_impl(ui, id_salt, selected, options, 22.0, false, true)
 }
 
 fn segmented_impl<T: Copy + PartialEq>(
