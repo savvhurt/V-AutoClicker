@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::hotkey::Hotkey;
-use crate::state::{Button, Point, SharedState};
+use crate::state::{Button, KeyCombo, Point, SharedState};
 
 pub struct WindowsBackend;
 
@@ -40,6 +40,18 @@ impl super::Backend for WindowsBackend {
         true
     }
 
+    fn press_key(&mut self, key: KeyCombo) -> Result<()> {
+        send_key(key, true)
+    }
+
+    fn release_key(&mut self, key: KeyCombo) -> Result<()> {
+        send_key(key, false)
+    }
+
+    fn supports_keys(&self) -> bool {
+        true
+    }
+
     fn screen_bounds(&mut self) -> Result<super::ScreenBounds> {
         use windows::Win32::UI::WindowsAndMessaging::{
             GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
@@ -57,6 +69,42 @@ impl super::Backend for WindowsBackend {
         }
         Ok(bounds)
     }
+}
+
+/// Centre of the whole virtual desktop in physical pixels.
+pub fn screen_center() -> Result<Point> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+
+    let x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+    let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+    if width <= 0 || height <= 0 {
+        bail!("failed to read the virtual screen size");
+    }
+    Ok(Point::new(x + width / 2, y + height / 2))
+}
+
+/// Centre of the foreground window. If V-AutoClicker itself is focused this
+/// returns the centre of the app window, so the caller shows a hint to focus
+/// the target first.
+pub fn active_window_center() -> Result<Point> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+
+    let window = unsafe { GetForegroundWindow() };
+    if window.0 == 0 {
+        bail!("there is no foreground window");
+    }
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(window, &mut rect) }.context("GetWindowRect failed")?;
+    Ok(Point::new(
+        (rect.left + rect.right) / 2,
+        (rect.top + rect.bottom) / 2,
+    ))
 }
 
 pub fn cursor_position() -> Result<Point> {
@@ -96,6 +144,59 @@ pub fn capture_point() -> Result<Option<Point>> {
             return cursor_position().map(Some);
         }
     }
+}
+
+fn send_key(key: KeyCombo, pressed: bool) -> Result<()> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+        VIRTUAL_KEY,
+    };
+
+    let modifiers: Vec<u32> = [
+        (key.ctrl, 0x11),  // VK_CONTROL
+        (key.alt, 0x12),   // VK_MENU
+        (key.shift, 0x10), // VK_SHIFT
+        (key.win, 0x5B),   // VK_LWIN
+    ]
+    .into_iter()
+    .filter_map(|(enabled, vk)| enabled.then_some(vk))
+    .collect();
+
+    let input = |vk: u32, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk as u16),
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+
+    let mut inputs = Vec::with_capacity(modifiers.len() + 1);
+    if pressed {
+        for modifier in &modifiers {
+            inputs.push(input(*modifier, false));
+        }
+        inputs.push(input(key.vk, false));
+    } else {
+        inputs.push(input(key.vk, true));
+        for modifier in modifiers.iter().rev() {
+            inputs.push(input(*modifier, true));
+        }
+    }
+
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    if sent == 0 {
+        bail!("SendInput failed: {}", std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn move_cursor(point: Point) -> Result<()> {

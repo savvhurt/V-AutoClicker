@@ -12,8 +12,9 @@ use interprocess::local_socket::{
     Listener, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*,
 };
 
+use crate::hotkey::Hotkey;
 use crate::platform;
-use crate::state::{Button, ClickMode, Point, Settings, SharedState};
+use crate::state::{Button, ClickMode, KeyCombo, Point, Settings, SharedState};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_COMMAND_BYTES: u64 = 4096;
@@ -209,6 +210,12 @@ fn process(line: &str, shared: &SharedState) -> String {
     }
 }
 
+fn settings_error(error: &str) -> String {
+    let error = error.trim();
+    let error = error.strip_prefix("ERR ").unwrap_or(error);
+    format!("ERR {error}\n")
+}
+
 fn handle_on(parts: std::str::SplitWhitespace<'_>, shared: &SharedState) -> String {
     match parse_settings(parts, "ON") {
         Ok(settings) => match settings.readiness() {
@@ -216,9 +223,9 @@ fn handle_on(parts: std::str::SplitWhitespace<'_>, shared: &SharedState) -> Stri
                 shared.on(settings);
                 "OK\n".to_string()
             }
-            Err(error) => format!("ERR {error}\n"),
+            Err(error) => settings_error(&error.to_string()),
         },
-        Err(error) => format!("ERR {error}\n"),
+        Err(error) => settings_error(&error),
     }
 }
 
@@ -228,7 +235,7 @@ fn handle_set(parts: std::str::SplitWhitespace<'_>, shared: &SharedState) -> Str
             shared.set_settings(settings);
             "OK\n".to_string()
         }
-        Err(error) => format!("ERR {error}\n"),
+        Err(error) => settings_error(&error),
     }
 }
 
@@ -372,6 +379,7 @@ fn parse_settings(
     let mut points = Vec::new();
     let mut interval_ms = crate::state::DEFAULT_POINT_INTERVAL_MS;
     let mut random_interval_ms = crate::state::DEFAULT_RANDOM_INTERVAL_MS;
+    let mut key = KeyCombo::default();
 
     if let Some(value) = parts.next() {
         if let Some(parsed) = ClickMode::parse(value) {
@@ -413,6 +421,14 @@ fn parse_settings(
                     }
                 }
                 ClickMode::Hold => {}
+                ClickMode::Keys => {
+                    let value = parts
+                        .next()
+                        .ok_or_else(|| "ERR key mode requires a key\n".to_string())?;
+                    key = Hotkey::parse(value)
+                        .map(|hotkey| hotkey.combo())
+                        .map_err(|error| format!("ERR {error}\n"))?;
+                }
             }
         } else {
             // Protocol 1-3 commands append the fixed point directly after
@@ -444,7 +460,7 @@ fn parse_settings(
         .and_then(|settings| settings.with_limit(limit))
         .and_then(|settings| settings.with_delay_ms(delay_ms))
         .and_then(|settings| settings.with_multi_click(multi_click))
-        .map(|settings| settings.with_mode(mode))
+        .map(|settings| settings.with_mode(mode).with_key(key))
         .and_then(|settings| settings.with_target(target))
         .and_then(|settings| settings.with_points(&points))
         .and_then(|settings| settings.with_point_interval_ms(interval_ms))
@@ -536,6 +552,25 @@ mod tests {
         let status = shared.status();
         assert_eq!(status.settings.limit, 42);
         assert!((status.settings.delay_ms() - 300.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn set_command_accepts_key_mode() {
+        let shared = SharedState::new(Settings::default(), false);
+
+        assert_eq!(
+            process("SET 125 left 10 0 0 0 1 keys ctrl+shift+a", &shared),
+            "OK\n"
+        );
+
+        let status = shared.status();
+        assert_eq!(status.settings.mode, ClickMode::Keys);
+        assert_eq!(status.settings.key.to_string(), "ctrl+shift+a");
+
+        assert_eq!(
+            process("SET 125 left 10 0 0 0 1 keys no-such-key", &shared),
+            "ERR unsupported hotkey key `NO-SUCH-KEY`\n"
+        );
     }
 
     #[test]

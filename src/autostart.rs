@@ -136,27 +136,23 @@ fn autostart_path() -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn config_home() -> Result<PathBuf> {
-    if let Some(directory) = env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(directory));
+fn xdg_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
+    if let Some(directory) = crate::platform::env_dir(variable) {
+        return Ok(directory);
     }
-    home().map(|home| home.join(".config"))
+    crate::platform::home_dir()
+        .map(|home| home.join(fallback))
+        .ok_or_else(|| anyhow::anyhow!("the HOME environment variable is not set"))
+}
+
+#[cfg(target_os = "linux")]
+fn config_home() -> Result<PathBuf> {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
 }
 
 #[cfg(target_os = "linux")]
 fn data_home() -> Result<PathBuf> {
-    if let Some(directory) = env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(directory));
-    }
-    home().map(|home| home.join(".local").join("share"))
-}
-
-#[cfg(target_os = "linux")]
-fn home() -> Result<PathBuf> {
-    env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("the HOME environment variable is not set"))
+    xdg_dir("XDG_DATA_HOME", ".local/share")
 }
 
 #[cfg(target_os = "linux")]
@@ -215,12 +211,10 @@ mod windows_registry {
     };
     use windows::core::PCWSTR;
 
+    use crate::platform::wide;
+
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const VALUE_NAME: &str = "V-AutoClicker";
-
-    fn wide(value: &str) -> Vec<u16> {
-        value.encode_utf16().chain(std::iter::once(0)).collect()
-    }
 
     fn open_key(access: REG_SAM_FLAGS) -> Result<Option<HKEY>> {
         let subkey = wide(RUN_KEY);

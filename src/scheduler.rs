@@ -95,6 +95,14 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
                 }
                 click_burst(shared, backend, settings, hold, initial.version)
             }
+            ClickMode::Keys => {
+                if !backend.supports_keys() {
+                    shared.set_error("sending keys is not supported on this platform".to_string());
+                    shared.off();
+                    break;
+                }
+                click_burst(shared, backend, settings, hold, initial.version)
+            }
             ClickMode::Sequence => {
                 let count = settings.point_count();
                 if count == 0 {
@@ -183,10 +191,16 @@ fn click_burst(
     hold: Duration,
     version: u64,
 ) -> Burst {
-    let clicks = settings.multi_click.max(1);
+    // Key spam repeats one key press per period; the hidden multi-click
+    // setting belongs to mouse modes and must not triple the key rate.
+    let clicks = if settings.mode == ClickMode::Keys {
+        1
+    } else {
+        settings.multi_click.max(1)
+    };
 
     for index in 0..clicks {
-        if let Err(error) = backend.press(settings.button) {
+        if let Err(error) = press_input(backend, settings) {
             shared.set_error(format!("press failed: {error:#}"));
             shared.off();
             return Burst::Interrupted;
@@ -195,7 +209,7 @@ fn click_burst(
         // Even when the stop flag interrupts the hold, the button is
         // released immediately afterwards.
         let completed = sleep_until(Instant::now() + hold, shared, version);
-        if let Err(error) = backend.release(settings.button) {
+        if let Err(error) = release_input(backend, settings) {
             shared.set_error(format!("release failed: {error:#}"));
             shared.off();
             return Burst::Interrupted;
@@ -215,6 +229,22 @@ fn click_burst(
     }
 
     Burst::Completed
+}
+
+fn press_input(backend: &mut dyn Backend, settings: Settings) -> anyhow::Result<()> {
+    if settings.mode == ClickMode::Keys {
+        backend.press_key(settings.key)
+    } else {
+        backend.press(settings.button)
+    }
+}
+
+fn release_input(backend: &mut dyn Backend, settings: Settings) -> anyhow::Result<()> {
+    if settings.mode == ClickMode::Keys {
+        backend.release_key(settings.key)
+    } else {
+        backend.release(settings.button)
+    }
 }
 
 fn move_to_target(shared: &SharedState, backend: &mut dyn Backend, target: Option<Point>) -> bool {
@@ -245,7 +275,7 @@ fn jittered_period(settings: Settings, rng: &mut Rng) -> Duration {
         ClickMode::Random => {
             return settings.random_interval.clamp(MIN_PERIOD, MAX_PERIOD);
         }
-        ClickMode::Cursor | ClickMode::Point | ClickMode::Hold => {
+        ClickMode::Cursor | ClickMode::Point | ClickMode::Hold | ClickMode::Keys => {
             Duration::from_secs_f64(1.0 / settings.cps)
         }
     };

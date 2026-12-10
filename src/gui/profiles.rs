@@ -239,11 +239,12 @@ fn prepare_export_path(path: PathBuf, name: &str) -> PathBuf {
 }
 
 fn expand_path(text: &str) -> PathBuf {
+    let home = crate::platform::home_dir();
     if text == "~" {
-        return home_directory().unwrap_or_else(|| PathBuf::from(text));
+        return home.unwrap_or_else(|| PathBuf::from(text));
     }
     if let Some(rest) = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
-        if let Some(home) = home_directory() {
+        if let Some(home) = home {
             return home.join(rest);
         }
     }
@@ -253,7 +254,7 @@ fn expand_path(text: &str) -> PathBuf {
 /// Suggested `~/Documents/<name>.toml`, falling back to the home directory or
 /// the current directory when Documents does not exist.
 pub fn default_export_path(name: &str) -> PathBuf {
-    let base = home_directory()
+    let base = crate::platform::home_dir()
         .map(|home| {
             let documents = home.join("Documents");
             if documents.is_dir() { documents } else { home }
@@ -290,18 +291,6 @@ pub fn file_name(name: &str) -> String {
         slug.pop();
     }
     format!("{slug}.toml")
-}
-
-fn home_directory() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        if let Some(home) = env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
-            return Some(PathBuf::from(home));
-        }
-    }
-    env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
 }
 
 #[cfg(test)]
@@ -447,7 +436,7 @@ mod tests {
     #[test]
     fn text_paths_expand_tilde_and_add_extension() {
         let path = resolve_text_path("~/profiles/Work", "Work").unwrap();
-        if let Some(home) = home_directory() {
+        if let Some(home) = crate::platform::home_dir() {
             assert_eq!(path, home.join("profiles").join("Work.toml"));
         }
 

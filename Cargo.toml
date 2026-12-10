@@ -1,6 +1,6 @@
 [package]
 name = "v-autoclicker"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.85"
 build = "build.rs"
@@ -11,6 +11,7 @@ gui = [
     "dep:egui",
     "dep:egui_software_backend",
     "dep:egui-winit",
+    "dep:image",
     "dep:png",
     "dep:serde",
     "dep:serde_json",
@@ -27,6 +28,7 @@ ctrlc = "3.5.2"
 egui = { version = "0.34.0", optional = true, default-features = false }
 egui_software_backend = { version = "0.0.3", optional = true }
 fs2 = "0.4.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
 interprocess = "2.4.7"
 png = { version = "0.18", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }

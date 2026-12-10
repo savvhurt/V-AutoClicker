@@ -1,5 +1,7 @@
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -9,38 +11,47 @@ use std::time::{Duration, Instant};
 use egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Sense, Ui, Vec2};
 use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
-use super::config::{self, Theme};
+use super::config::{
+    self, BackgroundFit, CustomTheme, Theme, ThemeBackground, ThemeChoice, format_hex_color,
+};
 use super::profiles::{self, ActiveProfile, Preset, Profile};
 use super::worker::{Command, Event, Worker};
 use super::{theme, widgets};
 
 use crate::i18n::{self, Key, Lang, Language};
 use crate::state::{
-    Button, ClickMode, MAX_DELAY_MS, MAX_LIMIT, MAX_POINT_INTERVAL_MS, MAX_POINTS,
+    Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_LIMIT, MAX_POINT_INTERVAL_MS, MAX_POINTS,
     MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, Status, StopReason,
     format_decimal,
 };
 use crate::update::{self, Release};
 
 const APPLY_DEBOUNCE: Duration = Duration::from_millis(250);
+const WIZARD_COUNTDOWN: Duration = Duration::from_secs(3);
+const WIZARD_TEST_SECONDS: f64 = 2.0;
 const SYNC_GRACE: Duration = Duration::from_millis(800);
 const TOGGLE_TIMEOUT: Duration = Duration::from_secs(3);
 const STATUS_STALE_AFTER: Duration = Duration::from_secs(3);
 const WORKER_RESTART_COOLDOWN: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_millis(1500);
-const CONTENT_WIDTH: f32 = 396.0;
+const CONTENT_WIDTH: f32 = 404.0;
 // Windows has no daemon footer, so the advanced layout can be shorter there.
 #[cfg(windows)]
-const WINDOW_SIZE: [f32; 2] = [420.0, 450.0];
+const WINDOW_SIZE: [f32; 2] = [440.0, 520.0];
 #[cfg(not(windows))]
-const WINDOW_SIZE: [f32; 2] = [420.0, 470.0];
+const WINDOW_SIZE: [f32; 2] = [440.0, 554.0];
 #[cfg(windows)]
-const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 420.0];
+const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 480.0];
 #[cfg(not(windows))]
-const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 440.0];
-const SIMPLE_WINDOW_SIZE: [f32; 2] = [380.0, 214.0];
-const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [360.0, 200.0];
-const LABEL_WIDTH: f32 = 124.0;
+const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 514.0];
+const SIMPLE_WINDOW_SIZE: [f32; 2] = [400.0, 250.0];
+const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 240.0];
+/// Width reserved for the title column. It is wide enough for the longest
+/// translations at the normal font size, and labels wrap instead of running
+/// into the controls when a language needs more room.
+const LABEL_WIDTH: f32 = 136.0;
+const ROW_HEIGHT: f32 = widgets::ROW_HEIGHT;
+const ROW_GAP: f32 = 4.0;
 const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
 const SCREEN_MARGIN_X: f32 = 48.0;
@@ -59,6 +70,14 @@ enum Tab {
 enum RecordTarget {
     Toggle,
     Hold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuickTarget {
+    Screen,
+    Window,
+    Paste,
+    Copy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +148,7 @@ struct DraftSettings {
     points: [Option<Point>; MAX_POINTS],
     point_interval_ms: f64,
     random_interval_ms: f64,
+    key: KeyCombo,
 }
 
 impl From<Settings> for DraftSettings {
@@ -146,6 +166,7 @@ impl From<Settings> for DraftSettings {
             points: settings.points,
             point_interval_ms: settings.point_interval_ms(),
             random_interval_ms: settings.random_interval_ms(),
+            key: settings.key,
         }
     }
 }
@@ -205,7 +226,7 @@ impl DraftSettings {
             .and_then(|settings| settings.with_limit(self.limit))
             .and_then(|settings| settings.with_delay_ms(self.delay_ms))
             .and_then(|settings| settings.with_multi_click(self.multi_click))
-            .map(|settings| settings.with_mode(self.mode))
+            .map(|settings| settings.with_mode(self.mode).with_key(self.key))
             .and_then(|settings| settings.with_target(self.target))
             .and_then(|settings| settings.with_points(&points))
             .and_then(|settings| settings.with_point_interval_ms(interval))
@@ -214,13 +235,304 @@ impl DraftSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThemeBgKind {
+    None,
+    Color,
+    Image,
+}
+
+#[derive(Clone)]
+struct ThemeEditor {
+    /// `None` while creating a new theme.
+    id: Option<u32>,
+    name: String,
+    base: Theme,
+    accent: Color32,
+    glass: bool,
+    background: ThemeBgKind,
+    color: Color32,
+    image: Option<PathBuf>,
+    fit: BackgroundFit,
+    dim: u8,
+    error: Option<String>,
+}
+
+impl ThemeEditor {
+    fn new(id: Option<u32>, theme: Option<&CustomTheme>, base: Theme) -> Self {
+        match theme {
+            Some(theme) => {
+                let (background, color, image) = match &theme.background {
+                    ThemeBackground::None => {
+                        (ThemeBgKind::None, Color32::from_rgb(32, 32, 32), None)
+                    }
+                    ThemeBackground::Color(rgb) => (
+                        ThemeBgKind::Color,
+                        Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                        None,
+                    ),
+                    ThemeBackground::Image(path) => (
+                        ThemeBgKind::Image,
+                        Color32::from_rgb(32, 32, 32),
+                        Some(path.clone()),
+                    ),
+                };
+                Self {
+                    id,
+                    name: theme.name.clone(),
+                    base: theme.base,
+                    accent: Color32::from_rgb(theme.accent[0], theme.accent[1], theme.accent[2]),
+                    glass: theme.glass,
+                    background,
+                    color,
+                    image,
+                    fit: theme.fit,
+                    dim: theme.dim,
+                    error: None,
+                }
+            }
+            None => Self {
+                id,
+                name: String::new(),
+                base,
+                accent: theme::preview(base).accent,
+                glass: false,
+                background: ThemeBgKind::None,
+                color: Color32::from_rgb(32, 32, 32),
+                image: None,
+                fit: BackgroundFit::Cover,
+                dim: 0,
+                error: None,
+            },
+        }
+    }
+
+    fn into_theme(self) -> CustomTheme {
+        let background = match self.background {
+            ThemeBgKind::None => ThemeBackground::None,
+            ThemeBgKind::Color => {
+                ThemeBackground::Color([self.color.r(), self.color.g(), self.color.b()])
+            }
+            ThemeBgKind::Image => match self.image {
+                Some(path) => ThemeBackground::Image(path),
+                None => ThemeBackground::None,
+            },
+        };
+        CustomTheme {
+            id: self.id.unwrap_or(0),
+            name: self.name.trim().to_string(),
+            base: self.base,
+            accent: [self.accent.r(), self.accent.g(), self.accent.b()],
+            glass: self.glass,
+            background,
+            fit: self.fit,
+            dim: self.dim,
+        }
+    }
+}
+
+struct FilePicker {
+    directory: PathBuf,
+    selected: Option<PathBuf>,
+    error: Option<String>,
+}
+
+impl FilePicker {
+    fn new(start: PathBuf) -> Self {
+        let directory = if start.is_dir() {
+            start
+        } else {
+            start.parent().unwrap_or(Path::new(".")).to_path_buf()
+        };
+        Self {
+            directory,
+            selected: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WizardPage {
+    Welcome,
+    Test,
+    Done,
+}
+
+enum TestPhase {
+    Idle,
+    Countdown(Instant),
+    Running,
+    Finished,
+    Failed(String),
+}
+
+struct ClickTest {
+    phase: TestPhase,
+    cps: f64,
+    duration: Duration,
+    clicks: u32,
+    result: Option<f64>,
+    started: Option<Instant>,
+    rx: Option<Receiver<std::result::Result<(), String>>>,
+    done: Option<std::result::Result<(), String>>,
+    stop: Arc<AtomicBool>,
+    pad: Option<egui::Rect>,
+}
+
+impl ClickTest {
+    fn idle() -> Self {
+        Self {
+            phase: TestPhase::Idle,
+            cps: 0.0,
+            duration: Duration::from_secs(2),
+            clicks: 0,
+            result: None,
+            started: None,
+            rx: None,
+            done: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            pad: None,
+        }
+    }
+
+    fn begin(&mut self, cps: f64) {
+        self.stop.store(false, Ordering::Relaxed);
+        self.cps = cps;
+        self.duration = Duration::from_secs_f64(WIZARD_TEST_SECONDS);
+        self.clicks = 0;
+        self.result = None;
+        self.started = None;
+        self.rx = None;
+        self.done = None;
+        self.phase = TestPhase::Countdown(Instant::now());
+    }
+
+    fn abort(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.rx = None;
+        self.done = None;
+        self.started = None;
+        self.result = None;
+        self.clicks = 0;
+        self.phase = TestPhase::Idle;
+    }
+
+    fn running(&self) -> bool {
+        matches!(self.phase, TestPhase::Countdown(_) | TestPhase::Running)
+    }
+}
+
+impl Drop for ClickTest {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Wizard {
+    page: WizardPage,
+    input: std::result::Result<(), String>,
+    targets: bool,
+    keys: bool,
+    test: ClickTest,
+}
+
+impl Wizard {
+    fn open() -> Self {
+        let (input, targets, keys) = probe_permissions();
+        Self {
+            page: WizardPage::Welcome,
+            input,
+            targets,
+            keys,
+            test: ClickTest::idle(),
+        }
+    }
+
+    fn recheck(&mut self) {
+        self.test.abort();
+        let (input, targets, keys) = probe_permissions();
+        self.input = input;
+        self.targets = targets;
+        self.keys = keys;
+    }
+}
+
+fn probe_permissions() -> (std::result::Result<(), String>, bool, bool) {
+    match crate::backend::create() {
+        Ok(backend) => (Ok(()), backend.supports_target(), backend.supports_keys()),
+        Err(error) => (Err(format!("{error:#}")), false, false),
+    }
+}
+
+fn spawn_click_test(
+    button: Button,
+    cps: f64,
+    hold: Duration,
+    duration: Duration,
+    stop: Arc<AtomicBool>,
+) -> Receiver<std::result::Result<(), String>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(run_click_test(button, cps, hold, duration, &stop));
+    });
+    receiver
+}
+
+fn run_click_test(
+    button: Button,
+    cps: f64,
+    hold: Duration,
+    duration: Duration,
+    stop: &AtomicBool,
+) -> std::result::Result<(), String> {
+    let mut backend = crate::backend::create().map_err(|error| format!("{error:#}"))?;
+    let period = Duration::from_secs_f64(1.0 / cps.clamp(1.0, 50.0));
+    let hold = hold.max(Duration::from_millis(1)).min(period.mul_f64(0.8));
+    let gap = period.saturating_sub(hold);
+    let start = Instant::now();
+
+    while start.elapsed() < duration {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if let Err(error) = backend.press(button) {
+            let _ = backend.release(button);
+            return Err(format!("{error:#}"));
+        }
+        thread::sleep(hold);
+        if let Err(error) = backend.release(button) {
+            return Err(format!("{error:#}"));
+        }
+        if !gap.is_zero() {
+            thread::sleep(gap);
+        }
+    }
+    let _ = backend.release(button);
+    Ok(())
+}
+
 pub struct GuiApp {
     settings: DraftSettings,
     tab: Tab,
     hotkey: String,
     hold_hotkey: String,
     recording: Option<RecordTarget>,
-    theme: Theme,
+    theme: ThemeChoice,
+    custom_themes: Vec<CustomTheme>,
+    follow_system: bool,
+    light_theme: ThemeChoice,
+    dark_theme: ThemeChoice,
+    system_dark: Option<bool>,
+    reduce_motion: bool,
+    glass_opacity: u8,
+    gallery_slot: Option<bool>,
+    theme_gallery: bool,
+    theme_editor: Option<ThemeEditor>,
+    theme_delete: Option<(u32, String)>,
+    file_picker: Option<FilePicker>,
+    theme_thumbs: HashMap<u32, theme::Thumbnail>,
+    theme_thumb_failures: HashSet<u32>,
     language: Language,
     lang: Lang,
     applied_scale: Option<f32>,
@@ -241,6 +553,9 @@ pub struct GuiApp {
     #[cfg(windows)]
     tray: Option<super::tray::Tray>,
     pipette: Option<Pipette>,
+    pending_paste: bool,
+    recording_key: bool,
+    wizard: Option<Wizard>,
     profiles: Vec<Profile>,
     active_profile: ActiveProfile,
     profile_dialog: Option<ProfileDialog>,
@@ -291,9 +606,22 @@ pub struct GuiApp {
 impl GuiApp {
     fn new(ctx: egui::Context, start_hidden: bool) -> Self {
         let loaded = config::load();
+        let first_run = loaded.first_run;
         let config = loaded.config;
         let lang = config.language.resolve();
-        theme::install(&ctx, config.theme);
+        let system_dark = ctx.system_theme().map(|theme| theme == egui::Theme::Dark);
+        let initial_theme = if config.follow_system {
+            if system_dark.unwrap_or(false) {
+                config.dark_theme
+            } else {
+                config.light_theme
+            }
+        } else {
+            config.theme
+        };
+        theme::set_reduce_motion(&ctx, config.reduce_motion);
+        theme::set_glass_opacity(config.glass_opacity);
+        let _theme_warning = theme::install_choice(&ctx, initial_theme, &config.custom_themes);
         let worker = Worker::spawn(
             ctx.clone(),
             config.hotkey.clone(),
@@ -315,7 +643,21 @@ impl GuiApp {
             hotkey: config.hotkey,
             hold_hotkey: config.hold_hotkey,
             recording: None,
-            theme: config.theme,
+            theme: initial_theme,
+            custom_themes: config.custom_themes,
+            follow_system: config.follow_system,
+            light_theme: config.light_theme,
+            dark_theme: config.dark_theme,
+            system_dark,
+            reduce_motion: config.reduce_motion,
+            glass_opacity: config.glass_opacity,
+            gallery_slot: None,
+            theme_gallery: false,
+            theme_editor: None,
+            theme_delete: None,
+            file_picker: None,
+            theme_thumbs: HashMap::new(),
+            theme_thumb_failures: HashSet::new(),
             language: config.language,
             lang,
             applied_scale: None,
@@ -338,6 +680,9 @@ impl GuiApp {
             #[cfg(windows)]
             tray: None,
             pipette: None,
+            pending_paste: false,
+            recording_key: false,
+            wizard: None,
             profiles: config.profiles,
             active_profile: config.active_profile,
             profile_dialog: None,
@@ -381,6 +726,10 @@ impl GuiApp {
             worker_stop,
             saver: config::Saver::new(),
         };
+
+        if first_run {
+            app.wizard = Some(Wizard::open());
+        }
 
         #[cfg(windows)]
         {
@@ -1159,6 +1508,12 @@ impl GuiApp {
                 hotkey: self.hotkey.clone(),
                 hold_hotkey: self.hold_hotkey.clone(),
                 theme: self.theme,
+                custom_themes: self.custom_themes.clone(),
+                follow_system: self.follow_system,
+                light_theme: self.light_theme,
+                dark_theme: self.dark_theme,
+                reduce_motion: self.reduce_motion,
+                glass_opacity: self.glass_opacity,
                 language: self.language,
                 simple_mode: self.simple_mode,
                 always_on_top: self.always_on_top,
@@ -1188,18 +1543,117 @@ impl GuiApp {
         self.notice = None;
     }
 
-    fn set_theme(&mut self, ctx: &egui::Context, theme: Theme) {
+    fn apply_theme(&mut self, ctx: &egui::Context, choice: ThemeChoice) {
+        let warning = match choice {
+            ThemeChoice::Builtin(theme) => {
+                theme::set_theme(ctx, theme);
+                None
+            }
+            ThemeChoice::Custom(id) => match self.custom_themes.iter().find(|t| t.id == id) {
+                Some(theme) => theme::install_custom(ctx, theme),
+                None => {
+                    theme::set_theme(ctx, Theme::Paper);
+                    Some(self.t(Key::ThemeMissing).to_string())
+                }
+            },
+        };
+        self.theme = choice;
+        if let Some(warning) = warning {
+            self.notice = Some(warning);
+        }
+    }
+
+    fn set_theme(&mut self, ctx: &egui::Context, theme: ThemeChoice) {
         if theme == self.theme {
             return;
         }
-        self.theme = theme;
-        theme::set_theme(ctx, theme);
+        self.apply_theme(ctx, theme);
         self.save_config();
-        self.notice = Some(self.fill(Key::ThemeNotice, &[self.theme_label(theme).to_string()]));
+        if self.notice.is_none() {
+            let label = self.theme_label(theme);
+            self.notice = Some(self.fill(Key::ThemeNotice, &[label]));
+        }
     }
 
-    fn theme_label(&self, theme: Theme) -> &'static str {
-        self.t(theme.label_key())
+    fn select_gallery_theme(&mut self, ctx: &egui::Context, choice: ThemeChoice) {
+        let slot = self.gallery_slot.take().or_else(|| {
+            self.follow_system
+                .then(|| self.system_dark.unwrap_or(false))
+        });
+        let Some(dark) = slot else {
+            self.set_theme(ctx, choice);
+            return;
+        };
+        if dark {
+            self.dark_theme = choice;
+        } else {
+            self.light_theme = choice;
+        }
+        if !self.follow_system || dark == self.system_dark.unwrap_or(false) {
+            self.set_theme(ctx, choice);
+        }
+        self.save_config();
+    }
+
+    fn sync_system_theme(&mut self, ctx: &egui::Context) {
+        let dark = ctx.system_theme().map(|theme| theme == egui::Theme::Dark);
+        if dark == self.system_dark {
+            return;
+        }
+        self.system_dark = dark;
+        if self.follow_system {
+            let choice = if dark.unwrap_or(false) {
+                self.dark_theme
+            } else {
+                self.light_theme
+            };
+            if choice != self.theme {
+                self.apply_theme(ctx, choice);
+            }
+        }
+    }
+
+    fn apply_follow_system(&mut self, ctx: &egui::Context) {
+        let choice = if self.system_dark.unwrap_or(false) {
+            self.dark_theme
+        } else {
+            self.light_theme
+        };
+        self.apply_theme(ctx, choice);
+    }
+
+    fn theme_label(&self, theme: ThemeChoice) -> String {
+        match theme {
+            ThemeChoice::Builtin(theme) => self.t(theme.label_key()).to_string(),
+            ThemeChoice::Custom(id) => self
+                .custom_themes
+                .iter()
+                .find(|theme| theme.id == id)
+                .map(|theme| theme.name.clone())
+                .unwrap_or_else(|| self.t(Key::ThemeMissing).to_string()),
+        }
+    }
+
+    /// Preview colours for the current theme card in the System tab. A custom
+    /// theme that vanished falls back to a readable built-in palette instead
+    /// of leaving an empty swatch.
+    fn theme_choice_preview(&self, choice: ThemeChoice) -> theme::Preview {
+        match choice {
+            ThemeChoice::Builtin(theme) => theme::preview(theme),
+            ThemeChoice::Custom(id) => self
+                .custom_themes
+                .iter()
+                .find(|theme| theme.id == id)
+                .map(theme::preview_custom)
+                .unwrap_or_else(|| theme::preview(Theme::Paper)),
+        }
+    }
+
+    fn theme_choice_thumb(&self, choice: ThemeChoice) -> Option<&theme::Thumbnail> {
+        match choice {
+            ThemeChoice::Custom(id) => self.theme_thumbs.get(&id),
+            ThemeChoice::Builtin(_) => None,
+        }
     }
 
     fn set_language(&mut self, language: Language) {
@@ -1272,6 +1726,71 @@ impl GuiApp {
             egui::WindowLevel::Normal
         }));
         self.save_config();
+    }
+
+    /// Turns the next key press into a key-spam combo. Escape cancels.
+    fn poll_key_capture(&mut self, ctx: &egui::Context) -> Option<KeyCombo> {
+        if !self.recording_key {
+            return None;
+        }
+        let event = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            })
+        });
+        let (key, modifiers) = event?;
+        if key == egui::Key::Escape {
+            self.recording_key = false;
+            return None;
+        }
+        let vk = vk_for_key(key)?;
+        // Keep the key from also activating a focused widget.
+        ctx.input_mut(|input| {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Key { .. }));
+        });
+        self.recording_key = false;
+        Some(KeyCombo {
+            vk,
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            win: false,
+        })
+    }
+
+    /// Reads a clipboard paste once, when the user asked for it with the
+    /// quick-target Paste button. Normal text-field pastes are left alone.
+    fn handle_quick_paste(&mut self, ctx: &egui::Context) {
+        if !self.pending_paste {
+            return;
+        }
+        let text = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        let Some(text) = text else {
+            return;
+        };
+        self.pending_paste = false;
+        match parse_point(&text) {
+            Some(point) => {
+                self.settings.target = Some(point);
+                self.mark_dirty();
+            }
+            None => {
+                self.notice = Some(self.t(Key::QuickPasteInvalid).to_string());
+            }
+        }
     }
 
     fn start_pipette(&mut self, target: PipetteTarget) {
@@ -1361,8 +1880,15 @@ impl GuiApp {
         self.recording = None;
         self.hotkey = crate::hotkey::DEFAULT.to_string();
         self.hold_hotkey.clear();
-        self.theme = Theme::Paper;
-        theme::set_theme(ctx, self.theme);
+        self.theme = ThemeChoice::Builtin(Theme::Paper);
+        theme::set_theme(ctx, Theme::Paper);
+        self.follow_system = false;
+        self.light_theme = ThemeChoice::Builtin(Theme::Paper);
+        self.dark_theme = ThemeChoice::Builtin(Theme::Graphite);
+        self.reduce_motion = false;
+        theme::set_reduce_motion(ctx, false);
+        self.glass_opacity = 55;
+        theme::set_glass_opacity(55);
         self.language = Language::Auto;
         self.lang = self.language.resolve();
         self.daemon_hotkey_error = None;
@@ -1521,9 +2047,7 @@ impl GuiApp {
             RecordTarget::Toggle => self.hotkey.as_str(),
             RecordTarget::Hold => self.hold_hotkey.as_str(),
         };
-        let label = crate::hotkey::Hotkey::parse(bound)
-            .map(|hotkey| hotkey.label())
-            .unwrap_or_else(|_| bound.to_ascii_uppercase());
+        let label = hotkey_label(bound);
         self.notice = Some(
             self.fill(
                 Key::BoundNotice,
@@ -1585,13 +2109,13 @@ impl GuiApp {
 
             let pinned = always_on_top_supported();
             let controls_width =
-                widgets::LAYOUT_TOGGLE_WIDTH + if pinned { 4.0 + 26.0 } else { 0.0 };
+                widgets::LAYOUT_TOGGLE_WIDTH + if pinned { 6.0 + 28.0 } else { 0.0 };
             let controls_rect = egui::Rect::from_min_size(
                 egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
-                Vec2::new(controls_width, 26.0),
+                Vec2::new(controls_width, 30.0),
             );
 
-            self.draw_hero(ui, controls_width + 6.0);
+            self.draw_hero(ui, controls_width + 10.0);
             if advanced {
                 self.draw_metrics(ui);
             }
@@ -1603,16 +2127,14 @@ impl GuiApp {
                     .max_rect(controls_rect)
                     .layout(Layout::right_to_left(Align::Min)),
             );
-            if widgets::layout_toggle(
-                &mut controls,
-                self.t(if self.simple_mode {
-                    Key::ModeSimple
-                } else {
-                    Key::ModeAdvanced
-                }),
-            )
-            .on_hover_text(self.t(Key::HintLayout))
-            .clicked()
+            let layout_label = i18n::title_case(self.t(if self.simple_mode {
+                Key::ModeSimple
+            } else {
+                Key::ModeAdvanced
+            }));
+            if widgets::layout_toggle(&mut controls, &layout_label)
+                .on_hover_text(self.t(Key::HintLayout))
+                .clicked()
             {
                 toggle_mode = true;
             }
@@ -1648,19 +2170,11 @@ impl GuiApp {
 
             changed |=
                 compact_choice_row(ui, self.t(Key::RowButton), self.t(Key::HintButton), |ui| {
-                    widgets::segmented(
-                        ui,
-                        "simple_mouse_button",
-                        &mut draft.button,
-                        &[
-                            (Button::Left, self.t(Key::ButtonLeft)),
-                            (Button::Right, self.t(Key::ButtonRight)),
-                            (Button::Middle, self.t(Key::ButtonMiddle)),
-                        ],
-                    )
+                    let options = self.button_options();
+                    widgets::segmented(ui, "simple_mouse_button", &mut draft.button, &options)
                 });
 
-            theme::rule(ui);
+            ui.add_space(4.0);
             changed |= if draft.mode == ClickMode::Random {
                 compact_slider_row_simple(
                     ui,
@@ -1708,19 +2222,20 @@ impl GuiApp {
         });
     }
 
-    fn stopped_hint(&self) -> &'static str {
+    fn stopped_hint(&self) -> String {
+        // The hero already says "Clicks stopped", so do not repeat an
+        // imperative hint. A short readiness word keeps the second line from
+        // collapsing while still reading as status rather than instruction.
         #[cfg(windows)]
-        {
-            self.t(Key::HeroPressStart)
-        }
+        let key = Key::NoticeReady;
         #[cfg(not(windows))]
-        {
-            if self.online {
-                self.t(Key::HeroPressStart)
-            } else {
-                self.t(Key::HeroDaemonAuto)
-            }
-        }
+        let key = if self.online {
+            Key::NoticeReady
+        } else {
+            Key::HeroDaemonAuto
+        };
+
+        i18n::title_case(self.t(key))
     }
 
     fn draw_hero(&mut self, ui: &mut Ui, right_inset: f32) {
@@ -1830,7 +2345,7 @@ impl GuiApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let busy = pending.is_some() || self.start_guard.is_some();
-            let response = widgets::power_button(ui, active, busy, 42.0);
+            let response = widgets::power_button(ui, active, busy, 46.0);
             if response.clicked() && pending.is_none() {
                 if self.start_guard.is_some() {
                     self.cancel_start_guard();
@@ -1841,30 +2356,56 @@ impl GuiApp {
                 }
             }
 
-            ui.add_space(9.0);
-            let width = (ui.available_width() - right_inset).max(80.0);
+            ui.add_space(12.0);
+            // Only the headline has to avoid the layout switch in the
+            // top-right corner. The status line sits below it and can use the
+            // full width, which keeps normal hints from being cut off.
+            let full_width = ui.available_width();
+            let title_width = (full_width - right_inset).max(80.0);
             ui.allocate_ui_with_layout(
-                Vec2::new(width, 42.0),
+                Vec2::new(full_width, 46.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    ui.label(
-                        RichText::new(display_title)
-                            .font(theme::sans_semibold(16.0))
-                            .color(theme::text()),
-                    );
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(2.0);
+                    let title_response = ui
+                        .allocate_ui_with_layout(
+                            Vec2::new(title_width, 22.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(display_title)
+                                            .font(theme::sans_semibold(17.0))
+                                            .color(theme::text()),
+                                    )
+                                    .truncate(),
+                                )
+                            },
+                        )
+                        .inner;
+                    if !show_brand {
+                        let _ = title_response.on_hover_text(display_title);
+                    }
 
-                    ui.add_space(1.0);
-                    let label = egui::Label::new(
-                        RichText::new(&subtitle)
-                            .font(theme::sans(10.0))
-                            .color(description_color),
-                    );
-                    let label = if show_brand || notice.is_some() {
-                        label.truncate()
-                    } else {
-                        label.wrap()
-                    };
-                    let response = ui.add(label);
+                    ui.add_space(5.0);
+                    let response = ui
+                        .horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
+                            ui.painter()
+                                .circle_filled(dot.center(), 3.0, description_color);
+
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&subtitle)
+                                        .font(theme::sans(11.5))
+                                        .color(description_color),
+                                )
+                                .truncate(),
+                            )
+                        })
+                        .inner;
                     if show_brand {
                         response.on_hover_text(&subtitle);
                     } else if let Some((_, text)) = &notice {
@@ -1876,28 +2417,43 @@ impl GuiApp {
     }
 
     fn draw_metrics(&self, ui: &mut Ui) {
-        theme::rule(ui);
-        ui.add_space(2.0);
-        ui.columns(2, |columns| {
-            metric(
-                &mut columns[0],
-                self.t(Key::MetricCps),
-                &format!("{:.1}", self.actual_cps),
-                "CPS",
-            );
-            let session = group_digits(self.session_clicks);
-            let limit = if self.settings.limit > 0 {
-                format!("/ {}", group_digits(self.settings.limit))
-            } else {
-                self.t(Key::UnitPieces).to_string()
-            };
-            metric(
-                &mut columns[1],
-                self.t(Key::MetricSession),
-                &session,
-                &limit,
-            );
-        });
+        ui.add_space(8.0);
+        egui::Frame::new()
+            .fill(theme::inset())
+            .corner_radius(egui::CornerRadius::same(11))
+            .inner_margin(Margin::symmetric(13, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let active = self.online && self.enabled;
+                ui.columns(2, |columns| {
+                    metric(
+                        &mut columns[0],
+                        self.t(Key::MetricCps),
+                        &format!("{:.1}", self.actual_cps),
+                        "CPS",
+                        active,
+                        None,
+                    );
+                    let session = group_digits(self.session_clicks);
+                    let limit = if self.settings.limit > 0 {
+                        format!("/ {}", group_digits(self.settings.limit))
+                    } else {
+                        self.t(Key::UnitPieces).to_string()
+                    };
+                    let progress = (self.settings.limit > 0).then(|| {
+                        (self.session_clicks as f64 / self.settings.limit as f64).clamp(0.0, 1.0)
+                            as f32
+                    });
+                    metric(
+                        &mut columns[1],
+                        self.t(Key::MetricSession),
+                        &session,
+                        &limit,
+                        false,
+                        progress,
+                    );
+                });
+            });
     }
 
     fn notice_data(&self) -> (Color32, &'static str, Cow<'_, str>) {
@@ -1964,7 +2520,7 @@ impl GuiApp {
         theme::notice_frame(tone).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 18.0),
+                Vec2::new(ui.available_width(), 22.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     widgets::notice_line(ui, tone, title, &text);
@@ -1975,17 +2531,13 @@ impl GuiApp {
 
     fn draw_tabs(&mut self, ui: &mut Ui) {
         let mut tab = self.tab;
-        let changed = widgets::tabs(
-            ui,
-            "main_tabs",
-            &mut tab,
-            &[
-                (Tab::Clicks, self.t(Key::TabClicks)),
-                (Tab::Mode, self.t(Key::TabMode)),
-                (Tab::Hotkeys, self.t(Key::TabHotkeys)),
-                (Tab::System, self.t(Key::TabSystem)),
-            ],
-        );
+        let options = [
+            (Tab::Clicks, i18n::title_case(self.t(Key::TabClicks))),
+            (Tab::Mode, i18n::title_case(self.t(Key::TabMode))),
+            (Tab::Hotkeys, i18n::title_case(self.t(Key::TabHotkeys))),
+            (Tab::System, i18n::title_case(self.t(Key::TabSystem))),
+        ];
+        let changed = widgets::tabs(ui, "main_tabs", &mut tab, &options);
         if changed {
             self.tab = tab;
             self.notice = None;
@@ -1997,11 +2549,8 @@ impl GuiApp {
         // default window sizes. The card layout adds padding, so use the
         // compact rhythm below 600 px and let only the absolute minimum
         // 420x520 window scroll.
-        ui.spacing_mut().item_spacing.y = if ui.ctx().content_rect().height() < 600.0 {
-            1.0
-        } else {
-            3.0
-        };
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
         let mut draft = self.settings;
         let mut changed = false;
         let hold_mode = draft.mode == ClickMode::Hold;
@@ -2059,23 +2608,13 @@ impl GuiApp {
             );
         }
 
-        theme::rule(ui);
-
+        row_divider(ui);
         changed |= compact_choice_row(ui, self.t(Key::RowButton), self.t(Key::HintButton), |ui| {
-            widgets::segmented(
-                ui,
-                "mouse_button",
-                &mut draft.button,
-                &[
-                    (Button::Left, self.t(Key::ButtonLeft)),
-                    (Button::Right, self.t(Key::ButtonRight)),
-                    (Button::Middle, self.t(Key::ButtonMiddle)),
-                ],
-            )
+            let options = self.button_options();
+            widgets::segmented(ui, "mouse_button", &mut draft.button, &options)
         });
 
-        theme::rule(ui);
-
+        row_divider(ui);
         let ms = self.t(Key::UnitMs);
         if !hold_mode && draft.mode != ClickMode::Random {
             changed |= compact_slider_row(
@@ -2092,8 +2631,7 @@ impl GuiApp {
                 },
             );
 
-            theme::rule(ui);
-
+            row_divider(ui);
             changed |= compact_slider_row(
                 ui,
                 self.t(Key::RowJitter),
@@ -2107,11 +2645,12 @@ impl GuiApp {
                     suffix: "%",
                 },
             );
-
-            theme::rule(ui);
         }
 
         if !hold_mode {
+            if draft.mode != ClickMode::Random {
+                row_divider(ui);
+            }
             let pieces = self.t(Key::UnitPieces);
             changed |= compact_integer_row(
                 ui,
@@ -2121,10 +2660,9 @@ impl GuiApp {
                 0..=MAX_LIMIT,
                 pieces,
             );
-
-            theme::rule(ui);
         }
 
+        row_divider(ui);
         changed |= compact_slider_row(
             ui,
             self.t(Key::RowDelay),
@@ -2142,7 +2680,7 @@ impl GuiApp {
         let period_ms = match draft.mode {
             ClickMode::Sequence => draft.point_interval_ms,
             ClickMode::Random => draft.random_interval_ms,
-            ClickMode::Cursor | ClickMode::Point => 1000.0 / draft.cps.max(0.2),
+            ClickMode::Cursor | ClickMode::Point | ClickMode::Keys => 1000.0 / draft.cps.max(0.2),
             ClickMode::Hold => 1000.0,
         };
         let effective_hold = draft.hold_ms.min((period_ms - 0.2).max(0.1));
@@ -2163,10 +2701,14 @@ impl GuiApp {
             None
         };
         if let Some((color, text)) = feedback {
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(RichText::new(text).font(theme::sans(10.0)).color(color)).wrap(),
-            );
+            ui.add_space(3.0);
+            theme::notice_frame(color).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(RichText::new(text).font(theme::sans(10.5)).color(color))
+                        .wrap(),
+                );
+            });
         }
 
         if changed {
@@ -2176,57 +2718,76 @@ impl GuiApp {
     }
 
     fn draw_mode_tab(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = if ui.ctx().content_rect().height() < 600.0 {
-            1.0
-        } else {
-            3.0
-        };
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
         let mut draft = self.settings;
         let mut changed = false;
         let mut pipette_target = None;
         let mut add_point = false;
         let mut remove_point = None;
 
+        if let Some(combo) = self.poll_key_capture(ui.ctx()) {
+            draft.key = combo;
+            changed = true;
+        }
+        if draft.mode != ClickMode::Keys {
+            self.recording_key = false;
+        }
+
         let mut mode = draft.mode;
-        let mut mode_changed = false;
         let target_hint = match draft.mode {
             ClickMode::Cursor => format!(
-                "{} {}",
+                "{} · {}",
                 self.t(Key::HintTarget),
                 self.t(Key::CursorModeHint)
             ),
             ClickMode::Random => format!(
-                "{} {}",
+                "{} · {}",
                 self.t(Key::HintTarget),
                 self.t(Key::HintRandomMode)
             ),
-            ClickMode::Hold => format!("{} {}", self.t(Key::HintTarget), self.t(Key::ModeHoldHint)),
+            ClickMode::Hold => format!(
+                "{} · {}",
+                self.t(Key::HintTarget),
+                self.t(Key::ModeHoldHint)
+            ),
+            ClickMode::Keys => self.t(Key::ModeKeysHint).to_string(),
             _ => self.t(Key::HintTarget).to_string(),
         };
-        let target_row = ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let _ = row_label_bare(ui, self.t(Key::RowTarget), 24.0);
-
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 24.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    mode_changed = widgets::segmented(
-                        ui,
-                        "click_mode",
-                        &mut mode,
-                        &[
-                            (ClickMode::Cursor, self.t(Key::TargetCursor)),
-                            (ClickMode::Point, self.t(Key::TargetPoint)),
-                            (ClickMode::Sequence, self.t(Key::TargetSequence)),
-                            (ClickMode::Random, self.t(Key::TargetRandom)),
-                            (ClickMode::Hold, self.t(Key::TargetHold)),
-                        ],
-                    );
-                },
-            );
-        });
-        let _ = target_row.response.on_hover_text(&target_hint);
+        let mode_options = [
+            (
+                ClickMode::Cursor,
+                i18n::title_case(self.t(Key::TargetCursor)),
+            ),
+            (ClickMode::Point, i18n::title_case(self.t(Key::TargetPoint))),
+            (
+                ClickMode::Sequence,
+                i18n::title_case(self.t(Key::TargetSequence)),
+            ),
+            (
+                ClickMode::Random,
+                i18n::title_case(self.t(Key::TargetRandom)),
+            ),
+            (ClickMode::Hold, i18n::title_case(self.t(Key::TargetHold))),
+            (ClickMode::Keys, i18n::title_case(self.t(Key::TargetKeys))),
+        ];
+        ui.label(
+            RichText::new(i18n::title_case(self.t(Key::RowTarget)))
+                .font(theme::sans_medium(10.0))
+                .color(theme::muted()),
+        );
+        ui.add_space(4.0);
+        let mode_changed = widgets::choice_grid(ui, "click_mode", &mut mode, &mode_options);
+        ui.add_space(4.0);
+        let hint_response = ui.add(
+            egui::Label::new(
+                RichText::new(&target_hint)
+                    .font(theme::sans(10.5))
+                    .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        let _ = hint_response.on_hover_text(&target_hint);
         if mode_changed {
             match mode {
                 ClickMode::Point if draft.target.is_none() => {
@@ -2240,6 +2801,64 @@ impl GuiApp {
             }
             draft.mode = mode;
             changed = true;
+        }
+
+        if draft.mode == ClickMode::Keys {
+            ui.add_space(6.0);
+            let label = if self.recording_key {
+                self.t(Key::KeyRecord).to_string()
+            } else {
+                draft.key.label()
+            };
+            let key_row = ui.horizontal(|ui| {
+                row_surface(ui, ROW_HEIGHT);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let _ = row_label_bare(ui, self.t(Key::RowKey), ROW_HEIGHT);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let response = widgets::text_button(
+                        ui,
+                        &label,
+                        theme::muted(),
+                        if self.recording_key {
+                            theme::accent()
+                        } else {
+                            theme::text()
+                        },
+                    );
+                    if response.clicked() {
+                        self.recording_key = true;
+                    }
+                });
+            });
+            let _ = key_row.response.on_hover_text(self.t(Key::HintKey));
+
+            ui.add_space(4.0);
+            let modifiers_row = ui.horizontal(|ui| {
+                row_surface(ui, ROW_HEIGHT);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let _ = row_label_bare(ui, self.t(Key::RowModifiers), ROW_HEIGHT);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut win = draft.key.win;
+                    let mut shift = draft.key.shift;
+                    let mut alt = draft.key.alt;
+                    let mut ctrl = draft.key.ctrl;
+                    let mut toggled = false;
+                    toggled |= widgets::checkbox(ui, &mut win, "Win").clicked();
+                    toggled |= widgets::checkbox(ui, &mut shift, "Shift").clicked();
+                    toggled |= widgets::checkbox(ui, &mut alt, "Alt").clicked();
+                    toggled |= widgets::checkbox(ui, &mut ctrl, "Ctrl").clicked();
+                    if toggled {
+                        draft.key.win = win;
+                        draft.key.shift = shift;
+                        draft.key.alt = alt;
+                        draft.key.ctrl = ctrl;
+                        changed = true;
+                    }
+                });
+            });
+            let _ = modifiers_row
+                .response
+                .on_hover_text(self.t(Key::HintModifiers));
         }
 
         let blocked = self.target_blocked_reason();
@@ -2264,7 +2883,7 @@ impl GuiApp {
         }
 
         if draft.mode == ClickMode::Sequence {
-            theme::rule(ui);
+            ui.add_space(6.0);
             changed |= compact_slider_row(
                 ui,
                 self.t(Key::RowInterval),
@@ -2279,10 +2898,11 @@ impl GuiApp {
                 },
             );
 
-            theme::rule(ui);
+            ui.add_space(4.0);
             let points_row = ui.horizontal(|ui| {
+                row_surface(ui, ROW_HEIGHT);
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let _ = row_label_bare(ui, self.t(Key::RowPoints), 22.0);
+                let _ = row_label_bare(ui, self.t(Key::RowPoints), ROW_HEIGHT);
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let enabled = draft.point_count() < MAX_POINTS;
@@ -2330,10 +2950,11 @@ impl GuiApp {
                     .is_some_and(|pipette| pipette.target == PipetteTarget::Sequence(index));
 
                 ui.horizontal(|ui| {
+                    row_surface(ui, ROW_HEIGHT);
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.label(
                         RichText::new(format!("{:02}", index + 1))
-                            .font(theme::mono_medium(9.0))
+                            .font(theme::mono_medium(9.5))
                             .color(if active {
                                 theme::accent()
                             } else {
@@ -2358,7 +2979,7 @@ impl GuiApp {
 
                         let remaining = ui.available_width();
                         ui.allocate_ui_with_layout(
-                            Vec2::new(remaining, 20.0),
+                            Vec2::new(remaining, ROW_HEIGHT),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 changed |= widgets::coordinate_field(ui, &mut point.x, "X");
@@ -2375,7 +2996,7 @@ impl GuiApp {
             }
         } else if draft.mode == ClickMode::Point {
             if let Some(point) = &mut draft.target {
-                theme::rule(ui);
+                ui.add_space(6.0);
                 let active = self
                     .pipette
                     .as_ref()
@@ -2383,8 +3004,9 @@ impl GuiApp {
                 let mut point_value = *point;
 
                 let coords_row = ui.horizontal(|ui| {
+                    row_surface(ui, ROW_HEIGHT);
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let _ = row_label_bare(ui, self.t(Key::RowCoords), 22.0);
+                    let _ = row_label_bare(ui, self.t(Key::RowCoords), ROW_HEIGHT);
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(blocked.is_none(), |ui| {
@@ -2396,7 +3018,7 @@ impl GuiApp {
                         });
                         let remaining = ui.available_width();
                         ui.allocate_ui_with_layout(
-                            Vec2::new(remaining, 20.0),
+                            Vec2::new(remaining, ROW_HEIGHT),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 changed |= widgets::coordinate_field(ui, &mut point_value.x, "X");
@@ -2407,6 +3029,54 @@ impl GuiApp {
                 });
                 let _ = coords_row.response.on_hover_text(self.t(Key::HintCoords));
 
+                ui.add_space(3.0);
+                let mut quick = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_enabled_ui(blocked.is_none(), |ui| {
+                        if quick_button(ui, self.t(Key::QuickScreen), self.t(Key::QuickScreenHint))
+                        {
+                            quick = Some(QuickTarget::Screen);
+                        }
+                        if quick_button(ui, self.t(Key::QuickWindow), self.t(Key::QuickWindowHint))
+                        {
+                            quick = Some(QuickTarget::Window);
+                        }
+                    });
+                    if quick_button(ui, self.t(Key::QuickPaste), self.t(Key::QuickPasteHint)) {
+                        quick = Some(QuickTarget::Paste);
+                    }
+                    if quick_button(ui, self.t(Key::QuickCopy), self.t(Key::QuickCopyHint)) {
+                        quick = Some(QuickTarget::Copy);
+                    }
+                });
+
+                if let Some(target) = quick {
+                    match target {
+                        QuickTarget::Screen => match crate::backend::screen_center() {
+                            Ok(center) => point_value = center,
+                            Err(_) => {
+                                self.notice = Some(self.t(Key::QuickUnavailable).to_string());
+                            }
+                        },
+                        QuickTarget::Window => match crate::backend::active_window_center() {
+                            Ok(center) => point_value = center,
+                            Err(_) => {
+                                self.notice = Some(self.t(Key::QuickWindowFocus).to_string());
+                            }
+                        },
+                        QuickTarget::Paste => {
+                            self.pending_paste = true;
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
+                        QuickTarget::Copy => {
+                            ui.ctx().copy_text(format_point(point_value));
+                            self.notice = Some(self.t(Key::QuickCopied).to_string());
+                        }
+                    }
+                }
+
                 if point_value != *point {
                     *point = point_value;
                     changed = true;
@@ -2414,22 +3084,21 @@ impl GuiApp {
             }
         }
 
-        if !matches!(draft.mode, ClickMode::Random | ClickMode::Hold) {
-            theme::rule(ui);
+        if !matches!(
+            draft.mode,
+            ClickMode::Random | ClickMode::Hold | ClickMode::Keys
+        ) {
+            ui.add_space(6.0);
 
             let mut multi = draft.multi_click;
             let multi_hint = format!("{} {}", self.t(Key::HintMulti), self.t(Key::MultiHint));
             let multi_changed = compact_choice_row(ui, self.t(Key::RowMulti), &multi_hint, |ui| {
-                widgets::segmented(
-                    ui,
-                    "multi_click",
-                    &mut multi,
-                    &[
-                        (1, self.t(Key::MultiOne)),
-                        (2, self.t(Key::MultiDouble)),
-                        (3, self.t(Key::MultiTriple)),
-                    ],
-                )
+                let options = [
+                    (1, i18n::title_case(self.t(Key::MultiOne))),
+                    (2, i18n::title_case(self.t(Key::MultiDouble))),
+                    (3, i18n::title_case(self.t(Key::MultiTriple))),
+                ];
+                widgets::segmented(ui, "multi_click", &mut multi, &options)
             });
             if multi_changed {
                 draft.multi_click = multi;
@@ -2489,6 +3158,17 @@ impl GuiApp {
         }
     }
 
+    fn button_options(&self) -> Vec<(Button, String)> {
+        [
+            (Button::Left, Key::ButtonLeft),
+            (Button::Right, Key::ButtonRight),
+            (Button::Middle, Key::ButtonMiddle),
+        ]
+        .into_iter()
+        .map(|(button, key)| (button, i18n::title_case(self.t(key))))
+        .collect()
+    }
+
     fn button_label(&self, button: Button) -> &'static str {
         self.t(match button {
             Button::Left => Key::ButtonLeft,
@@ -2502,7 +3182,7 @@ impl GuiApp {
         Some(format!(
             "{} CPS · {} · {} ms",
             format_decimal(settings.cps, 2),
-            self.button_label(settings.button),
+            i18n::title_case(self.button_label(settings.button)),
             format_decimal(settings.hold_ms(), 2)
         ))
     }
@@ -2661,48 +3341,24 @@ impl GuiApp {
 
         let mut selected = self.active_profile.clone();
         let selected_text = self.profile_label(&selected);
-        let width = ui.available_width().min(210.0);
-        let _ = compact_choice_row(
-            ui,
-            self.t(Key::RowProfile),
-            self.t(Key::HintProfile),
-            |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    egui::ComboBox::from_id_salt("profile")
-                        .width(width)
-                        .selected_text(selected_text)
-                        .show_ui(ui, |ui| {
-                            for (active, label) in &entries {
-                                ui.selectable_value(&mut selected, active.clone(), label);
-                            }
-                        });
-                });
-                false
-            },
-        );
+        let profile_label = i18n::title_case(self.t(Key::RowProfile));
+        let _ = compact_choice_row(ui, &profile_label, self.t(Key::HintProfile), |ui| {
+            let width = ui.available_width().min(168.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let response = egui::ComboBox::from_id_salt("profile")
+                    .width(width)
+                    .selected_text(RichText::new(selected_text.clone()).font(theme::sans(12.5)))
+                    .show_ui(ui, |ui| {
+                        for (active, label) in &entries {
+                            ui.selectable_value(&mut selected, active.clone(), label);
+                        }
+                    });
+                let _ = response.response.on_hover_text(&selected_text);
+            });
+            false
+        });
         if selected != self.active_profile {
             self.select_profile(selected);
-        }
-
-        if let Some(summary) = self.profile_summary() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(summary)
-                            .font(theme::sans(10.5))
-                            .color(theme::muted()),
-                    )
-                    .truncate(),
-                );
-                if self.profile_modified() {
-                    ui.label(
-                        RichText::new(self.t(Key::ProfileModified))
-                            .font(theme::mono_medium(8.0))
-                            .color(theme::warning()),
-                    );
-                }
-            });
         }
 
         let is_user = matches!(self.active_profile, ActiveProfile::User(_));
@@ -2712,59 +3368,84 @@ impl GuiApp {
         let mut import = false;
         let mut delete = false;
 
+        let actions_width = 5.0 * widgets::ICON_BUTTON_SIZE + 4.0 * 6.0;
         ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if widgets::text_button(
-                ui,
-                self.t(Key::ProfileSave),
-                theme::muted(),
-                theme::accent(),
-            )
-            .clicked()
-            {
-                save = true;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(summary) = self.profile_summary() {
+                let summary_width = (ui.available_width() - actions_width - 8.0).max(80.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(summary_width, widgets::ICON_BUTTON_SIZE),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(summary)
+                                    .font(theme::sans(10.5))
+                                    .color(theme::muted()),
+                            )
+                            .truncate(),
+                        );
+                        if self.profile_modified() {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(self.t(Key::ProfileModified))
+                                    .font(theme::mono_medium(8.0))
+                                    .color(theme::warning()),
+                            );
+                        }
+                    },
+                );
             }
-            if widgets::text_button(
-                ui,
-                self.t(Key::ProfileSaveAs),
-                theme::muted(),
-                theme::accent(),
-            )
-            .clicked()
-            {
-                save_as = true;
-            }
-            if widgets::text_button(
-                ui,
-                self.t(Key::ProfileExport),
-                theme::muted(),
-                theme::accent(),
-            )
-            .clicked()
-            {
-                export = true;
-            }
-            if widgets::text_button(
-                ui,
-                self.t(Key::ProfileImport),
-                theme::muted(),
-                theme::accent(),
-            )
-            .clicked()
-            {
-                import = true;
-            }
-            ui.add_enabled_ui(is_user, |ui| {
-                if widgets::text_button(
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.add_enabled_ui(is_user, |ui| {
+                    if widgets::icon_button(
+                        ui,
+                        widgets::Icon::Delete,
+                        self.t(Key::ProfileDelete),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        delete = true;
+                    }
+                });
+                if widgets::icon_button(
                     ui,
-                    self.t(Key::ProfileDelete),
-                    theme::muted(),
-                    theme::danger(),
+                    widgets::Icon::Import,
+                    self.t(Key::ProfileImport),
+                    false,
                 )
                 .clicked()
                 {
-                    delete = true;
+                    import = true;
+                }
+                if widgets::icon_button(
+                    ui,
+                    widgets::Icon::Export,
+                    self.t(Key::ProfileExport),
+                    false,
+                )
+                .clicked()
+                {
+                    export = true;
+                }
+                if widgets::icon_button(
+                    ui,
+                    widgets::Icon::SaveAs,
+                    self.t(Key::ProfileSaveAs),
+                    false,
+                )
+                .clicked()
+                {
+                    save_as = true;
+                }
+                if widgets::icon_button(ui, widgets::Icon::Save, self.t(Key::ProfileSave), false)
+                    .clicked()
+                {
+                    save = true;
                 }
             });
         });
@@ -3017,14 +3698,38 @@ impl GuiApp {
     }
 
     fn draw_system_tab(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = if ui.ctx().content_rect().height() < 600.0 {
-            1.0
-        } else {
-            3.0
-        };
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
 
         self.draw_profile_section(ui);
         theme::rule(ui);
+        section_label(ui, self.t(Key::SectionSetup));
+        let mut open_wizard = false;
+        let _ = compact_choice_row(
+            ui,
+            self.t(Key::RowQuickSetup),
+            self.t(Key::HintQuickSetup),
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::text_button(
+                        ui,
+                        self.t(Key::WizardOpen),
+                        theme::muted(),
+                        theme::text(),
+                    )
+                    .clicked()
+                    {
+                        open_wizard = true;
+                    }
+                });
+                false
+            },
+        );
+        if open_wizard {
+            self.wizard = Some(Wizard::open());
+        }
+        theme::rule(ui);
+        section_label(ui, self.t(Key::SectionInterface));
 
         let mut selected = self.language;
         let _ = compact_choice_row(
@@ -3054,28 +3759,123 @@ impl GuiApp {
             self.set_language(selected);
         }
 
-        theme::rule(ui);
+        let current_label = self.theme_label(self.theme);
+        self.refresh_theme_thumbs(ui.ctx());
+        let preview = self.theme_choice_preview(self.theme);
+        let thumb = self.theme_choice_thumb(self.theme);
+        let response = theme_picker_card(
+            ui,
+            self.t(Key::RowTheme),
+            &current_label,
+            preview,
+            thumb,
+            self.t(Key::ThemeChoose),
+        );
+        if response.on_hover_text(self.t(Key::HintTheme)).clicked() {
+            self.gallery_slot = None;
+            self.theme_gallery = true;
+            self.refresh_theme_thumbs(ui.ctx());
+        }
 
-        let mut selected = self.theme;
-        let _ = compact_choice_row(ui, self.t(Key::RowTheme), self.t(Key::HintTheme), |ui| {
-            let width = ui.available_width().min(210.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("theme")
-                    .width(width)
-                    .selected_text(self.theme_label(selected))
-                    .show_ui(ui, |ui| {
-                        for theme in Theme::ALL {
-                            ui.selectable_value(&mut selected, theme, self.theme_label(theme));
-                        }
-                    });
-            });
-            false
-        });
-        if selected != self.theme {
-            self.set_theme(ui.ctx(), selected);
+        let mut follow = self.follow_system;
+        let follow_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowFollowSystem),
+            self.t(Key::HintFollowSystem),
+            |ui| {
+                widgets::checkbox(ui, &mut follow, self.t(Key::Enabled));
+                follow != self.follow_system
+            },
+        );
+        if follow_changed {
+            self.follow_system = follow;
+            if follow {
+                self.apply_follow_system(ui.ctx());
+            }
+            self.save_config();
+        }
+
+        if self.follow_system {
+            self.refresh_theme_thumbs(ui.ctx());
+            for dark in [false, true] {
+                let choice = if dark {
+                    self.dark_theme
+                } else {
+                    self.light_theme
+                };
+                let label = self.theme_label(choice);
+                let title = if dark {
+                    Key::RowDarkTheme
+                } else {
+                    Key::RowLightTheme
+                };
+                let preview = self.theme_choice_preview(choice);
+                let thumb = self.theme_choice_thumb(choice);
+                let response = theme_picker_card(
+                    ui,
+                    self.t(title),
+                    &label,
+                    preview,
+                    thumb,
+                    self.t(Key::ThemeChoose),
+                );
+                if response
+                    .on_hover_text(self.t(Key::HintFollowSystem))
+                    .clicked()
+                {
+                    self.gallery_slot = Some(dark);
+                    self.theme_gallery = true;
+                    self.refresh_theme_thumbs(ui.ctx());
+                }
+            }
+        }
+
+        let mut reduce_motion = self.reduce_motion;
+        let motion_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowReduceMotion),
+            self.t(Key::HintReduceMotion),
+            |ui| {
+                widgets::checkbox(ui, &mut reduce_motion, self.t(Key::Enabled));
+                reduce_motion != self.reduce_motion
+            },
+        );
+        if motion_changed {
+            self.reduce_motion = reduce_motion;
+            theme::set_reduce_motion(ui.ctx(), reduce_motion);
+            self.save_config();
+        }
+
+        if theme::glass() {
+            let mut opacity = self.glass_opacity as f64;
+            let opacity_changed = compact_choice_row(
+                ui,
+                self.t(Key::RowGlassOpacity),
+                self.t(Key::HintGlassOpacity),
+                |ui| {
+                    let mut value = opacity;
+                    let changed =
+                        widgets::parameter_slider(ui, &mut value, 10.0..=100.0, false, 1.0)
+                            .changed();
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("{}%", value.round() as u8))
+                            .font(theme::mono(9.5))
+                            .color(theme::dim()),
+                    );
+                    opacity = value;
+                    changed
+                },
+            );
+            if opacity_changed {
+                self.glass_opacity = opacity.round() as u8;
+                theme::set_glass_opacity(self.glass_opacity);
+                self.save_config();
+            }
         }
 
         theme::rule(ui);
+        section_label(ui, self.t(Key::SectionBehavior));
 
         if always_on_top_supported() {
             let mut enabled = self.always_on_top;
@@ -3092,8 +3892,6 @@ impl GuiApp {
             if changed {
                 self.set_always_on_top(ui.ctx(), enabled);
             }
-
-            theme::rule(ui);
         }
 
         if crate::autostart::SUPPORTED {
@@ -3148,7 +3946,6 @@ impl GuiApp {
 
         #[cfg(windows)]
         {
-            theme::rule(ui);
             let mut tray = self.minimize_to_tray;
             let changed = compact_choice_row(
                 ui,
@@ -3218,6 +4015,1434 @@ impl GuiApp {
         .clicked()
         {
             self.confirm_defaults = true;
+        }
+    }
+
+    fn refresh_theme_thumbs(&mut self, ctx: &egui::Context) {
+        let wanted: Vec<(u32, PathBuf)> = self
+            .custom_themes
+            .iter()
+            .filter_map(|theme| {
+                let path = theme::custom_background_image(theme)?;
+                if self.theme_thumbs.contains_key(&theme.id)
+                    || self.theme_thumb_failures.contains(&theme.id)
+                {
+                    return None;
+                }
+                Some((theme.id, path.to_path_buf()))
+            })
+            .collect();
+        for (id, path) in wanted {
+            match theme::load_thumbnail(ctx, &path) {
+                Ok(thumb) => {
+                    self.theme_thumbs.insert(id, thumb);
+                    self.theme_thumb_failures.remove(&id);
+                }
+                Err(_) => {
+                    self.theme_thumb_failures.insert(id);
+                }
+            }
+        }
+    }
+
+    fn next_theme_id(&self) -> u32 {
+        self.custom_themes
+            .iter()
+            .map(|theme| theme.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    fn unique_theme_name(&self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut suffix = 2;
+        while self
+            .custom_themes
+            .iter()
+            .any(|theme| theme.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("{base} {suffix}");
+            suffix += 1;
+        }
+        name
+    }
+
+    fn default_editor_base(&self) -> Theme {
+        match self.theme {
+            ThemeChoice::Builtin(theme) => theme,
+            ThemeChoice::Custom(id) => self
+                .custom_themes
+                .iter()
+                .find(|theme| theme.id == id)
+                .map(|theme| theme.base)
+                .unwrap_or(Theme::Paper),
+        }
+    }
+
+    fn poll_click_test(&mut self, ctx: &egui::Context) {
+        let draft = self.settings;
+        let lang = self.lang;
+        let Some(wizard) = self.wizard.as_mut() else {
+            return;
+        };
+        let test = &mut wizard.test;
+        let now = Instant::now();
+
+        let countdown = match &test.phase {
+            TestPhase::Countdown(started) => Some(*started),
+            _ => None,
+        };
+        if let Some(started) = countdown {
+            if now.duration_since(started) >= WIZARD_COUNTDOWN {
+                let pointer = ctx.input(|input| input.pointer.latest_pos());
+                let on_pad = test
+                    .pad
+                    .is_some_and(|pad| pointer.is_some_and(|pos| pad.contains(pos)));
+                if !on_pad {
+                    test.phase =
+                        TestPhase::Failed(i18n::tr(lang, Key::WizardTestPointer).to_string());
+                } else {
+                    let cps = draft.cps.clamp(2.0, 15.0);
+                    let hold = Duration::from_secs_f64(draft.hold_ms / 1000.0);
+                    test.clicks = 0;
+                    test.result = None;
+                    test.done = None;
+                    test.started = Some(now);
+                    test.rx = Some(spawn_click_test(
+                        draft.button,
+                        cps,
+                        hold,
+                        test.duration,
+                        test.stop.clone(),
+                    ));
+                    test.phase = TestPhase::Running;
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(30));
+        } else if matches!(test.phase, TestPhase::Running) {
+            // The GUI receives the injected clicks as normal pointer events. A
+            // click on the test pad therefore proves that input injection and
+            // delivery both work, without clicking any real control.
+            if let Some(pad) = test.pad {
+                let events = ctx.input(|input| input.events.clone());
+                for event in events {
+                    if let egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed: false,
+                        ..
+                    } = event
+                    {
+                        if button == egui::PointerButton::Primary && pad.contains(pos) {
+                            test.clicks = test.clicks.saturating_add(1);
+                        }
+                    }
+                }
+            }
+
+            if test.done.is_none() {
+                if let Some(rx) = &test.rx {
+                    if let Ok(result) = rx.try_recv() {
+                        test.done = Some(result);
+                        test.rx = None;
+                    }
+                }
+            }
+
+            let elapsed = test
+                .started
+                .map_or(Duration::ZERO, |started| now.duration_since(started));
+            let settled = elapsed >= test.duration + Duration::from_millis(150);
+            match &test.done {
+                Some(Ok(())) if settled => {
+                    let seconds = test.duration.as_secs_f64().max(0.001);
+                    test.result = Some(test.clicks as f64 / seconds);
+                    test.phase = TestPhase::Finished;
+                }
+                Some(Err(error)) => {
+                    test.phase = TestPhase::Failed(error.clone());
+                }
+                _ => {}
+            }
+            ctx.request_repaint_after(Duration::from_millis(20));
+        }
+    }
+
+    fn wizard_status(&self, ui: &mut Ui, label: Key, ok: bool) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(self.t(label))
+                    .font(theme::sans(12.0))
+                    .color(theme::text()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (text, color) = if ok {
+                    (self.t(Key::WizardAvailable), theme::accent())
+                } else {
+                    (self.t(Key::WizardUnavailable), theme::danger())
+                };
+                ui.label(
+                    RichText::new(text)
+                        .font(theme::mono_medium(9.0))
+                        .color(color),
+                );
+            });
+        });
+    }
+
+    fn draw_wizard(&mut self, ctx: &egui::Context) {
+        let Some(mut wizard) = self.wizard.take() else {
+            return;
+        };
+
+        let mut close = false;
+        let mut recheck = false;
+        let mut start_test = false;
+        let mut back = false;
+        let mut advance = false;
+        let mut finish = false;
+        let width = (ctx.content_rect().width() - 72.0).clamp(300.0, 380.0);
+        let max_height = (ctx.content_rect().height() - 140.0).max(180.0);
+
+        let modal = egui::Modal::new(egui::Id::new("wizard"))
+            .backdrop_color(Color32::from_black_alpha(130))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.label(
+                    RichText::new(self.t(Key::WizardTitle))
+                        .font(theme::mono_medium(9.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(6.0);
+
+                egui::ScrollArea::vertical()
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| match wizard.page {
+                        WizardPage::Welcome => {
+                            ui.label(
+                                RichText::new(self.t(Key::WizardTitle))
+                                    .font(theme::sans_semibold(22.0))
+                                    .color(theme::text()),
+                            );
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(self.t(Key::WizardIntro))
+                                        .font(theme::sans(11.5))
+                                        .color(theme::muted()),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(14.0);
+                            self.wizard_status(ui, Key::WizardCheckInput, wizard.input.is_ok());
+                            if let Err(error) = &wizard.input {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(self.fill(
+                                            Key::WizardInputError,
+                                            std::slice::from_ref(error),
+                                        ))
+                                        .font(theme::sans(10.0))
+                                        .color(theme::danger()),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            self.wizard_status(ui, Key::WizardCheckTargets, wizard.targets);
+                            self.wizard_status(ui, Key::WizardCheckKeys, wizard.keys);
+                            ui.add_space(8.0);
+                            if widgets::text_button(
+                                ui,
+                                self.t(Key::WizardRecheck),
+                                theme::muted(),
+                                theme::text(),
+                            )
+                            .clicked()
+                            {
+                                recheck = true;
+                            }
+                        }
+                        WizardPage::Test => {
+                            let cps = self.settings.cps.clamp(2.0, 15.0);
+                            ui.label(
+                                RichText::new(self.t(Key::WizardTestTitle))
+                                    .font(theme::sans_semibold(22.0))
+                                    .color(theme::text()),
+                            );
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(self.fill(
+                                        Key::WizardTestIntro,
+                                        &[format!("{cps:.0}"), format!("{WIZARD_TEST_SECONDS:.0}")],
+                                    ))
+                                    .font(theme::sans(11.0))
+                                    .color(theme::muted()),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(10.0);
+
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 88.0),
+                                Sense::hover(),
+                            );
+                            wizard.test.pad = Some(rect);
+                            ui.painter().rect_filled(rect, 12.0, theme::field());
+                            ui.painter().rect_stroke(
+                                rect,
+                                12.0,
+                                egui::Stroke::new(1.0_f32, theme::line()),
+                                egui::StrokeKind::Inside,
+                            );
+                            let (text, font, color) = match &wizard.test.phase {
+                                TestPhase::Idle => (
+                                    self.t(Key::WizardTestPad).to_string(),
+                                    theme::mono_medium(9.0),
+                                    theme::dim(),
+                                ),
+                                TestPhase::Countdown(started) => {
+                                    let remaining =
+                                        WIZARD_COUNTDOWN.saturating_sub(started.elapsed());
+                                    let left = (remaining.as_secs_f64().ceil() as u64).max(1);
+                                    (
+                                        left.to_string(),
+                                        theme::sans_semibold(30.0),
+                                        theme::accent(),
+                                    )
+                                }
+                                TestPhase::Running => (
+                                    self.fill(
+                                        Key::WizardTesting,
+                                        &[wizard.test.clicks.to_string()],
+                                    ),
+                                    theme::mono_medium(12.0),
+                                    theme::text(),
+                                ),
+                                TestPhase::Finished => {
+                                    let cps = wizard.test.result.unwrap_or(0.0);
+                                    (
+                                        self.fill(
+                                            Key::WizardTestResult,
+                                            &[format!("{cps:.1}"), wizard.test.clicks.to_string()],
+                                        ),
+                                        theme::sans_medium(10.5),
+                                        theme::accent(),
+                                    )
+                                }
+                                TestPhase::Failed(_) => {
+                                    ("—".to_string(), theme::sans_medium(16.0), theme::danger())
+                                }
+                            };
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                text,
+                                font,
+                                color,
+                            );
+
+                            if let TestPhase::Failed(error) = &wizard.test.phase {
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(self.fill(
+                                            Key::WizardTestFailed,
+                                            std::slice::from_ref(error),
+                                        ))
+                                        .font(theme::sans(10.0))
+                                        .color(theme::danger()),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+
+                            ui.add_space(10.0);
+                            let can_start = wizard.input.is_ok() && !wizard.test.running();
+                            let label = if matches!(
+                                wizard.test.phase,
+                                TestPhase::Finished | TestPhase::Failed(_)
+                            ) {
+                                self.t(Key::WizardTestAgain)
+                            } else {
+                                self.t(Key::WizardStartTest)
+                            };
+                            ui.add_enabled_ui(can_start, |ui| {
+                                if widgets::solid_button(
+                                    ui,
+                                    label,
+                                    theme::accent(),
+                                    theme::on_accent(),
+                                )
+                                .clicked()
+                                {
+                                    start_test = true;
+                                }
+                            });
+                        }
+                        WizardPage::Done => {
+                            ui.label(
+                                RichText::new(self.t(Key::WizardDoneTitle))
+                                    .font(theme::sans_semibold(22.0))
+                                    .color(theme::text()),
+                            );
+                            ui.add_space(8.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(self.t(Key::WizardDoneText))
+                                        .font(theme::sans(11.5))
+                                        .color(theme::muted()),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(14.0);
+                            if let Some(cps) = wizard.test.result {
+                                ui.label(
+                                    RichText::new(self.fill(
+                                        Key::WizardTestResult,
+                                        &[format!("{cps:.1}"), wizard.test.clicks.to_string()],
+                                    ))
+                                    .font(theme::mono_medium(10.0))
+                                    .color(theme::accent()),
+                                );
+                            }
+                        }
+                    });
+
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if wizard.page == WizardPage::Welcome {
+                        if widgets::text_button(
+                            ui,
+                            self.t(Key::WizardSkip),
+                            theme::muted(),
+                            theme::text(),
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    } else if widgets::text_button(
+                        ui,
+                        self.t(Key::WizardBack),
+                        theme::muted(),
+                        theme::text(),
+                    )
+                    .clicked()
+                    {
+                        back = true;
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = match wizard.page {
+                            WizardPage::Done => self.t(Key::WizardFinish),
+                            _ => self.t(Key::WizardNext),
+                        };
+                        if widgets::solid_button(ui, label, theme::accent(), theme::on_accent())
+                            .clicked()
+                        {
+                            match wizard.page {
+                                WizardPage::Done => finish = true,
+                                _ => advance = true,
+                            }
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        if modal.should_close() {
+            close = true;
+        }
+
+        if recheck {
+            wizard.recheck();
+        }
+        if start_test {
+            let cps = self.settings.cps.clamp(2.0, 15.0);
+            wizard.test.begin(cps);
+            ctx.request_repaint();
+        }
+        if back {
+            match wizard.page {
+                WizardPage::Test => {
+                    wizard.test.abort();
+                    wizard.page = WizardPage::Welcome;
+                }
+                WizardPage::Done => wizard.page = WizardPage::Test,
+                WizardPage::Welcome => {}
+            }
+        }
+        if advance {
+            wizard.page = match wizard.page {
+                WizardPage::Welcome => WizardPage::Test,
+                WizardPage::Test => {
+                    if wizard.test.running() {
+                        wizard.test.abort();
+                    }
+                    WizardPage::Done
+                }
+                WizardPage::Done => WizardPage::Done,
+            };
+        }
+        if finish {
+            close = true;
+        }
+
+        if close {
+            wizard.test.abort();
+            self.save_config();
+        } else {
+            self.wizard = Some(wizard);
+        }
+    }
+
+    fn draw_theme_gallery(&mut self, ctx: &egui::Context) {
+        if !self.theme_gallery {
+            return;
+        }
+        self.refresh_theme_thumbs(ctx);
+
+        let mut chosen = None;
+        let mut close = false;
+        let mut create = false;
+        let mut random = false;
+        let mut edit: Option<u32> = None;
+        let mut duplicate: Option<u32> = None;
+        let mut delete: Option<(u32, String)> = None;
+
+        let modal = egui::Modal::new(egui::Id::new("theme_gallery"))
+            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                let width = modal_width(ui.ctx(), 520.0);
+                ui.set_width(width);
+                ui.label(
+                    RichText::new(self.t(Key::ThemeGalleryTitle))
+                        .font(theme::mono_medium(9.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(4.0);
+                if let Some(dark) = self.gallery_slot.or_else(|| {
+                    self.follow_system
+                        .then(|| self.system_dark.unwrap_or(false))
+                }) {
+                    ui.label(
+                        RichText::new(self.t(if dark {
+                            Key::ThemeSlotDark
+                        } else {
+                            Key::ThemeSlotLight
+                        }))
+                        .font(theme::mono_medium(8.0))
+                        .color(theme::accent_ink()),
+                    );
+                    ui.add_space(2.0);
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::ThemeGalleryHint))
+                            .font(theme::sans(11.5))
+                            .color(theme::muted()),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(12.0);
+                let max_height = modal_max_height(ui.ctx());
+                egui::ScrollArea::vertical()
+                    .max_height(max_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let gap = 6.0;
+                        let columns = if width >= 500.0 { 4 } else { 3 };
+                        let card_width =
+                            (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+                        for chunk in Theme::ALL.chunks(columns) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for theme in chunk {
+                                    let choice = ThemeChoice::Builtin(*theme);
+                                    let selected = choice == self.theme;
+                                    let response = theme_card(
+                                        ui,
+                                        self.t(theme.label_key()),
+                                        theme::preview(*theme),
+                                        None,
+                                        selected,
+                                        card_width,
+                                    );
+                                    if response.clicked() {
+                                        chosen = Some(choice);
+                                    }
+                                }
+                                for _ in chunk.len()..columns {
+                                    let _ = ui.allocate_exact_size(
+                                        Vec2::new(card_width, THEME_CARD_HEIGHT),
+                                        Sense::hover(),
+                                    );
+                                }
+                            });
+                            ui.add_space(gap);
+                        }
+
+                        if !self.custom_themes.is_empty() {
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(self.t(Key::ThemeMine))
+                                    .font(theme::mono_medium(8.0))
+                                    .color(theme::dim()),
+                            );
+                            ui.add_space(4.0);
+                            for custom in &self.custom_themes {
+                                let choice = ThemeChoice::Custom(custom.id);
+                                let selected = choice == self.theme;
+                                let preview = theme::preview_custom(custom);
+                                let thumb = self.theme_thumbs.get(&custom.id);
+                                ui.horizontal(|ui| {
+                                    let (rect, response) = ui
+                                        .allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                                    paint_theme_swatch(ui.painter(), rect, preview, thumb);
+                                    if response.clicked() {
+                                        chosen = Some(choice);
+                                    }
+                                    if ui
+                                        .selectable_label(selected, custom.name.as_str())
+                                        .clicked()
+                                    {
+                                        chosen = Some(choice);
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::text_button(
+                                            ui,
+                                            self.t(Key::ThemeDelete),
+                                            theme::muted(),
+                                            theme::danger(),
+                                        )
+                                        .clicked()
+                                        {
+                                            delete = Some((custom.id, custom.name.clone()));
+                                        }
+                                        if widgets::text_button(
+                                            ui,
+                                            self.t(Key::ThemeDuplicate),
+                                            theme::muted(),
+                                            theme::text(),
+                                        )
+                                        .clicked()
+                                        {
+                                            duplicate = Some(custom.id);
+                                        }
+                                        if widgets::text_button(
+                                            ui,
+                                            self.t(Key::ThemeEdit),
+                                            theme::muted(),
+                                            theme::text(),
+                                        )
+                                        .clicked()
+                                        {
+                                            edit = Some(custom.id);
+                                        }
+                                    });
+                                });
+                                ui.add_space(2.0);
+                            }
+                        }
+                    });
+
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(Key::ThemeCreate),
+                        theme::accent(),
+                        theme::on_accent(),
+                    )
+                    .clicked()
+                    {
+                        create = true;
+                    }
+                    if widgets::text_button(
+                        ui,
+                        self.t(Key::ThemeRandom),
+                        theme::muted(),
+                        theme::text(),
+                    )
+                    .clicked()
+                    {
+                        random = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::text_button(
+                            ui,
+                            self.t(Key::Cancel),
+                            theme::muted(),
+                            theme::text(),
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        if modal.should_close() {
+            close = true;
+        }
+
+        if let Some(choice) = chosen {
+            self.select_gallery_theme(ctx, choice);
+            close = true;
+        }
+        if random {
+            let mut pool: Vec<ThemeChoice> = Theme::ALL
+                .iter()
+                .map(|theme| ThemeChoice::Builtin(*theme))
+                .collect();
+            pool.extend(
+                self.custom_themes
+                    .iter()
+                    .map(|theme| ThemeChoice::Custom(theme.id)),
+            );
+            let alternatives: Vec<ThemeChoice> = pool
+                .iter()
+                .copied()
+                .filter(|choice| *choice != self.theme)
+                .collect();
+            let choices = if alternatives.is_empty() {
+                pool
+            } else {
+                alternatives
+            };
+            if !choices.is_empty() {
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.subsec_nanos() as usize)
+                    .unwrap_or(0);
+                let choice = choices[seed % choices.len()];
+                self.select_gallery_theme(ctx, choice);
+            }
+            close = true;
+        }
+        if create {
+            let id = self.next_theme_id();
+            let base = self.default_editor_base();
+            self.theme_gallery = false;
+            self.theme_editor = Some(ThemeEditor::new(Some(id), None, base));
+            return;
+        }
+        if let Some(id) = edit {
+            if let Some(custom) = self.custom_themes.iter().find(|theme| theme.id == id) {
+                self.theme_editor = Some(ThemeEditor::new(Some(id), Some(custom), custom.base));
+                self.theme_gallery = false;
+                return;
+            }
+        }
+        if let Some(id) = duplicate {
+            if let Some(source) = self.custom_themes.iter().find(|theme| theme.id == id) {
+                let mut copy = source.clone();
+                copy.id = self.next_theme_id();
+                copy.name = self.unique_theme_name(&format!("{} copy", source.name));
+                if copy.name.chars().count() > 40 {
+                    copy.name = self.unique_theme_name(&source.name);
+                }
+                let copy_id = copy.id;
+                self.custom_themes.push(copy);
+                self.save_config();
+                self.refresh_theme_thumbs(ctx);
+                self.theme_gallery = false;
+                let custom = self
+                    .custom_themes
+                    .iter()
+                    .find(|theme| theme.id == copy_id)
+                    .cloned();
+                self.theme_editor = Some(ThemeEditor::new(
+                    Some(copy_id),
+                    custom.as_ref(),
+                    self.default_editor_base(),
+                ));
+                return;
+            }
+        }
+        if let Some((id, name)) = delete {
+            self.theme_gallery = false;
+            self.theme_delete = Some((id, name));
+            return;
+        }
+        if close {
+            self.theme_gallery = false;
+            self.gallery_slot = None;
+        }
+    }
+
+    fn draw_theme_editor(&mut self, ctx: &egui::Context) {
+        let Some(mut editor) = self.theme_editor.take() else {
+            return;
+        };
+
+        let mut save = false;
+        let mut close = false;
+        let mut pick = false;
+        let title = if editor
+            .id
+            .is_some_and(|id| self.custom_themes.iter().any(|theme| theme.id == id))
+        {
+            Key::ThemeEditTitle
+        } else {
+            Key::ThemeNewTitle
+        };
+
+        let modal = egui::Modal::new(egui::Id::new("theme_editor"))
+            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                ui.set_width(modal_width(ui.ctx(), 480.0));
+                ui.label(
+                    RichText::new(self.t(Key::ThemeGalleryTitle))
+                        .font(theme::mono_medium(9.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(self.t(title))
+                        .font(theme::sans_semibold(20.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(12.0);
+                let max_height = modal_max_height(ui.ctx());
+                egui::ScrollArea::vertical()
+                    .max_height(max_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(self.t(Key::ThemeNameLabel))
+                                .font(theme::mono_medium(8.0))
+                                .color(theme::dim()),
+                        );
+                        ui.add_space(3.0);
+                        let name =
+                            widgets::text_field(ui, &mut editor.name, self.t(Key::ThemeNameHint));
+                        if !name.has_focus() && editor.name.trim().is_empty() {
+                            // Do not nag before the user has a chance to type.
+                        }
+                        ui.add_space(10.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(self.t(Key::ThemeBaseLabel))
+                                    .font(theme::sans(11.0))
+                                    .color(theme::muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut base = editor.base;
+                                egui::ComboBox::from_id_salt("theme_base")
+                                    .width(180.0)
+                                    .selected_text(self.t(base.label_key()))
+                                    .show_ui(ui, |ui| {
+                                        for theme in Theme::ALL {
+                                            ui.selectable_value(
+                                                &mut base,
+                                                theme,
+                                                self.t(theme.label_key()),
+                                            );
+                                        }
+                                    });
+                                if base != editor.base {
+                                    editor.base = base;
+                                    editor.accent = theme::preview(base).accent;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(self.t(Key::ThemeAccentLabel))
+                                    .font(theme::sans(11.0))
+                                    .color(theme::muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let hex = format_hex_color([
+                                    editor.accent.r(),
+                                    editor.accent.g(),
+                                    editor.accent.b(),
+                                ]);
+                                ui.color_edit_button_srgba(&mut editor.accent);
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            RichText::new(&hex)
+                                                .font(theme::mono(9.5))
+                                                .color(theme::dim()),
+                                        )
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_text(hex.clone())
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(hex);
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.t(Key::ThemeAccentHint))
+                                    .font(theme::sans(9.5))
+                                    .color(theme::dim()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(8.0);
+
+                        widgets::checkbox(ui, &mut editor.glass, self.t(Key::ThemeGlassLabel));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.t(Key::ThemeGlassHint))
+                                    .font(theme::sans(9.5))
+                                    .color(theme::dim()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(10.0);
+
+                        let _ = widgets::choice_grid(
+                            ui,
+                            "theme_background",
+                            &mut editor.background,
+                            &[
+                                (ThemeBgKind::None, self.t(Key::ThemeBgNone).to_string()),
+                                (ThemeBgKind::Color, self.t(Key::ThemeBgColor).to_string()),
+                                (ThemeBgKind::Image, self.t(Key::ThemeBgImage).to_string()),
+                            ],
+                        );
+                        ui.add_space(6.0);
+
+                        match editor.background {
+                            ThemeBgKind::None => {}
+                            ThemeBgKind::Color => {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(self.t(Key::ThemeBgColorLabel))
+                                            .font(theme::sans(11.0))
+                                            .color(theme::muted()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.color_edit_button_srgba(&mut editor.color);
+                                    });
+                                });
+                            }
+                            ThemeBgKind::Image => {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(self.t(Key::ThemeBgImageLabel))
+                                            .font(theme::sans(11.0))
+                                            .color(theme::muted()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::text_button(
+                                            ui,
+                                            self.t(Key::ThemePickImage),
+                                            theme::muted(),
+                                            theme::text(),
+                                        )
+                                        .clicked()
+                                        {
+                                            pick = true;
+                                        }
+                                    });
+                                });
+                                match &editor.image {
+                                    Some(path) => {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(path.display().to_string())
+                                                    .font(theme::mono(9.0))
+                                                    .color(if path.exists() {
+                                                        theme::muted()
+                                                    } else {
+                                                        theme::danger()
+                                                    }),
+                                            )
+                                            .truncate(),
+                                        );
+                                        if !path.exists() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(self.fill(
+                                                        Key::ThemeImageMissing,
+                                                        &[path.display().to_string()],
+                                                    ))
+                                                    .font(theme::sans(9.5))
+                                                    .color(theme::danger()),
+                                                )
+                                                .wrap(),
+                                            );
+                                        }
+                                    }
+                                    None => {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(self.t(Key::ThemeImagePathHint))
+                                                    .font(theme::sans(9.5))
+                                                    .color(theme::dim()),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
+                                }
+                                ui.add_space(6.0);
+                                let mut fit = editor.fit;
+                                let _ = widgets::choice_grid(
+                                    ui,
+                                    "theme_fit",
+                                    &mut fit,
+                                    &[
+                                        (
+                                            BackgroundFit::Cover,
+                                            self.t(Key::ThemeFitCover).to_string(),
+                                        ),
+                                        (
+                                            BackgroundFit::Contain,
+                                            self.t(Key::ThemeFitContain).to_string(),
+                                        ),
+                                        (
+                                            BackgroundFit::Center,
+                                            self.t(Key::ThemeFitCenter).to_string(),
+                                        ),
+                                    ],
+                                );
+                                editor.fit = fit;
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(self.t(Key::ThemeDimLabel))
+                                            .font(theme::sans(11.0))
+                                            .color(theme::muted()),
+                                    );
+                                    let mut dim = editor.dim as f64;
+                                    ui.add_space(8.0);
+                                    if widgets::parameter_slider(
+                                        ui,
+                                        &mut dim,
+                                        0.0..=80.0,
+                                        false,
+                                        1.0,
+                                    )
+                                    .changed()
+                                    {
+                                        editor.dim = dim.round() as u8;
+                                    }
+                                    ui.label(
+                                        RichText::new(format!("{}%", editor.dim))
+                                            .font(theme::mono(9.5))
+                                            .color(theme::dim()),
+                                    );
+                                });
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(self.t(Key::ThemeDimHint))
+                                            .font(theme::sans(9.5))
+                                            .color(theme::dim()),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                        }
+
+                        if let Some(error) = &editor.error {
+                            ui.add_space(8.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(error)
+                                        .font(theme::sans(10.5))
+                                        .color(theme::danger()),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    });
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::solid_button(
+                            ui,
+                            self.t(Key::ThemeSave),
+                            theme::accent(),
+                            theme::on_accent(),
+                        )
+                        .clicked()
+                        {
+                            save = true;
+                        }
+                        if widgets::text_button(
+                            ui,
+                            self.t(Key::Cancel),
+                            theme::muted(),
+                            theme::text(),
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        if modal.should_close() {
+            close = true;
+        }
+
+        if pick {
+            let start = editor
+                .image
+                .as_ref()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+                .or_else(|| config::backgrounds_dir().ok())
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("."));
+            self.file_picker = Some(FilePicker::new(start));
+            self.theme_editor = Some(editor);
+            return;
+        }
+
+        if save {
+            self.theme_editor = Some(editor);
+            self.save_theme_editor(ctx);
+            return;
+        }
+
+        if !close {
+            self.theme_editor = Some(editor);
+        }
+    }
+
+    fn save_theme_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = self.theme_editor.as_ref() else {
+            return;
+        };
+        let name = editor.name.trim().to_string();
+        let required = self.t(Key::ThemeNameRequired).to_string();
+        let taken = self.t(Key::ThemeNameTaken).to_string();
+        let editor_id = editor.id;
+        if name.is_empty() || name.chars().count() > 40 {
+            if let Some(editor) = self.theme_editor.as_mut() {
+                editor.error = Some(required);
+            }
+            return;
+        }
+        if self
+            .custom_themes
+            .iter()
+            .any(|theme| Some(theme.id) != editor_id && theme.name.eq_ignore_ascii_case(&name))
+        {
+            if let Some(editor) = self.theme_editor.as_mut() {
+                editor.error = Some(taken);
+            }
+            return;
+        }
+
+        let mut theme = editor.clone().into_theme();
+        if let ThemeBackground::Image(path) = &theme.background {
+            match import_theme_background(theme.id, path) {
+                Ok(path) => theme.background = ThemeBackground::Image(path),
+                Err(error) => {
+                    if let Some(editor) = self.theme_editor.as_mut() {
+                        editor.error = Some(error);
+                    }
+                    return;
+                }
+            }
+        }
+
+        let id = theme.id;
+        match self
+            .custom_themes
+            .iter_mut()
+            .find(|existing| existing.id == id)
+        {
+            Some(existing) => *existing = theme.clone(),
+            None => self.custom_themes.push(theme.clone()),
+        }
+        self.theme_thumbs.remove(&id);
+        self.theme_thumb_failures.remove(&id);
+        self.theme_editor = None;
+        self.refresh_theme_thumbs(ctx);
+        if self.theme == ThemeChoice::Custom(id) {
+            self.apply_theme(ctx, ThemeChoice::Custom(id));
+        }
+        self.save_config();
+        let name = theme.name.clone();
+        self.notice = Some(self.fill(Key::ThemeSaved, &[name]));
+    }
+
+    fn draw_theme_delete(&mut self, ctx: &egui::Context) {
+        let Some((id, name)) = self.theme_delete.clone() else {
+            return;
+        };
+        let question = self.fill(Key::ThemeDeleteQuestion, std::slice::from_ref(&name));
+        let mut confirmed = false;
+        let mut closed = false;
+        let modal = egui::Modal::new(egui::Id::new("theme_delete"))
+            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                ui.set_width(360.0);
+                ui.label(
+                    RichText::new(self.t(Key::ThemeDeleteTitle))
+                        .font(theme::mono_medium(9.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(&question)
+                        .font(theme::sans_semibold(22.0))
+                        .color(theme::text()),
+                );
+                ui.add_space(8.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::ThemeDeleteText))
+                            .font(theme::sans(11.5))
+                            .color(theme::muted()),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::solid_button(
+                            ui,
+                            self.t(Key::ThemeDelete),
+                            theme::danger(),
+                            Color32::from_rgb(255, 250, 248),
+                        )
+                        .clicked()
+                        {
+                            confirmed = true;
+                        }
+                        if widgets::text_button(
+                            ui,
+                            self.t(Key::Cancel),
+                            theme::muted(),
+                            theme::text(),
+                        )
+                        .clicked()
+                        {
+                            closed = true;
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        if modal.should_close() {
+            closed = true;
+        }
+
+        if confirmed {
+            self.custom_themes.retain(|theme| theme.id != id);
+            self.theme_thumbs.remove(&id);
+            self.theme_thumb_failures.remove(&id);
+            if self.theme == ThemeChoice::Custom(id) {
+                self.apply_theme(ctx, ThemeChoice::Builtin(Theme::Paper));
+            }
+            self.theme_delete = None;
+            self.save_config();
+            self.notice = Some(self.fill(Key::ThemeDeleted, &[name]));
+        } else if closed {
+            self.theme_delete = None;
+        }
+    }
+
+    fn draw_file_picker(&mut self, ctx: &egui::Context) {
+        let Some(mut picker) = self.file_picker.take() else {
+            return;
+        };
+
+        let mut open = None;
+        let mut close = false;
+        let mut navigate = None;
+
+        let modal = egui::Modal::new(egui::Id::new("theme_file_picker"))
+            .backdrop_color(Color32::from_black_alpha(140))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                ui.set_width(modal_width(ui.ctx(), 460.0));
+                ui.label(
+                    RichText::new(self.t(Key::ThemePickTitle))
+                        .font(theme::mono_medium(9.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::ThemePickHint))
+                            .font(theme::sans(11.0))
+                            .color(theme::muted()),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    if widgets::text_button(ui, self.t(Key::ThemeUp), theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        if let Some(parent) = picker.directory.parent() {
+                            navigate = Some(parent.to_path_buf());
+                        }
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(picker.directory.display().to_string())
+                                .font(theme::mono(9.0))
+                                .color(theme::dim()),
+                        )
+                        .truncate(),
+                    );
+                });
+                ui.add_space(4.0);
+
+                let mut directories = Vec::new();
+                let mut files = Vec::new();
+                match fs::read_dir(&picker.directory) {
+                    Ok(entries) => {
+                        for entry in entries.flatten().take(2000) {
+                            let path = entry.path();
+                            if path.is_dir() {
+                                directories.push(path);
+                            } else if path.extension().and_then(|ext| ext.to_str()).is_some_and(
+                                |ext| {
+                                    matches!(
+                                        ext.to_ascii_lowercase().as_str(),
+                                        "png" | "jpg" | "jpeg" | "webp"
+                                    )
+                                },
+                            ) {
+                                files.push(path);
+                            }
+                        }
+                        picker.error = None;
+                    }
+                    Err(error) => {
+                        picker.error = Some(format!("{error}"));
+                    }
+                }
+                directories.sort();
+                files.sort();
+
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for directory in &directories {
+                            let name = directory
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            if ui.selectable_label(false, format!("▸ {name}")).clicked() {
+                                navigate = Some(directory.clone());
+                            }
+                        }
+                        if directories.is_empty() && files.is_empty() {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(self.t(Key::ThemeNoImages))
+                                        .font(theme::sans(11.0))
+                                        .color(theme::dim()),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        for file in &files {
+                            let name = file
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let selected = picker.selected.as_ref() == Some(file);
+                            if ui.selectable_label(selected, name).clicked() {
+                                picker.selected = Some(file.clone());
+                            }
+                        }
+                    });
+
+                if let Some(error) = &picker.error {
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(error)
+                                .font(theme::sans(10.0))
+                                .color(theme::danger()),
+                        )
+                        .wrap(),
+                    );
+                }
+
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let can_open = picker.selected.is_some();
+                        if widgets::solid_button(
+                            ui,
+                            self.t(Key::ThemeOpen),
+                            if can_open {
+                                theme::accent()
+                            } else {
+                                theme::line_soft()
+                            },
+                            if can_open {
+                                theme::on_accent()
+                            } else {
+                                theme::dim()
+                            },
+                        )
+                        .clicked()
+                            && can_open
+                        {
+                            open = picker.selected.clone();
+                        }
+                        if widgets::text_button(
+                            ui,
+                            self.t(Key::Cancel),
+                            theme::muted(),
+                            theme::text(),
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        if modal.should_close() {
+            close = true;
+        }
+
+        if let Some(path) = open {
+            if let Some(editor) = self.theme_editor.as_mut() {
+                editor.image = Some(path);
+                editor.background = ThemeBgKind::Image;
+            }
+            return;
+        }
+
+        if let Some(directory) = navigate {
+            picker.directory = directory;
+            picker.selected = None;
+            self.file_picker = Some(picker);
+            return;
+        }
+
+        if !close {
+            self.file_picker = Some(picker);
         }
     }
 
@@ -3348,11 +5573,12 @@ impl GuiApp {
         let mut start = None;
 
         ui.horizontal(|ui| {
+            row_surface(ui, ROW_HEIGHT);
             let _ = row_label(
                 ui,
                 self.t(Key::RowToggleHotkey),
                 self.t(Key::HintToggleHotkey),
-                22.0,
+                ROW_HEIGHT,
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3377,14 +5603,15 @@ impl GuiApp {
             });
         });
 
-        theme::rule(ui);
+        ui.add_space(4.0);
 
         ui.horizontal(|ui| {
+            row_surface(ui, ROW_HEIGHT);
             let _ = row_label(
                 ui,
                 self.t(Key::RowHoldHotkey),
                 self.t(Key::HintHoldHotkey),
-                22.0,
+                ROW_HEIGHT,
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3463,26 +5690,40 @@ impl GuiApp {
             self.t(Key::HoldWindowsOnly)
         );
         ui.horizontal(|ui| {
-            let _ = row_label(ui, self.t(Key::RowGlobal), &global_hint, 22.0);
+            row_surface(ui, ROW_HEIGHT);
+            let _ = row_label(ui, self.t(Key::RowGlobal), &global_hint, ROW_HEIGHT);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let response = ui.add(
-                    egui::Label::new(
-                        RichText::new("MOD+ALT+C")
-                            .font(theme::mono_medium(10.0))
-                            .color(theme::text()),
-                    )
-                    .sense(Sense::click()),
-                );
-                let response = response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(format!("{}\n{bind}", self.t(Key::CopyBind)));
+                let response = widgets::keycap(ui, "MOD+ALT+C", theme::text());
+                let response = response.on_hover_text(format!("{}\n{bind}", self.t(Key::CopyBind)));
                 if response.clicked() {
                     ui.ctx().copy_text(bind.clone());
                     self.notice = Some(self.t(Key::BindCopied).to_string());
                 }
             });
         });
+
+        // The tab would otherwise be a single row in a tall card on Linux.
+        // Reuse the existing explanations so the empty space still tells the
+        // user how the compositor shortcut works.
+        ui.add_space(8.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(self.t(Key::BindHint))
+                    .font(theme::sans(10.5))
+                    .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(self.t(Key::HoldWindowsOnly))
+                    .font(theme::sans(10.5))
+                    .color(theme::dim()),
+            )
+            .wrap(),
+        );
     }
 
     #[cfg(not(windows))]
@@ -3499,10 +5740,11 @@ impl GuiApp {
         let mut quit_clicked = false;
 
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
             let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
             ui.painter().circle_filled(
                 dot.center(),
-                2.5,
+                3.0,
                 if self.online {
                     theme::accent()
                 } else {
@@ -3511,35 +5753,29 @@ impl GuiApp {
             );
 
             let response = ui.label(
-                RichText::new(self.t(if self.online {
+                RichText::new(i18n::title_case(self.t(if self.online {
                     Key::DaemonRunning
                 } else {
                     Key::DaemonStopped
-                }))
-                .font(theme::mono(9.0))
+                })))
+                .font(theme::sans_medium(10.5))
                 .color(theme::muted()),
             );
             if let Some(reason) = &self.offline_reason {
                 let _ = response.on_hover_text(reason);
             }
 
-            ui.add_space(3.0);
+            ui.add_space(2.0);
             ui.label(
                 RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::mono(8.5))
+                    .font(theme::mono(9.0))
                     .color(theme::dim()),
             );
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled_ui(self.online, |ui| {
-                    if widgets::text_button(
-                        ui,
-                        self.t(Key::QuitDaemon),
-                        theme::muted(),
-                        theme::danger(),
-                    )
-                    .clicked()
-                    {
+                    let label = i18n::title_case(self.t(Key::QuitDaemon));
+                    if widgets::text_button(ui, &label, theme::muted(), theme::danger()).clicked() {
                         quit_clicked = true;
                     }
                 });
@@ -3587,6 +5823,7 @@ impl egui_software_backend::App for GuiApp {
         }
 
         self.apply_auto_scale(ui.ctx());
+        self.sync_system_theme(ui.ctx());
         #[cfg(windows)]
         self.sync_tray(ui.ctx());
         #[cfg(windows)]
@@ -3600,6 +5837,8 @@ impl egui_software_backend::App for GuiApp {
             }
         }
         self.poll_pipette(ui.ctx());
+        self.handle_quick_paste(ui.ctx());
+        self.poll_click_test(ui.ctx());
         self.poll_save_errors();
 
         self.capture_hotkey(ui.ctx());
@@ -3615,9 +5854,8 @@ impl egui_software_backend::App for GuiApp {
         // instead of shrinking around the footer.
         #[cfg(not(windows))]
         if !self.simple_mode {
-            // Keep the footer pinned, but draw it as a regular card so it
-            // matches the hero and tab sections instead of reading as a flat
-            // full-width bar.
+            // Keep the footer pinned as a slim status line instead of a second
+            // card, so the content panel reads as the main surface.
             egui::Panel::bottom("daemon_footer")
                 .frame(
                     Frame::new()
@@ -3628,12 +5866,11 @@ impl egui_software_backend::App for GuiApp {
                 .show_inside(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                        ui.add_space(4.0);
-                        theme::card_show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.draw_footer(ui);
-                        });
-                        ui.add_space(6.0);
+                        ui.add_space(5.0);
+                        theme::rule(ui);
+                        ui.add_space(2.0);
+                        self.draw_footer(ui);
+                        ui.add_space(5.0);
                     });
                 });
         }
@@ -3642,14 +5879,14 @@ impl egui_software_backend::App for GuiApp {
             .frame(
                 Frame::new()
                     .fill(theme::backdrop_fill())
-                    .inner_margin(Margin::symmetric(12, 8)),
+                    .inner_margin(Margin::symmetric(12, 10)),
             )
             .show_inside(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
                     let advanced = !self.simple_mode;
                     self.draw_header(ui, advanced);
-                    ui.add_space(if advanced { 4.0 } else { 6.0 });
+                    ui.add_space(8.0);
 
                     if advanced {
                         // The neutral "ready" strip is only reassurance; skip
@@ -3658,16 +5895,20 @@ impl egui_software_backend::App for GuiApp {
                         // warnings still get their own strip.
                         if self.notice_visible() {
                             self.draw_notice(ui);
-                            ui.add_space(5.0);
+                            ui.add_space(6.0);
                         }
                         self.draw_tabs(ui);
-                        ui.add_space(5.0);
+                        ui.add_space(8.0);
 
-                        egui::ScrollArea::vertical()
-                            .id_salt(("tab_scroll", self.tab))
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                theme::card_show(ui, |ui| {
+                        theme::card_show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            // Fill the viewport so a short tab does not leave a
+                            // bare gap between the card and the footer.
+                            ui.set_min_height(ui.available_height());
+                            egui::ScrollArea::vertical()
+                                .id_salt(("tab_scroll", self.tab))
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     match self.tab {
                                         Tab::Clicks => self.draw_clicks_tab(ui),
@@ -3676,7 +5917,7 @@ impl egui_software_backend::App for GuiApp {
                                         Tab::System => self.draw_system_tab(ui),
                                     }
                                 });
-                            });
+                        });
                     } else {
                         self.draw_simple_body(ui);
                     }
@@ -3689,6 +5930,11 @@ impl egui_software_backend::App for GuiApp {
         self.draw_update_confirmation(ui.ctx());
         self.draw_profile_dialog(ui.ctx());
         self.draw_profile_delete(ui.ctx());
+        self.draw_theme_gallery(ui.ctx());
+        self.draw_theme_editor(ui.ctx());
+        self.draw_theme_delete(ui.ctx());
+        self.draw_file_picker(ui.ctx());
+        self.draw_wizard(ui.ctx());
 
         // The debounce needs its own wake-up: the software backend waits for
         // events, so an idle window would otherwise not apply or save the
@@ -3818,13 +6064,32 @@ fn row_label(ui: &mut Ui, title: &str, hint: &str, height: f32) -> egui::Respons
     row_label_bare(ui, title, height).on_hover_text(hint)
 }
 
+/// Small muted heading that groups related settings.
+fn section_label(ui: &mut Ui, title: &str) {
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new(i18n::title_case(title))
+            .font(theme::sans_medium(10.0))
+            .color(theme::dim()),
+    );
+    ui.add_space(2.0);
+}
+
 /// Row title without its own tooltip. Rows that own the hover surface use this
 /// so the hint is shown once, from the full row, instead of twice.
 fn row_label_bare(ui: &mut Ui, title: &str, height: f32) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(title.to_owned(), theme::sans_medium(12.5), theme::text());
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(LABEL_WIDTH, height), Sense::hover());
+    // Wrap inside the reserved column instead of drawing past it. Long
+    // translations then grow the row by a line or two rather than colliding
+    // with the control on the right.
+    let galley = ui.painter().layout(
+        title.to_owned(),
+        theme::sans_medium(13.0),
+        theme::text(),
+        LABEL_WIDTH,
+    );
+    let row_height = height.max(galley.size().y);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(LABEL_WIDTH, row_height), Sense::hover());
     ui.painter().galley(
         egui::pos2(rect.left(), rect.center().y - galley.size().y * 0.5),
         galley,
@@ -3861,6 +6126,31 @@ fn compact_slider_row_simple(
     compact_slider_row_style(ui, title, hint, value, spec, FieldStyle::Compact)
 }
 
+/// Hairline between parameter rows in the Clicks tab. It is inset from the
+/// card edges so it groups the controls without cutting the card in half.
+fn row_divider(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 3.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left() + 12.0, rect.center().y),
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+        ],
+        egui::Stroke::new(1.0_f32, theme::line()),
+    );
+}
+
+fn row_surface(ui: &mut Ui, height: f32) {
+    let rect = egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), height));
+    if ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(widgets::ROW_RADIUS),
+            theme::alpha(theme::accent(), if theme::is_dark() { 10 } else { 6 }),
+        );
+    }
+}
+
 fn compact_slider_row_style(
     ui: &mut Ui,
     title: &str,
@@ -3872,39 +6162,23 @@ fn compact_slider_row_style(
     let mut changed = false;
 
     let row = ui.horizontal(|ui| {
+        row_surface(ui, ROW_HEIGHT);
         // Zero implicit spacing + explicit gaps keeps the right edge of the
         // input group exactly on the card grid for every suffix width.
         ui.spacing_mut().item_spacing.x = 0.0;
-        let _ = row_label_bare(ui, title, 20.0);
-        ui.add_space(6.0);
+        ui.set_min_height(ROW_HEIGHT);
+        let _ = row_label_bare(ui, title, ROW_HEIGHT);
+        ui.add_space(8.0);
 
         let field_width = match style {
             FieldStyle::Standard => widgets::numeric_row_width(),
             FieldStyle::Compact => widgets::compact_numeric_row_width(),
         };
-        let step_width = widgets::STEP_BUTTON_SIZE;
-        let step_gap = 3.0;
-        let steps_width = 2.0 * step_width + 2.0 * step_gap;
-        // Keep at least a usable track; on extremely tight rows the buttons
-        // are dropped instead of squeezing the slider into a dot.
         let available = ui.available_width();
-        let with_steps = available - field_width - 6.0 - steps_width >= 50.0;
-        let controls_width = if with_steps { steps_width } else { 0.0 };
-        let slider_width = (available - field_width - 6.0 - controls_width).max(60.0);
-
-        if with_steps {
-            let can_decrease = *value > *spec.range.start();
-            if widgets::step_button(ui, "-", can_decrease)
-                .on_hover_text("-1")
-                .clicked()
-            {
-                changed |= nudge(value, -1.0, &spec.range, spec.decimals);
-            }
-            ui.add_space(step_gap);
-        }
+        let slider_width = (available - field_width - 10.0).max(60.0);
 
         ui.allocate_ui_with_layout(
-            Vec2::new(slider_width, 20.0),
+            Vec2::new(slider_width, ROW_HEIGHT),
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().slider_width = slider_width;
@@ -3919,17 +6193,7 @@ fn compact_slider_row_style(
             },
         );
 
-        if with_steps {
-            ui.add_space(step_gap);
-            let can_increase = *value < *spec.range.end();
-            if widgets::step_button(ui, "+", can_increase)
-                .on_hover_text("+1")
-                .clicked()
-            {
-                changed |= nudge(value, 1.0, &spec.range, spec.decimals);
-            }
-        }
-        ui.add_space(6.0);
+        ui.add_space(10.0);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             changed |= match style {
@@ -3957,24 +6221,6 @@ fn compact_slider_row_style(
     changed
 }
 
-/// Add exactly `delta` in display units, clamp to the range and snap to the
-/// row precision so repeated clicks never accumulate float noise.
-fn nudge(
-    value: &mut f64,
-    delta: f64,
-    range: &std::ops::RangeInclusive<f64>,
-    decimals: usize,
-) -> bool {
-    let scale = 10f64.powi(decimals as i32);
-    let next = ((*value + delta).clamp(*range.start(), *range.end()) * scale).round() / scale;
-    let next = next.clamp(*range.start(), *range.end());
-    if (next - *value).abs() <= f64::EPSILON {
-        return false;
-    }
-    *value = next;
-    true
-}
-
 fn compact_integer_row(
     ui: &mut Ui,
     title: &str,
@@ -3986,9 +6232,11 @@ fn compact_integer_row(
     let mut changed = false;
 
     let row = ui.horizontal(|ui| {
+        row_surface(ui, ROW_HEIGHT);
         ui.spacing_mut().item_spacing.x = 0.0;
-        let _ = row_label_bare(ui, title, 20.0);
-        ui.add_space(6.0);
+        ui.set_min_height(ROW_HEIGHT);
+        let _ = row_label_bare(ui, title, ROW_HEIGHT);
+        ui.add_space(8.0);
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             changed |= widgets::integer_field(ui, value, range, 1.0, suffix);
@@ -3997,6 +6245,380 @@ fn compact_integer_row(
     let _ = row.response.on_hover_text(hint);
 
     changed
+}
+
+const THEME_CARD_HEIGHT: f32 = 76.0;
+
+/// Keeps a dialog inside a short window: the body scrolls while the header and
+/// footer stay visible.
+fn modal_max_height(ctx: &egui::Context) -> f32 {
+    let viewport = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.height()));
+    (viewport.unwrap_or(720.0) - 200.0).clamp(220.0, 620.0)
+}
+
+/// Maps egui's key enum to the Windows virtual-key codes used by the rest of
+/// the app, so key-spam configs are portable between Linux and Windows.
+fn vk_for_key(key: egui::Key) -> Option<u32> {
+    use egui::Key;
+    Some(match key {
+        Key::A => 0x41,
+        Key::B => 0x42,
+        Key::C => 0x43,
+        Key::D => 0x44,
+        Key::E => 0x45,
+        Key::F => 0x46,
+        Key::G => 0x47,
+        Key::H => 0x48,
+        Key::I => 0x49,
+        Key::J => 0x4A,
+        Key::K => 0x4B,
+        Key::L => 0x4C,
+        Key::M => 0x4D,
+        Key::N => 0x4E,
+        Key::O => 0x4F,
+        Key::P => 0x50,
+        Key::Q => 0x51,
+        Key::R => 0x52,
+        Key::S => 0x53,
+        Key::T => 0x54,
+        Key::U => 0x55,
+        Key::V => 0x56,
+        Key::W => 0x57,
+        Key::X => 0x58,
+        Key::Y => 0x59,
+        Key::Z => 0x5A,
+        Key::Num0 => 0x30,
+        Key::Num1 => 0x31,
+        Key::Num2 => 0x32,
+        Key::Num3 => 0x33,
+        Key::Num4 => 0x34,
+        Key::Num5 => 0x35,
+        Key::Num6 => 0x36,
+        Key::Num7 => 0x37,
+        Key::Num8 => 0x38,
+        Key::Num9 => 0x39,
+        Key::F1 => 0x70,
+        Key::F2 => 0x71,
+        Key::F3 => 0x72,
+        Key::F4 => 0x73,
+        Key::F5 => 0x74,
+        Key::F6 => 0x75,
+        Key::F7 => 0x76,
+        Key::F8 => 0x77,
+        Key::F9 => 0x78,
+        Key::F10 => 0x79,
+        Key::F11 => 0x7A,
+        Key::F12 => 0x7B,
+        Key::F13 => 0x7C,
+        Key::F14 => 0x7D,
+        Key::F15 => 0x7E,
+        Key::F16 => 0x7F,
+        Key::F17 => 0x80,
+        Key::F18 => 0x81,
+        Key::F19 => 0x82,
+        Key::F20 => 0x83,
+        Key::Space => 0x20,
+        Key::Tab => 0x09,
+        Key::Enter => 0x0D,
+        Key::Escape => 0x1B,
+        Key::Backspace => 0x08,
+        Key::Delete => 0x2E,
+        Key::Insert => 0x2D,
+        Key::Home => 0x24,
+        Key::End => 0x23,
+        Key::PageUp => 0x21,
+        Key::PageDown => 0x22,
+        Key::ArrowLeft => 0x25,
+        Key::ArrowUp => 0x26,
+        Key::ArrowRight => 0x27,
+        Key::ArrowDown => 0x28,
+        Key::Minus => 0xBD,
+        Key::Equals => 0xBB,
+        Key::OpenBracket => 0xDB,
+        Key::CloseBracket => 0xDD,
+        Key::Backslash => 0xDC,
+        Key::Semicolon => 0xBA,
+        Key::Quote => 0xDE,
+        Key::Comma => 0xBC,
+        Key::Period => 0xBE,
+        Key::Slash => 0xBF,
+        Key::Backtick => 0xC0,
+        _ => return None,
+    })
+}
+
+fn quick_button(ui: &mut Ui, label: &str, hint: &str) -> bool {
+    widgets::text_button(ui, label, theme::muted(), theme::accent())
+        .on_hover_text(hint)
+        .clicked()
+}
+
+/// Accepts the usual clipboard shapes: `100,200`, `100 200`, `(100, 200)`.
+fn parse_point(text: &str) -> Option<Point> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    for character in text.chars() {
+        if character.is_ascii_digit() || (character == '-' && current.is_empty()) {
+            current.push(character);
+        } else if !current.is_empty() {
+            parts.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    if parts.len() != 2 {
+        return None;
+    }
+    Some(Point::new(parts[0].parse().ok()?, parts[1].parse().ok()?))
+}
+
+fn format_point(point: Point) -> String {
+    format!("{}, {}", point.x, point.y)
+}
+
+fn modal_width(ctx: &egui::Context, max: f32) -> f32 {
+    let viewport = ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.width()));
+    (viewport.unwrap_or(max + 40.0) - 40.0).clamp(320.0, max)
+}
+
+fn paint_cover(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    texture: &egui::TextureHandle,
+    size: Vec2,
+) {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return;
+    }
+    let scale = (rect.width() / size.x).max(rect.height() / size.y);
+    let target = egui::Rect::from_center_size(rect.center(), size * scale);
+    let clipped = painter.with_clip_rect(rect);
+    clipped.image(
+        texture.id(),
+        target,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+fn paint_theme_swatch(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    preview: theme::Preview,
+    thumb: Option<&theme::Thumbnail>,
+) {
+    let clipped = painter.with_clip_rect(rect);
+    clipped.rect_filled(rect, egui::CornerRadius::same(7), preview.bg);
+    if let Some(thumb) = thumb {
+        paint_cover(&clipped, rect, &thumb.texture, thumb.size);
+    } else {
+        let panel = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 5.0, rect.top() + 5.0),
+            egui::pos2(rect.right() - 5.0, rect.top() + 13.0),
+        );
+        let fill = if preview.dark {
+            theme::alpha(Color32::WHITE, 28)
+        } else {
+            theme::alpha(Color32::BLACK, 18)
+        };
+        clipped.rect_filled(panel, egui::CornerRadius::same(3), fill);
+        clipped.circle_filled(
+            egui::pos2(rect.right() - 11.0, rect.bottom() - 11.0),
+            5.0,
+            preview.accent,
+        );
+    }
+    clipped.rect_stroke(
+        rect,
+        egui::CornerRadius::same(7),
+        egui::Stroke::new(1.0_f32, theme::alpha(Color32::BLACK, 40)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Wide, clickable theme card shown in the System tab. It carries the same
+/// colours as the gallery cards but leaves room for the theme name and an
+/// action label, so the current look is recognisable without opening a modal.
+fn theme_picker_card(
+    ui: &mut Ui,
+    title: &str,
+    name: &str,
+    preview: theme::Preview,
+    thumb: Option<&theme::Thumbnail>,
+    action: &str,
+) -> egui::Response {
+    const HEIGHT: f32 = 62.0;
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = response.hovered();
+
+    let fill = if hovered {
+        theme::alpha(theme::accent(), if theme::is_dark() { 20 } else { 12 })
+    } else {
+        theme::inset()
+    };
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, egui::CornerRadius::same(12), fill);
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(12),
+        egui::Stroke::new(
+            1.0_f32,
+            if hovered {
+                theme::alpha(theme::accent(), 150)
+            } else {
+                theme::line_soft()
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let swatch = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 10.0, rect.center().y - 21.0),
+        Vec2::splat(42.0),
+    );
+    paint_theme_swatch(&painter, swatch, preview, thumb);
+
+    let action_color = if hovered {
+        theme::accent()
+    } else {
+        theme::accent_ink()
+    };
+    let action_galley =
+        painter.layout_no_wrap(action.to_owned(), theme::sans_medium(10.5), action_color);
+    let action_pos = egui::pos2(
+        rect.right() - 14.0 - action_galley.size().x,
+        rect.center().y - action_galley.size().y * 0.5,
+    );
+
+    let text_left = swatch.right() + 12.0;
+    let text_clip = egui::Rect::from_min_max(
+        egui::pos2(text_left, rect.top() + 6.0),
+        egui::pos2(action_pos.x - 10.0, rect.bottom() - 6.0),
+    );
+    let text_painter = painter.with_clip_rect(text_clip);
+    let title_galley =
+        text_painter.layout_no_wrap(title.to_owned(), theme::mono_medium(8.0), theme::dim());
+    text_painter.galley(
+        egui::pos2(text_left, rect.center().y - 14.0),
+        title_galley,
+        theme::dim(),
+    );
+    let name_galley =
+        text_painter.layout_no_wrap(name.to_owned(), theme::sans_medium(13.0), theme::text());
+    text_painter.galley(
+        egui::pos2(text_left, rect.center().y - 1.0),
+        name_galley,
+        theme::text(),
+    );
+    painter.galley(action_pos, action_galley, action_color);
+
+    // A slim accent strip makes the active theme read at a glance without
+    // competing with the swatch.
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 12.0, rect.bottom() - 3.0),
+            egui::pos2(rect.right() - 12.0, rect.bottom() - 1.0),
+        ),
+        egui::CornerRadius::same(1),
+        preview.accent,
+    );
+    response
+}
+
+fn theme_card(
+    ui: &mut Ui,
+    label: &str,
+    preview: theme::Preview,
+    thumb: Option<&theme::Thumbnail>,
+    selected: bool,
+    width: f32,
+) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, THEME_CARD_HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, egui::CornerRadius::same(10), preview.bg);
+
+    let image_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 4.0, rect.top() + 4.0),
+        egui::pos2(rect.right() - 4.0, rect.bottom() - 21.0),
+    );
+    paint_theme_swatch(&painter, image_rect, preview, thumb);
+
+    let text_color = if preview.dark {
+        theme::alpha(Color32::WHITE, 228)
+    } else {
+        Color32::from_rgb(32, 30, 27)
+    };
+    let galley = painter.layout_no_wrap(label.to_string(), theme::sans_medium(9.5), text_color);
+    painter.galley(
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.bottom() - 11.0 - galley.size().y * 0.5,
+        ),
+        galley,
+        text_color,
+    );
+
+    let stroke = if selected {
+        egui::Stroke::new(2.0_f32, preview.accent)
+    } else {
+        egui::Stroke::new(1.0_f32, theme::alpha(Color32::BLACK, 36))
+    };
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(10),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    if selected {
+        painter.circle_filled(
+            egui::pos2(rect.right() - 10.0, rect.top() + 10.0),
+            4.5,
+            preview.accent,
+        );
+    }
+    response
+}
+
+/// Copies a selected image into the config folder so the theme keeps working
+/// if the original is moved or deleted. Re-selecting the same image is a no-op.
+fn import_theme_background(id: u32, source: &Path) -> Result<PathBuf, String> {
+    if !source.is_file() {
+        return Err(format!("image not found: {}", source.display()));
+    }
+    let extension = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
+        .ok_or_else(|| "unsupported image format".to_string())?;
+
+    let directory = config::backgrounds_dir().map_err(|error| format!("{error:#}"))?;
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("failed to create {}: {error}", directory.display()))?;
+    let destination = directory.join(format!("theme-{id}.{extension}"));
+
+    let source = source
+        .canonicalize()
+        .unwrap_or_else(|_| source.to_path_buf());
+    let same = destination
+        .canonicalize()
+        .map(|existing| existing == source)
+        .unwrap_or(false);
+    if !same {
+        fs::copy(&source, &destination).map_err(|error| {
+            format!(
+                "failed to copy {} to {}: {error}",
+                source.display(),
+                destination.display()
+            )
+        })?;
+    }
+    Ok(destination)
 }
 
 fn update_supported() -> bool {
@@ -4012,12 +6634,14 @@ fn compact_choice_row(
     let mut changed = false;
 
     let row = ui.horizontal(|ui| {
+        row_surface(ui, ROW_HEIGHT);
         ui.spacing_mut().item_spacing.x = 0.0;
-        let _ = row_label_bare(ui, title, 20.0);
-        ui.add_space(6.0);
+        ui.set_min_height(ROW_HEIGHT);
+        let _ = row_label_bare(ui, title, ROW_HEIGHT);
+        ui.add_space(8.0);
 
         ui.allocate_ui_with_layout(
-            Vec2::new(ui.available_width(), 20.0),
+            Vec2::new(ui.available_width(), ROW_HEIGHT),
             Layout::left_to_right(Align::Center),
             |ui| changed = add(ui),
         );
@@ -4035,7 +6659,8 @@ fn hotkey_field(
     waiting: &str,
     empty: &str,
 ) -> egui::Response {
-    let width = ui.available_width().clamp(120.0, 190.0);
+    // Keep enough room for the Clear action that shares the hold row.
+    let width = ui.available_width().clamp(110.0, 140.0);
     let label = if recording {
         waiting.to_string()
     } else if combo.is_empty() {
@@ -4052,7 +6677,7 @@ fn hotkey_field(
     };
     let button = egui::Button::new(
         RichText::new(label)
-            .font(theme::mono_medium(9.0))
+            .font(theme::mono_medium(10.5))
             .color(text_color),
     )
     .fill(if recording {
@@ -4068,39 +6693,59 @@ fn hotkey_field(
             theme::line()
         },
     ))
-    .corner_radius(egui::CornerRadius::same(7))
-    .min_size(Vec2::new(width, 24.0));
+    .corner_radius(egui::CornerRadius::same(8))
+    .min_size(Vec2::new(width, 28.0));
 
     ui.add(button)
 }
 
-#[cfg(windows)]
 fn hotkey_label(combo: &str) -> String {
     crate::hotkey::Hotkey::parse(combo)
         .map(|hotkey| hotkey.label())
         .unwrap_or_else(|_| combo.to_ascii_uppercase())
 }
 
-fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str) {
-    ui.label(
-        RichText::new(label)
-            .font(theme::mono_medium(7.0))
-            .color(theme::muted()),
-    );
-    ui.add_space(1.0);
+fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, accent: bool, progress: Option<f32>) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 5.0;
         ui.label(
             RichText::new(value)
-                .font(theme::mono_medium(14.0))
-                .color(theme::text()),
+                .font(theme::mono_medium(19.0))
+                .color(if accent {
+                    theme::accent()
+                } else {
+                    theme::text()
+                }),
         );
+        ui.add_space(2.0);
         ui.label(
             RichText::new(unit)
-                .font(theme::mono(7.0))
+                .font(theme::mono_medium(9.0))
                 .color(theme::dim()),
         );
     });
+    ui.add_space(1.0);
+    ui.label(
+        RichText::new(i18n::title_case(label))
+            .font(theme::sans(9.5))
+            .color(theme::muted()),
+    );
+    if let Some(progress) = progress {
+        ui.add_space(3.0);
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
+        let radius = egui::CornerRadius::same(2);
+        ui.painter()
+            .rect_filled(rect, radius, theme::alpha(theme::accent(), 28));
+        let progress = progress.clamp(0.0, 1.0);
+        if progress > 0.0 {
+            let fill = egui::Rect::from_min_size(
+                rect.min,
+                Vec2::new(rect.width() * progress, rect.height()),
+            );
+            ui.painter().rect_filled(fill, radius, theme::accent());
+        }
+    }
 }
 
 fn group_digits(value: u64) -> String {
@@ -4151,32 +6796,27 @@ mod tests {
     }
 
     #[test]
-    fn simple_window_uses_its_own_scale() {
-        let monitor = Vec2::new(400.0, 330.0);
-        assert!((auto_scale_for(monitor, 1.0, SIMPLE_WINDOW_SIZE) - 0.926).abs() < 0.001);
+    fn clipboard_points_accept_common_shapes() {
+        assert_eq!(parse_point("100,200"), Some(Point::new(100, 200)));
+        assert_eq!(parse_point("100 200"), Some(Point::new(100, 200)));
+        assert_eq!(parse_point("(100, 200)"), Some(Point::new(100, 200)));
+        assert_eq!(parse_point("-40, -12"), Some(Point::new(-40, -12)));
+        assert_eq!(parse_point(" 7 ; 9 "), Some(Point::new(7, 9)));
+        assert_eq!(parse_point("100.5, 200"), None);
+        assert_eq!(parse_point("100"), None);
+        assert_eq!(parse_point("1, 2, 3"), None);
+        assert_eq!(parse_point(""), None);
     }
 
     #[test]
-    fn step_nudge_rounds_clamps_and_stops_at_the_edges() {
-        let speed = 0.2..=1000.0;
-        let mut value = 50.0;
-        assert!(nudge(&mut value, 1.0, &speed, 1));
-        assert_eq!(value, 51.0);
-        assert!(nudge(&mut value, -1.0, &speed, 1));
-        assert_eq!(value, 50.0);
+    fn points_round_trip_through_the_clipboard() {
+        let point = Point::new(-12, 345);
+        assert_eq!(parse_point(&format_point(point)), Some(point));
+    }
 
-        let mut at_min = 0.2;
-        assert!(!nudge(&mut at_min, -1.0, &speed, 1));
-        assert_eq!(at_min, 0.2);
-
-        let mut near_max = 999.6;
-        assert!(nudge(&mut near_max, 1.0, &speed, 1));
-        assert_eq!(near_max, 1000.0);
-        assert!(!nudge(&mut near_max, 1.0, &speed, 1));
-
-        let jitter = 0.0..=100.0;
-        let mut value = 12.345;
-        assert!(nudge(&mut value, 1.0, &jitter, 2));
-        assert_eq!(value, 13.35);
+    #[test]
+    fn simple_window_uses_its_own_scale() {
+        let monitor = Vec2::new(400.0, 330.0);
+        assert!((auto_scale_for(monitor, 1.0, SIMPLE_WINDOW_SIZE) - 0.88).abs() < 0.001);
     }
 }

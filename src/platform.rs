@@ -32,6 +32,32 @@ pub fn timer_resolution() -> TimerResolution {
     TimerResolution::new()
 }
 
+/// NUL-terminated UTF-16 buffer for Win32 wide-string APIs.
+#[cfg(all(windows, feature = "gui"))]
+pub(crate) fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Directory named by an environment variable, ignoring empty values.
+pub fn env_dir(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The current user's home directory.
+///
+/// Windows exposes `USERPROFILE`, Unix uses `HOME`. Exports, profiles and
+/// autostart files all need the same lookup, so it lives here once.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(home) = env_dir("USERPROFILE") {
+        return Some(home);
+    }
+
+    env_dir("HOME")
+}
+
 #[cfg(unix)]
 fn runtime_dir(name: &str) -> PathBuf {
     if let Some(dir) = env::var_os("XDG_RUNTIME_DIR") {
@@ -216,15 +242,12 @@ pub fn daemon_executable() -> Result<PathBuf> {
     Ok(current)
 }
 
-pub fn spawn_daemon(extra_args: &[String]) -> Result<()> {
-    let executable = daemon_executable()?;
-    let mut command = Command::new(executable);
-    command
-        .args(extra_args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
+/// Configure a command to run detached from the current console and session.
+///
+/// Unix starts a new session so closing the terminal does not signal the
+/// child; Windows disables the console window. Both the daemon and a relaunched
+/// executable need exactly this setup.
+pub fn detach(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -248,6 +271,18 @@ pub fn spawn_daemon(extra_args: &[String]) -> Result<()> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
     }
+}
+
+pub fn spawn_daemon(extra_args: &[String]) -> Result<()> {
+    let executable = daemon_executable()?;
+    let mut command = Command::new(executable);
+    command
+        .args(extra_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    detach(&mut command);
 
     command
         .spawn()

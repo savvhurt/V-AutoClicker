@@ -47,8 +47,8 @@ fn run_gui(start_hidden: bool) {
 fn report_error(message: &str) {
     use std::io::Write;
 
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let directory = std::path::PathBuf::from(appdata).join("V-AutoClicker");
+    if let Some(directory) = v_autoclicker::platform::env_dir("APPDATA") {
+        let directory = directory.join("V-AutoClicker");
         if std::fs::create_dir_all(&directory).is_ok() {
             if let Ok(mut file) = std::fs::File::create(directory.join("gui-error.log")) {
                 let _ = writeln!(file, "{message}");

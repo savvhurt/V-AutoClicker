@@ -1,4 +1,3 @@
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -27,31 +26,17 @@ pub enum Theme {
     Contrast,
     Rose,
     Lavender,
-    Midnight,
     Nord,
-    Coffee,
-    Matcha,
     Glacier,
-    Apricot,
     Mint,
     Ember,
     Plum,
     Wine,
     LiquidGlass,
-    Halloween,
-    Winter,
-    Neon,
-    TerminalGreen,
-    Spring,
-    Summer,
-    Autumn,
-    Valentine,
-    Galaxy,
-    Aurora,
 }
 
 impl Theme {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 15] = [
         Self::Paper,
         Self::Graphite,
         Self::Sand,
@@ -60,27 +45,13 @@ impl Theme {
         Self::Contrast,
         Self::Rose,
         Self::Lavender,
-        Self::Midnight,
         Self::Nord,
-        Self::Coffee,
-        Self::Matcha,
         Self::Glacier,
-        Self::Apricot,
         Self::Mint,
         Self::Ember,
         Self::Plum,
         Self::Wine,
         Self::LiquidGlass,
-        Self::Halloween,
-        Self::Winter,
-        Self::Neon,
-        Self::TerminalGreen,
-        Self::Spring,
-        Self::Summer,
-        Self::Autumn,
-        Self::Valentine,
-        Self::Galaxy,
-        Self::Aurora,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -93,51 +64,92 @@ impl Theme {
             Self::Contrast => "contrast",
             Self::Rose => "rose",
             Self::Lavender => "lavender",
-            Self::Midnight => "midnight",
             Self::Nord => "nord",
-            Self::Coffee => "coffee",
-            Self::Matcha => "matcha",
             Self::Glacier => "glacier",
-            Self::Apricot => "apricot",
             Self::Mint => "mint",
             Self::Ember => "ember",
             Self::Plum => "plum",
             Self::Wine => "wine",
             Self::LiquidGlass => "liquidglass",
-            Self::Halloween => "halloween",
-            Self::Winter => "winter",
-            Self::Neon => "neon",
-            Self::TerminalGreen => "terminal",
-            Self::Spring => "spring",
-            Self::Summer => "summer",
-            Self::Autumn => "autumn",
-            Self::Valentine => "valentine",
-            Self::Galaxy => "galaxy",
-            Self::Aurora => "aurora",
         }
     }
 
+    /// Parses a theme name. Names of themes that were removed are kept as
+    /// aliases for their closest surviving replacement so an old `gui.toml`
+    /// keeps its look instead of silently falling back to Paper.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_lowercase().as_str() {
             "paper" | "light" | "светлая" | "бумага" => Some(Self::Paper),
             "graphite" | "dark" | "тёмная" | "темная" | "графит" => {
                 Some(Self::Graphite)
             }
-            "sand" | "песок" => Some(Self::Sand),
-            "ocean" | "океан" => Some(Self::Ocean),
-            "forest" | "лес" => Some(Self::Forest),
+            "sand" | "песок" | "coffee" | "кофе" | "apricot" | "абрикос" | "autumn" | "fall"
+            | "leaves" | "осень" | "листья" => Some(Self::Sand),
+            "ocean"
+            | "океан"
+            | "midnight"
+            | "полночь"
+            | "neon"
+            | "неон"
+            | "aurora"
+            | "northern lights"
+            | "aurora borealis"
+            | "аврора"
+            | "северное сияние"
+            | "сияние" => Some(Self::Ocean),
+            "forest"
+            | "лес"
+            | "matcha"
+            | "матча"
+            | "terminal"
+            | "terminalgreen"
+            | "terminal-green"
+            | "terminal_green"
+            | "terminal green"
+            | "терминал"
+            | "зелёный терминал"
+            | "зеленый терминал" => Some(Self::Forest),
             "contrast" | "контраст" => Some(Self::Contrast),
-            "rose" | "роза" => Some(Self::Rose),
+            "rose"
+            | "роза"
+            | "spring"
+            | "sakura"
+            | "blossom"
+            | "весна"
+            | "сакура"
+            | "цветение"
+            | "valentine"
+            | "valentines"
+            | "valentine's day"
+            | "valentines day"
+            | "love"
+            | "валентин"
+            | "день святого валентина"
+            | "любовь" => Some(Self::Rose),
             "lavender" | "лаванда" => Some(Self::Lavender),
-            "midnight" | "полночь" => Some(Self::Midnight),
             "nord" | "норд" => Some(Self::Nord),
-            "coffee" | "кофе" => Some(Self::Coffee),
-            "matcha" | "матча" => Some(Self::Matcha),
-            "glacier" | "ледник" => Some(Self::Glacier),
-            "apricot" | "абрикос" => Some(Self::Apricot),
+            "glacier"
+            | "ледник"
+            | "winter"
+            | "newyear"
+            | "new-year"
+            | "new_year"
+            | "new year"
+            | "зима"
+            | "новый год"
+            | "новогодняя"
+            | "summer"
+            | "beach"
+            | "лето"
+            | "пляж"
+            | "море" => Some(Self::Glacier),
             "mint" | "мята" => Some(Self::Mint),
-            "ember" | "угли" => Some(Self::Ember),
-            "plum" | "слива" => Some(Self::Plum),
+            "ember" | "угли" | "halloween" | "хэллоуин" | "хеллоуин" => {
+                Some(Self::Ember)
+            }
+            "plum" | "слива" | "galaxy" | "space" | "cosmos" | "галактика" | "космос" => {
+                Some(Self::Plum)
+            }
             "wine" | "вино" => Some(Self::Wine),
             "liquidglass"
             | "liquid-glass"
@@ -146,46 +158,6 @@ impl Theme {
             | "glass"
             | "стекло"
             | "жидкое стекло" => Some(Self::LiquidGlass),
-            "halloween" | "хэллоуин" | "хеллоуин" => Some(Self::Halloween),
-            "winter"
-            | "newyear"
-            | "new-year"
-            | "new_year"
-            | "new year"
-            | "зима"
-            | "новый год"
-            | "новогодняя" => Some(Self::Winter),
-            "neon" | "неон" => Some(Self::Neon),
-            "terminal"
-            | "terminalgreen"
-            | "terminal-green"
-            | "terminal_green"
-            | "terminal green"
-            | "терминал"
-            | "зелёный терминал"
-            | "зеленый терминал" => Some(Self::TerminalGreen),
-            "spring" | "sakura" | "blossom" | "весна" | "сакура" | "цветение" => {
-                Some(Self::Spring)
-            }
-            "summer" | "beach" | "лето" | "пляж" | "море" => Some(Self::Summer),
-            "autumn" | "fall" | "leaves" | "осень" | "листья" => Some(Self::Autumn),
-            "valentine"
-            | "valentines"
-            | "valentine's day"
-            | "valentines day"
-            | "love"
-            | "валентин"
-            | "день святого валентина"
-            | "любовь" => Some(Self::Valentine),
-            "galaxy" | "space" | "cosmos" | "галактика" | "космос" => {
-                Some(Self::Galaxy)
-            }
-            "aurora"
-            | "northern lights"
-            | "aurora borealis"
-            | "аврора"
-            | "северное сияние"
-            | "сияние" => Some(Self::Aurora),
             _ => None,
         }
     }
@@ -210,27 +182,13 @@ impl Theme {
             Self::Contrast => Key::ThemeContrast,
             Self::Rose => Key::ThemeRose,
             Self::Lavender => Key::ThemeLavender,
-            Self::Midnight => Key::ThemeMidnight,
             Self::Nord => Key::ThemeNord,
-            Self::Coffee => Key::ThemeCoffee,
-            Self::Matcha => Key::ThemeMatcha,
             Self::Glacier => Key::ThemeGlacier,
-            Self::Apricot => Key::ThemeApricot,
             Self::Mint => Key::ThemeMint,
             Self::Ember => Key::ThemeEmber,
             Self::Plum => Key::ThemePlum,
             Self::Wine => Key::ThemeWine,
             Self::LiquidGlass => Key::ThemeLiquidGlass,
-            Self::Halloween => Key::ThemeHalloween,
-            Self::Winter => Key::ThemeWinter,
-            Self::Neon => Key::ThemeNeon,
-            Self::TerminalGreen => Key::ThemeTerminalGreen,
-            Self::Spring => Key::ThemeSpring,
-            Self::Summer => Key::ThemeSummer,
-            Self::Autumn => Key::ThemeAutumn,
-            Self::Valentine => Key::ThemeValentine,
-            Self::Galaxy => Key::ThemeGalaxy,
-            Self::Aurora => Key::ThemeAurora,
         }
     }
 }
@@ -241,32 +199,12 @@ impl Theme {
 pub enum Wallpaper {
     None,
     Glass,
-    Halloween,
-    Winter,
-    Neon,
-    Terminal,
-    Spring,
-    Summer,
-    Autumn,
-    Valentine,
-    Galaxy,
-    Aurora,
 }
 
 impl Theme {
     pub fn wallpaper(self) -> Wallpaper {
         match self {
             Self::LiquidGlass => Wallpaper::Glass,
-            Self::Halloween => Wallpaper::Halloween,
-            Self::Winter => Wallpaper::Winter,
-            Self::Neon => Wallpaper::Neon,
-            Self::TerminalGreen => Wallpaper::Terminal,
-            Self::Spring => Wallpaper::Spring,
-            Self::Summer => Wallpaper::Summer,
-            Self::Autumn => Wallpaper::Autumn,
-            Self::Valentine => Wallpaper::Valentine,
-            Self::Galaxy => Wallpaper::Galaxy,
-            Self::Aurora => Wallpaper::Aurora,
             Self::Paper
             | Self::Graphite
             | Self::Sand
@@ -275,12 +213,8 @@ impl Theme {
             | Self::Contrast
             | Self::Rose
             | Self::Lavender
-            | Self::Midnight
             | Self::Nord
-            | Self::Coffee
-            | Self::Matcha
             | Self::Glacier
-            | Self::Apricot
             | Self::Mint
             | Self::Ember
             | Self::Plum
@@ -289,12 +223,114 @@ impl Theme {
     }
 }
 
+/// Which theme the user selected. Custom themes are addressed by a stable id
+/// so renaming one never invalidates the saved selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    Builtin(Theme),
+    Custom(u32),
+}
+
+impl ThemeChoice {
+    pub fn encode(self) -> String {
+        match self {
+            Self::Builtin(theme) => theme.as_str().to_string(),
+            Self::Custom(id) => format!("custom:{id}"),
+        }
+    }
+}
+
+/// Where a custom theme paints its backdrop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ThemeBackground {
+    None,
+    Color([u8; 3]),
+    Image(PathBuf),
+}
+
+/// How a background image is placed inside the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundFit {
+    Cover,
+    Contain,
+    Center,
+}
+
+impl BackgroundFit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Cover => "cover",
+            Self::Contain => "contain",
+            Self::Center => "center",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "contain" => Self::Contain,
+            "center" | "centre" => Self::Center,
+            _ => Self::Cover,
+        }
+    }
+}
+
+/// A user-created theme. It borrows the surfaces and text colours from one of
+/// the built-in palettes, then optionally overrides the accent, switches to a
+/// glass surface and paints a background colour or image.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CustomTheme {
+    pub id: u32,
+    pub name: String,
+    pub base: Theme,
+    pub accent: [u8; 3],
+    pub glass: bool,
+    pub background: ThemeBackground,
+    pub fit: BackgroundFit,
+    pub dim: u8,
+}
+
+/// Parses `#rrggbb`, `rrggbb`, `#rgb` and `rgb` into an RGB triple.
+pub fn parse_hex_color(value: &str) -> Option<[u8; 3]> {
+    let value = value.trim().trim_start_matches('#');
+    let expand = |c: char| -> Option<u8> {
+        let digit = c.to_digit(16)? as u8;
+        Some(digit * 17)
+    };
+    match value.len() {
+        3 => {
+            let mut chars = value.chars();
+            Some([
+                expand(chars.next()?)?,
+                expand(chars.next()?)?,
+                expand(chars.next()?)?,
+            ])
+        }
+        6 => {
+            let r = u8::from_str_radix(&value[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&value[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&value[4..6], 16).ok()?;
+            Some([r, g, b])
+        }
+        _ => None,
+    }
+}
+
+pub fn format_hex_color(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub settings: Settings,
     pub hotkey: String,
     pub hold_hotkey: String,
-    pub theme: Theme,
+    pub theme: ThemeChoice,
+    pub custom_themes: Vec<CustomTheme>,
+    pub follow_system: bool,
+    pub light_theme: ThemeChoice,
+    pub dark_theme: ThemeChoice,
+    pub reduce_motion: bool,
+    pub glass_opacity: u8,
     pub language: Language,
     pub simple_mode: bool,
     pub always_on_top: bool,
@@ -310,7 +346,13 @@ impl Default for Config {
             settings: Settings::default(),
             hotkey: default_hotkey(),
             hold_hotkey: String::new(),
-            theme: Theme::Paper,
+            theme: ThemeChoice::Builtin(Theme::Paper),
+            custom_themes: Vec::new(),
+            follow_system: false,
+            light_theme: ThemeChoice::Builtin(Theme::Paper),
+            dark_theme: ThemeChoice::Builtin(Theme::Graphite),
+            reduce_motion: false,
+            glass_opacity: DEFAULT_GLASS_OPACITY,
             language: Language::Auto,
             simple_mode: false,
             always_on_top: false,
@@ -326,6 +368,9 @@ impl Default for Config {
 pub struct Loaded {
     pub config: Config,
     pub warning: Option<String>,
+    /// True when no `gui.toml` existed yet, so the GUI can offer the first-run
+    /// quick setup without showing it to every existing user.
+    pub first_run: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -374,6 +419,8 @@ pub(super) struct PersistedClickSettings {
     point_interval_ms: u32,
     #[serde(default = "default_random_interval")]
     random_interval_ms: u32,
+    #[serde(default = "default_key")]
+    key: String,
 }
 
 impl PersistedClickSettings {
@@ -396,6 +443,7 @@ impl PersistedClickSettings {
                 .collect(),
             point_interval_ms: settings.point_interval_ms().round() as u32,
             random_interval_ms: settings.random_interval_ms().round() as u32,
+            key: settings.key.to_string(),
         }
     }
 
@@ -414,6 +462,16 @@ struct PersistedSettings {
     hold_hotkey: String,
     #[serde(default = "default_theme")]
     theme: String,
+    #[serde(default)]
+    follow_system: bool,
+    #[serde(default = "default_light_theme")]
+    light_theme: String,
+    #[serde(default = "default_dark_theme")]
+    dark_theme: String,
+    #[serde(default)]
+    reduce_motion: bool,
+    #[serde(default = "default_glass_opacity")]
+    glass_opacity: u8,
     #[serde(default = "default_language")]
     language: String,
     #[serde(default)]
@@ -428,6 +486,8 @@ struct PersistedSettings {
     active_profile: String,
     #[serde(default)]
     profiles: Vec<PersistedProfile>,
+    #[serde(default)]
+    themes: Vec<PersistedCustomTheme>,
 }
 
 impl PersistedSettings {
@@ -436,7 +496,12 @@ impl PersistedSettings {
             click: PersistedClickSettings::new(&config.settings),
             hotkey: config.hotkey.clone(),
             hold_hotkey: config.hold_hotkey.clone(),
-            theme: config.theme.as_str().to_string(),
+            theme: config.theme.encode(),
+            follow_system: config.follow_system,
+            light_theme: config.light_theme.encode(),
+            dark_theme: config.dark_theme.encode(),
+            reduce_motion: config.reduce_motion,
+            glass_opacity: config.glass_opacity,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
             always_on_top: config.always_on_top,
@@ -444,6 +509,11 @@ impl PersistedSettings {
             check_updates: config.check_updates,
             active_profile: config.active_profile.encode(),
             profiles: config.profiles.iter().map(PersistedProfile::new).collect(),
+            themes: config
+                .custom_themes
+                .iter()
+                .map(PersistedCustomTheme::new)
+                .collect(),
         }
     }
 }
@@ -475,12 +545,119 @@ impl PersistedProfile {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedCustomTheme {
+    id: u32,
+    name: String,
+    base: String,
+    #[serde(default)]
+    accent: Option<String>,
+    #[serde(default)]
+    glass: bool,
+    #[serde(default)]
+    background: String,
+    #[serde(default)]
+    background_color: Option<String>,
+    #[serde(default)]
+    background_image: Option<String>,
+    #[serde(default)]
+    fit: String,
+    #[serde(default)]
+    dim: u8,
+}
+
+impl PersistedCustomTheme {
+    fn new(theme: &CustomTheme) -> Self {
+        let (background, background_color, background_image) = match &theme.background {
+            ThemeBackground::None => ("none".to_string(), None, None),
+            ThemeBackground::Color(rgb) => {
+                ("color".to_string(), Some(format_hex_color(*rgb)), None)
+            }
+            ThemeBackground::Image(path) => (
+                "image".to_string(),
+                None,
+                Some(path.to_string_lossy().into_owned()),
+            ),
+        };
+        Self {
+            id: theme.id,
+            name: theme.name.clone(),
+            base: theme.base.as_str().to_string(),
+            accent: Some(format_hex_color(theme.accent)),
+            glass: theme.glass,
+            background,
+            background_color,
+            background_image,
+            fit: theme.fit.as_str().to_string(),
+            dim: theme.dim,
+        }
+    }
+
+    fn to_theme(&self) -> Result<CustomTheme> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            anyhow::bail!("theme name cannot be empty");
+        }
+        if name.chars().count() > 40 {
+            anyhow::bail!("theme name is longer than 40 characters");
+        }
+        let base = Theme::parse(&self.base).unwrap_or(Theme::Paper);
+        let accent = self
+            .accent
+            .as_deref()
+            .and_then(parse_hex_color)
+            .unwrap_or_else(|| {
+                let accent = super::theme::preview(base).accent;
+                [accent.r(), accent.g(), accent.b()]
+            });
+        let background = match self.background.trim().to_ascii_lowercase().as_str() {
+            "color" => ThemeBackground::Color(
+                self.background_color
+                    .as_deref()
+                    .and_then(parse_hex_color)
+                    .unwrap_or([32, 32, 32]),
+            ),
+            "image" => match self.background_image.as_deref().map(str::trim) {
+                Some(path) if !path.is_empty() => ThemeBackground::Image(PathBuf::from(path)),
+                _ => ThemeBackground::None,
+            },
+            _ => ThemeBackground::None,
+        };
+        Ok(CustomTheme {
+            id: self.id,
+            name: name.to_string(),
+            base,
+            accent,
+            glass: self.glass,
+            background,
+            fit: BackgroundFit::parse(&self.fit),
+            dim: self.dim.clamp(0, 80),
+        })
+    }
+}
+
 fn default_hotkey() -> String {
     DEFAULT_HOTKEY.to_string()
 }
 
+const DEFAULT_GLASS_OPACITY: u8 = 55;
+const MIN_GLASS_OPACITY: u8 = 10;
+const MAX_GLASS_OPACITY: u8 = 100;
+
 fn default_theme() -> String {
     Theme::Paper.as_str().to_string()
+}
+
+fn default_light_theme() -> String {
+    Theme::Paper.as_str().to_string()
+}
+
+fn default_dark_theme() -> String {
+    Theme::Graphite.as_str().to_string()
+}
+
+fn default_glass_opacity() -> u8 {
+    DEFAULT_GLASS_OPACITY
 }
 
 fn default_multi_click() -> u8 {
@@ -489,6 +666,10 @@ fn default_multi_click() -> u8 {
 
 fn default_point_interval() -> u32 {
     DEFAULT_POINT_INTERVAL_MS
+}
+
+fn default_key() -> String {
+    "space".to_string()
 }
 
 fn default_random_interval() -> u32 {
@@ -512,6 +693,7 @@ pub fn load() -> Loaded {
             return Loaded {
                 config: fallback(),
                 warning: Some(format!("Could not determine the config path: {error:#}")),
+                first_run: false,
             };
         }
     };
@@ -522,6 +704,7 @@ pub fn load() -> Loaded {
             return Loaded {
                 config: fallback(),
                 warning: None,
+                first_run: true,
             };
         }
         Err(error) => {
@@ -531,6 +714,7 @@ pub fn load() -> Loaded {
                     "Could not read {}: {error}. Using defaults.",
                     path.display()
                 )),
+                first_run: false,
             };
         }
     };
@@ -543,7 +727,42 @@ pub fn load() -> Loaded {
                 "Could not parse {}: {error:#}. Using defaults.",
                 path.display()
             )),
+            first_run: false,
         },
+    }
+}
+
+fn parse_theme_choice(
+    value: &str,
+    custom_themes: &[CustomTheme],
+    warnings: &mut Vec<String>,
+    fallback: Theme,
+) -> ThemeChoice {
+    let value = value.trim();
+    if value.to_ascii_lowercase().starts_with("custom:") {
+        let id = value["custom:".len()..].trim().parse::<u32>().ok();
+        return match id.filter(|id| custom_themes.iter().any(|theme| theme.id == *id)) {
+            Some(id) => ThemeChoice::Custom(id),
+            None => {
+                warnings.push(format!(
+                    "Unknown theme `{}`. Using {}.",
+                    value,
+                    fallback.as_str()
+                ));
+                ThemeChoice::Builtin(fallback)
+            }
+        };
+    }
+    match Theme::parse(value) {
+        Some(theme) => ThemeChoice::Builtin(theme),
+        None => {
+            warnings.push(format!(
+                "Unknown theme `{}`. Using {}.",
+                value,
+                fallback.as_str()
+            ));
+            ThemeChoice::Builtin(fallback)
+        }
     }
 }
 
@@ -589,6 +808,36 @@ fn parse_config(text: &str) -> Result<Loaded> {
     }
     let active_profile = ActiveProfile::decode(&persisted.active_profile, &profiles);
 
+    let mut custom_themes: Vec<CustomTheme> = Vec::new();
+    for persisted_theme in &persisted.themes {
+        match persisted_theme.to_theme() {
+            Ok(theme) => {
+                if custom_themes.iter().any(|existing| existing.id == theme.id) {
+                    warnings.push(format!(
+                        "Theme `{}` skipped: the id is already used.",
+                        theme.name
+                    ));
+                } else if custom_themes.len() >= 64 {
+                    warnings.push("Only the first 64 custom themes are loaded.".to_string());
+                } else if custom_themes
+                    .iter()
+                    .any(|existing| existing.name.eq_ignore_ascii_case(&theme.name))
+                {
+                    warnings.push(format!(
+                        "Theme `{}` skipped: the name is already used.",
+                        theme.name
+                    ));
+                } else {
+                    custom_themes.push(theme);
+                }
+            }
+            Err(error) => warnings.push(format!(
+                "Theme `{}` skipped: {error:#}.",
+                persisted_theme.name
+            )),
+        }
+    }
+
     let hotkey = match Hotkey::parse(&persisted.hotkey) {
         Ok(hotkey) => hotkey.to_string(),
         Err(error) => {
@@ -612,13 +861,27 @@ fn parse_config(text: &str) -> Result<Loaded> {
         }
     };
 
-    let theme = match Theme::parse(&persisted.theme) {
-        Some(theme) => theme,
-        None => {
-            warnings.push(format!("Unknown theme `{}`. Using paper.", persisted.theme));
-            Theme::Paper
-        }
-    };
+    let theme = parse_theme_choice(
+        &persisted.theme,
+        &custom_themes,
+        &mut warnings,
+        Theme::Paper,
+    );
+    let light_theme = parse_theme_choice(
+        &persisted.light_theme,
+        &custom_themes,
+        &mut warnings,
+        Theme::Paper,
+    );
+    let dark_theme = parse_theme_choice(
+        &persisted.dark_theme,
+        &custom_themes,
+        &mut warnings,
+        Theme::Graphite,
+    );
+    let glass_opacity = persisted
+        .glass_opacity
+        .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
 
     let language = match Language::parse(&persisted.language) {
         Some(language) => language,
@@ -636,6 +899,12 @@ fn parse_config(text: &str) -> Result<Loaded> {
         hotkey,
         hold_hotkey,
         theme,
+        custom_themes,
+        follow_system: persisted.follow_system,
+        light_theme,
+        dark_theme,
+        reduce_motion: persisted.reduce_motion,
+        glass_opacity,
         language,
         simple_mode: persisted.simple_mode,
         always_on_top: persisted.always_on_top,
@@ -648,6 +917,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
     Ok(Loaded {
         config,
         warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
+        first_run: false,
     })
 }
 
@@ -678,6 +948,9 @@ fn parse_settings(persisted: &PersistedClickSettings) -> Result<Settings> {
         .copied()
         .map(Point::from)
         .collect::<Vec<_>>();
+    let key = crate::hotkey::Hotkey::parse(&persisted.key)
+        .map(|hotkey| hotkey.combo())
+        .unwrap_or_default();
     let interval = if persisted.point_interval_ms == 0 {
         DEFAULT_POINT_INTERVAL_MS
     } else {
@@ -701,10 +974,18 @@ fn parse_settings(persisted: &PersistedClickSettings) -> Result<Settings> {
     .with_delay_ms(persisted.delay_ms)?
     .with_multi_click(persisted.multi_click)?
     .with_mode(mode)
+    .with_key(key)
     .with_target(persisted.target.map(Point::from))?
     .with_points(&points)?
     .with_point_interval_ms(interval)
     .and_then(|settings| settings.with_random_interval_ms(random_interval))
+}
+
+/// Folder that stores imported background images next to `gui.toml`.
+pub fn backgrounds_dir() -> Result<PathBuf> {
+    let directory = config_directory()
+        .ok_or_else(|| anyhow::anyhow!("the user configuration directory is not set"))?;
+    Ok(directory.join("v-autoclicker").join("backgrounds"))
 }
 
 pub fn config_path() -> Result<PathBuf> {
@@ -877,20 +1158,13 @@ impl Drop for Saver {
 
 #[cfg(unix)]
 fn config_directory() -> Option<PathBuf> {
-    if let Some(directory) = non_empty_env("XDG_CONFIG_HOME") {
-        return Some(PathBuf::from(directory));
-    }
-
-    non_empty_env("HOME").map(|home| PathBuf::from(home).join(".config"))
+    crate::platform::env_dir("XDG_CONFIG_HOME")
+        .or_else(|| crate::platform::home_dir().map(|home| home.join(".config")))
 }
 
 #[cfg(windows)]
 fn config_directory() -> Option<PathBuf> {
-    non_empty_env("APPDATA").map(PathBuf::from)
-}
-
-fn non_empty_env(name: &str) -> Option<std::ffi::OsString> {
-    env::var_os(name).filter(|value| !value.is_empty())
+    crate::platform::env_dir("APPDATA")
 }
 
 #[cfg(test)]
@@ -914,7 +1188,13 @@ mod tests {
                 .unwrap(),
             hotkey: "f8".to_string(),
             hold_hotkey: "alt+space".to_string(),
-            theme: Theme::Graphite,
+            theme: ThemeChoice::Builtin(Theme::Graphite),
+            custom_themes: Vec::new(),
+            follow_system: false,
+            light_theme: ThemeChoice::Builtin(Theme::Paper),
+            dark_theme: ThemeChoice::Builtin(Theme::Graphite),
+            reduce_motion: true,
+            glass_opacity: 70,
             language: Language::De,
             simple_mode: true,
             always_on_top: true,
@@ -943,6 +1223,11 @@ mod tests {
         assert_eq!(parsed.hotkey, "f8");
         assert_eq!(parsed.hold_hotkey, "alt+space");
         assert_eq!(parsed.theme, "graphite");
+        assert!(!parsed.follow_system);
+        assert_eq!(parsed.light_theme, "paper");
+        assert_eq!(parsed.dark_theme, "graphite");
+        assert!(parsed.reduce_motion);
+        assert_eq!(parsed.glass_opacity, 70);
         assert_eq!(parsed.language, "de");
         assert_eq!(parsed.click.multi_click, 2);
         assert_eq!(parsed.click.mode, "sequence");
@@ -1029,6 +1314,14 @@ mod tests {
     }
 
     #[test]
+    fn key_mode_round_trips_through_the_config() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\nmode = \"keys\"\nkey = \"ctrl+shift+a\"\n";
+        let settings = parse(text).unwrap();
+        assert_eq!(settings.mode, ClickMode::Keys);
+        assert_eq!(settings.key.to_string(), "ctrl+shift+a");
+    }
+
+    #[test]
     fn legacy_target_without_mode_becomes_point_mode() {
         let settings = parse(
             "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\ntarget = { x = 5, y = -6 }\n",
@@ -1112,48 +1405,118 @@ mod tests {
         assert_eq!(Theme::parse("dark"), Some(Theme::Graphite));
         assert_eq!(Theme::parse("Роза"), Some(Theme::Rose));
         assert_eq!(Theme::parse("ЛАВАНДА"), Some(Theme::Lavender));
-        assert_eq!(Theme::parse("Midnight"), Some(Theme::Midnight));
         assert_eq!(Theme::parse("норд"), Some(Theme::Nord));
-        assert_eq!(Theme::parse("Coffee"), Some(Theme::Coffee));
-        assert_eq!(Theme::parse("матча"), Some(Theme::Matcha));
         assert_eq!(Theme::parse("Glacier"), Some(Theme::Glacier));
         assert_eq!(Theme::parse("ледник"), Some(Theme::Glacier));
-        assert_eq!(Theme::parse("абрикос"), Some(Theme::Apricot));
         assert_eq!(Theme::parse("MINT"), Some(Theme::Mint));
         assert_eq!(Theme::parse("угли"), Some(Theme::Ember));
         assert_eq!(Theme::parse("Plum"), Some(Theme::Plum));
         assert_eq!(Theme::parse("вино"), Some(Theme::Wine));
         assert_eq!(Theme::parse("liquid-glass"), Some(Theme::LiquidGlass));
         assert_eq!(Theme::parse("Стекло"), Some(Theme::LiquidGlass));
-        assert_eq!(Theme::parse("neon"), Some(Theme::Neon));
-        assert_eq!(Theme::parse("НЕОН"), Some(Theme::Neon));
-        assert_eq!(Theme::parse("halloween"), Some(Theme::Halloween));
-        assert_eq!(Theme::parse("хэллоуин"), Some(Theme::Halloween));
-        assert_eq!(Theme::parse("new-year"), Some(Theme::Winter));
-        assert_eq!(Theme::parse("новый год"), Some(Theme::Winter));
-        assert_eq!(Theme::parse("terminal-green"), Some(Theme::TerminalGreen));
-        assert_eq!(Theme::parse("терминал"), Some(Theme::TerminalGreen));
-        assert_eq!(Theme::parse("sakura"), Some(Theme::Spring));
-        assert_eq!(Theme::parse("Весна"), Some(Theme::Spring));
-        assert_eq!(Theme::parse("beach"), Some(Theme::Summer));
-        assert_eq!(Theme::parse("пляж"), Some(Theme::Summer));
-        assert_eq!(Theme::parse("fall"), Some(Theme::Autumn));
-        assert_eq!(Theme::parse("осень"), Some(Theme::Autumn));
-        assert_eq!(Theme::parse("love"), Some(Theme::Valentine));
-        assert_eq!(
-            Theme::parse("день святого валентина"),
-            Some(Theme::Valentine)
-        );
-        assert_eq!(Theme::parse("space"), Some(Theme::Galaxy));
-        assert_eq!(Theme::parse("космос"), Some(Theme::Galaxy));
-        assert_eq!(Theme::parse("northern lights"), Some(Theme::Aurora));
-        assert_eq!(Theme::parse("северное сияние"), Some(Theme::Aurora));
 
-        assert_eq!(Theme::ALL.len(), 29);
+        // Removed themes keep working as aliases for their replacement.
+        assert_eq!(Theme::parse("midnight"), Some(Theme::Ocean));
+        assert_eq!(Theme::parse("coffee"), Some(Theme::Sand));
+        assert_eq!(Theme::parse("абрикос"), Some(Theme::Sand));
+        assert_eq!(Theme::parse("матча"), Some(Theme::Forest));
+        assert_eq!(Theme::parse("neon"), Some(Theme::Ocean));
+        assert_eq!(Theme::parse("НЕОН"), Some(Theme::Ocean));
+        assert_eq!(Theme::parse("halloween"), Some(Theme::Ember));
+        assert_eq!(Theme::parse("хэллоуин"), Some(Theme::Ember));
+        assert_eq!(Theme::parse("new-year"), Some(Theme::Glacier));
+        assert_eq!(Theme::parse("новый год"), Some(Theme::Glacier));
+        assert_eq!(Theme::parse("terminal-green"), Some(Theme::Forest));
+        assert_eq!(Theme::parse("терминал"), Some(Theme::Forest));
+        assert_eq!(Theme::parse("sakura"), Some(Theme::Rose));
+        assert_eq!(Theme::parse("Весна"), Some(Theme::Rose));
+        assert_eq!(Theme::parse("beach"), Some(Theme::Glacier));
+        assert_eq!(Theme::parse("пляж"), Some(Theme::Glacier));
+        assert_eq!(Theme::parse("fall"), Some(Theme::Sand));
+        assert_eq!(Theme::parse("осень"), Some(Theme::Sand));
+        assert_eq!(Theme::parse("love"), Some(Theme::Rose));
+        assert_eq!(Theme::parse("день святого валентина"), Some(Theme::Rose));
+        assert_eq!(Theme::parse("space"), Some(Theme::Plum));
+        assert_eq!(Theme::parse("космос"), Some(Theme::Plum));
+        assert_eq!(Theme::parse("northern lights"), Some(Theme::Ocean));
+        assert_eq!(Theme::parse("северное сияние"), Some(Theme::Ocean));
+
+        assert_eq!(Theme::ALL.len(), 15);
         for theme in Theme::ALL {
             assert_eq!(Theme::parse(theme.as_str()), Some(theme));
             assert_eq!(Theme::from_index(theme.index()), theme);
         }
+    }
+
+    #[test]
+    fn custom_themes_round_trip() {
+        let mut config = sample_config();
+        config.theme = ThemeChoice::Custom(7);
+        config.custom_themes = vec![
+            CustomTheme {
+                id: 7,
+                name: "Night".to_string(),
+                base: Theme::Ocean,
+                accent: [10, 20, 30],
+                glass: true,
+                background: ThemeBackground::Color([1, 2, 3]),
+                fit: BackgroundFit::Contain,
+                dim: 42,
+            },
+            CustomTheme {
+                id: 9,
+                name: "Photo".to_string(),
+                base: Theme::Paper,
+                accent: [200, 100, 50],
+                glass: false,
+                background: ThemeBackground::Image(PathBuf::from("/tmp/wall.png")),
+                fit: BackgroundFit::Cover,
+                dim: 20,
+            },
+        ];
+
+        let text = serialize(&config).unwrap();
+        assert!(text.contains("theme = \"custom:7\""));
+        let loaded = parse_config(&text).unwrap().config;
+        assert_eq!(loaded.theme, ThemeChoice::Custom(7));
+        assert_eq!(loaded.custom_themes.len(), 2);
+        assert_eq!(loaded.custom_themes[0].name, "Night");
+        assert_eq!(loaded.custom_themes[0].base, Theme::Ocean);
+        assert_eq!(loaded.custom_themes[0].accent, [10, 20, 30]);
+        assert!(loaded.custom_themes[0].glass);
+        assert_eq!(
+            loaded.custom_themes[0].background,
+            ThemeBackground::Color([1, 2, 3])
+        );
+        assert_eq!(loaded.custom_themes[0].fit, BackgroundFit::Contain);
+        assert_eq!(loaded.custom_themes[0].dim, 42);
+        assert_eq!(
+            loaded.custom_themes[1].background,
+            ThemeBackground::Image(PathBuf::from("/tmp/wall.png"))
+        );
+    }
+
+    #[test]
+    fn missing_custom_theme_falls_back_to_paper() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    theme = \"custom:99\"\n";
+        let loaded = parse_config(text).unwrap();
+        assert_eq!(loaded.config.theme, ThemeChoice::Builtin(Theme::Paper));
+        assert!(loaded.warning.unwrap().contains("Unknown theme"));
+    }
+
+    #[test]
+    fn invalid_custom_themes_are_skipped() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    theme = \"custom:1\"\n\
+                    [[themes]]\nid = 1\nname = \"  \"\nbase = \"paper\"\n\
+                    [[themes]]\nid = 2\nname = \"Good\"\nbase = \"ocean\"\n\
+                    [[themes]]\nid = 2\nname = \"Duplicate\"\nbase = \"paper\"\n";
+        let loaded = parse_config(text).unwrap();
+        assert_eq!(loaded.config.custom_themes.len(), 1);
+        assert_eq!(loaded.config.custom_themes[0].name, "Good");
+        assert_eq!(loaded.config.theme, ThemeChoice::Builtin(Theme::Paper));
+        assert!(loaded.warning.unwrap().contains("skipped"));
     }
 
     #[test]
@@ -1164,9 +1527,8 @@ mod tests {
                 decorated += 1;
             }
         }
-        assert_eq!(decorated, 11);
+        assert_eq!(decorated, 1);
         assert_eq!(Theme::LiquidGlass.wallpaper(), Wallpaper::Glass);
-        assert_eq!(Theme::TerminalGreen.wallpaper(), Wallpaper::Terminal);
         assert_eq!(Theme::Paper.wallpaper(), Wallpaper::None);
     }
 }

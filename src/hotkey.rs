@@ -73,6 +73,17 @@ impl Hotkey {
         ]
     }
 
+    /// Copy the key and modifiers into the compact form used by key-spam mode.
+    pub(crate) fn combo(&self) -> crate::state::KeyCombo {
+        crate::state::KeyCombo {
+            vk: self.vk,
+            ctrl: self.ctrl,
+            alt: self.alt,
+            shift: self.shift,
+            win: self.win,
+        }
+    }
+
     #[cfg(windows)]
     pub(crate) fn vk(&self) -> u32 {
         self.vk

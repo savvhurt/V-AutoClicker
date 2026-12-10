@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 pub const MAX_LIMIT: u64 = 1_000_000_000;
 pub const MAX_DELAY_MS: f64 = 10_000.0;
 pub const MAX_MULTI_CLICK: u8 = 3;
@@ -55,6 +55,156 @@ impl FromStr for Button {
     }
 }
 
+/// A key plus its modifiers, stored as a Windows virtual-key code. The same
+/// value is used everywhere: the daemon converts it to an evdev code on Linux
+/// and sends it directly on Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCombo {
+    pub vk: u32,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+}
+
+impl KeyCombo {
+    pub const SPACE: Self = Self {
+        vk: 0x20,
+        ctrl: false,
+        alt: false,
+        shift: false,
+        win: false,
+    };
+
+    pub fn modifiers(&self) -> [bool; 4] {
+        [self.ctrl, self.alt, self.shift, self.win]
+    }
+
+    /// Human-readable form used by the GUI, e.g. `CTRL + SHIFT + A`.
+    pub fn label(&self) -> String {
+        let mut parts = Vec::with_capacity(5);
+        for (enabled, name) in [
+            (self.ctrl, "CTRL"),
+            (self.alt, "ALT"),
+            (self.shift, "SHIFT"),
+            (self.win, "WIN"),
+        ] {
+            if enabled {
+                parts.push(name.to_string());
+            }
+        }
+        parts.push(pretty_key(self.vk));
+        parts.join(" + ")
+    }
+}
+
+impl Default for KeyCombo {
+    fn default() -> Self {
+        Self::SPACE
+    }
+}
+
+impl fmt::Display for KeyCombo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut first = true;
+        for (enabled, name) in [
+            (self.ctrl, "ctrl"),
+            (self.alt, "alt"),
+            (self.shift, "shift"),
+            (self.win, "win"),
+        ] {
+            if enabled {
+                if !first {
+                    f.write_str("+")?;
+                }
+                f.write_str(name)?;
+                first = false;
+            }
+        }
+        if !first {
+            f.write_str("+")?;
+        }
+        f.write_str(&key_token(self.vk).unwrap_or_else(|| "space".to_string()))
+    }
+}
+
+/// Canonical key token used by the config and the wire protocol.
+fn key_token(vk: u32) -> Option<String> {
+    if (0x41..=0x5A).contains(&vk) {
+        return char::from_u32(vk).map(|c| c.to_ascii_lowercase().to_string());
+    }
+    if (0x30..=0x39).contains(&vk) {
+        return char::from_u32(vk).map(|c| c.to_string());
+    }
+    if (0x70..=0x87).contains(&vk) {
+        return Some(format!("f{}", vk - 0x70 + 1));
+    }
+    Some(
+        match vk {
+            0x20 => "space",
+            0x09 => "tab",
+            0x0D => "enter",
+            0x1B => "escape",
+            0x08 => "backspace",
+            0x2E => "delete",
+            0x2D => "insert",
+            0x24 => "home",
+            0x23 => "end",
+            0x21 => "pageup",
+            0x22 => "pagedown",
+            0x25 => "left",
+            0x26 => "up",
+            0x27 => "right",
+            0x28 => "down",
+            0xBD => "minus",
+            0xBB => "equals",
+            0xDB => "openbracket",
+            0xDD => "closebracket",
+            0xDC => "backslash",
+            0xBA => "semicolon",
+            0xDE => "quote",
+            0xBC => "comma",
+            0xBE => "period",
+            0xBF => "slash",
+            0xC0 => "backtick",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+fn pretty_key(vk: u32) -> String {
+    match vk {
+        0x20 => "SPACE".to_string(),
+        0x09 => "TAB".to_string(),
+        0x0D => "ENTER".to_string(),
+        0x1B => "ESC".to_string(),
+        0x08 => "BACKSPACE".to_string(),
+        0x2E => "DEL".to_string(),
+        0x2D => "INS".to_string(),
+        0x24 => "HOME".to_string(),
+        0x23 => "END".to_string(),
+        0x21 => "PGUP".to_string(),
+        0x22 => "PGDN".to_string(),
+        0x25 => "LEFT".to_string(),
+        0x26 => "UP".to_string(),
+        0x27 => "RIGHT".to_string(),
+        0x28 => "DOWN".to_string(),
+        0xBD => "-".to_string(),
+        0xBB => "=".to_string(),
+        0xDB => "[".to_string(),
+        0xDD => "]".to_string(),
+        0xDC => "\\".to_string(),
+        0xBA => ";".to_string(),
+        0xDE => "'".to_string(),
+        0xBC => ",".to_string(),
+        0xBE => ".".to_string(),
+        0xBF => "/".to_string(),
+        0xC0 => "`".to_string(),
+        _ => key_token(vk).unwrap_or_default().to_ascii_uppercase(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClickMode {
     Cursor,
@@ -62,6 +212,7 @@ pub enum ClickMode {
     Sequence,
     Random,
     Hold,
+    Keys,
 }
 
 impl ClickMode {
@@ -72,6 +223,7 @@ impl ClickMode {
             Self::Sequence => "sequence",
             Self::Random => "random",
             Self::Hold => "hold",
+            Self::Keys => "keys",
         }
     }
 
@@ -84,6 +236,7 @@ impl ClickMode {
             "hold" | "hold-button" | "button-hold" | "зажатие" | "удержание" => {
                 Some(Self::Hold)
             }
+            "keys" | "key" | "keyboard" | "spam" | "клавиши" => Some(Self::Keys),
             _ => None,
         }
     }
@@ -153,6 +306,7 @@ pub struct Settings {
     pub points: [Option<Point>; MAX_POINTS],
     pub point_interval: Duration,
     pub random_interval: Duration,
+    pub key: KeyCombo,
 }
 
 impl Default for Settings {
@@ -170,6 +324,7 @@ impl Default for Settings {
             points: [None; MAX_POINTS],
             point_interval: Duration::from_millis(DEFAULT_POINT_INTERVAL_MS as u64),
             random_interval: Duration::from_millis(DEFAULT_RANDOM_INTERVAL_MS as u64),
+            key: KeyCombo::default(),
         }
     }
 }
@@ -224,6 +379,11 @@ impl Settings {
 
     pub fn with_mode(mut self, mode: ClickMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    pub fn with_key(mut self, key: KeyCombo) -> Self {
+        self.key = key;
         self
     }
 
@@ -282,6 +442,7 @@ impl Settings {
             && self.points == other.points
             && self.point_interval == other.point_interval
             && self.random_interval == other.random_interval
+            && self.key == other.key
             && (self.cps - other.cps).abs() < 0.001
             && (self.hold_ms() - other.hold_ms()).abs() < 0.001
             && (self.jitter_pct - other.jitter_pct).abs() < 0.001
@@ -315,6 +476,7 @@ impl Settings {
             }
             ClickMode::Random => Ok(()),
             ClickMode::Hold => Ok(()),
+            ClickMode::Keys => Ok(()),
         }
     }
 
@@ -360,6 +522,9 @@ impl Settings {
                 wire.push_str(&format!(" {}", format_number(self.random_interval_ms())));
             }
             ClickMode::Hold => {}
+            ClickMode::Keys => {
+                wire.push_str(&format!(" {}", self.key));
+            }
         }
 
         wire
@@ -455,7 +620,7 @@ impl Status {
         };
 
         format!(
-            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
+            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
             self.protocol,
             self.enabled,
             format_number(self.settings.cps),
@@ -466,6 +631,7 @@ impl Status {
             format_number(self.settings.delay_ms()),
             self.settings.multi_click,
             self.settings.mode,
+            self.settings.key,
             target,
             format_number(self.settings.point_interval_ms()),
             format_number(self.settings.random_interval_ms()),
@@ -509,6 +675,7 @@ impl Status {
         let mut delay_ms = None;
         let mut multi_click = None;
         let mut mode = None;
+        let mut key_combo = None;
         let mut target = None;
         let mut interval_ms = None;
         let mut random_interval_ms = None;
@@ -549,6 +716,11 @@ impl Status {
                         ClickMode::parse(value)
                             .ok_or_else(|| anyhow::anyhow!("unknown mode `{value}`"))?,
                     );
+                }
+                "key" => {
+                    key_combo = crate::hotkey::Hotkey::parse(value)
+                        .ok()
+                        .map(|hotkey| hotkey.combo());
                 }
                 "target" => {
                     target = if value.is_empty() || value.eq_ignore_ascii_case("none") {
@@ -640,6 +812,7 @@ impl Status {
         .with_delay_ms(delay_ms.unwrap_or(0.0))?
         .with_multi_click(multi_click.unwrap_or(1))?
         .with_mode(mode)
+        .with_key(key_combo.unwrap_or_default())
         .with_target(target)?
         .with_points(&points)?
         .with_point_interval_ms(interval_ms.unwrap_or(DEFAULT_POINT_INTERVAL_MS))?
@@ -1169,6 +1342,29 @@ mod tests {
 
         let hold = base.with_mode(ClickMode::Hold);
         assert_eq!(hold.to_wire_command("ON"), "ON 125 left 10 0 0 0 1 hold");
+
+        let key = crate::hotkey::Hotkey::parse("ctrl+shift+a")
+            .unwrap()
+            .combo();
+        let keys = base.with_mode(ClickMode::Keys).with_key(key);
+        assert_eq!(
+            keys.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 keys ctrl+shift+a"
+        );
+    }
+
+    #[test]
+    fn key_combo_round_trips_through_hotkey_parsing() {
+        let combo = crate::hotkey::Hotkey::parse("alt+shift+space")
+            .unwrap()
+            .combo();
+        assert_eq!(combo.to_string(), "alt+shift+space");
+        assert_eq!(combo.label(), "ALT + SHIFT + SPACE");
+        assert_eq!(KeyCombo::default().to_string(), "space");
+
+        let symbol = crate::hotkey::Hotkey::parse("!").unwrap().combo();
+        assert_eq!(symbol.to_string(), "shift+1");
+        assert!(symbol.shift);
     }
 
     #[test]

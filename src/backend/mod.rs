@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
-use crate::state::{Button, Point};
+use crate::state::{Button, KeyCombo, Point};
 
 /// Bounding box of the whole virtual desktop in physical pixels. The origin can
 /// be negative when a secondary monitor sits left of or above the primary one.
@@ -35,6 +35,19 @@ pub trait Backend: Send {
         false
     }
 
+    /// Press a key together with its modifiers.
+    fn press_key(&mut self, _key: KeyCombo) -> Result<()> {
+        anyhow::bail!("sending keys is not supported on this platform")
+    }
+
+    fn release_key(&mut self, _key: KeyCombo) -> Result<()> {
+        anyhow::bail!("sending keys is not supported on this platform")
+    }
+
+    fn supports_keys(&self) -> bool {
+        false
+    }
+
     /// Size of the desktop used by the random mode. Backends that cannot warp
     /// the cursor keep the default implementation.
     fn screen_bounds(&mut self) -> Result<ScreenBounds> {
@@ -62,6 +75,42 @@ fn platform_target_supported() -> bool {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn platform_target_supported() -> bool {
     false
+}
+
+/// Centre of the desktop in physical pixels.
+pub fn screen_center() -> Result<Point> {
+    #[cfg(windows)]
+    {
+        win::screen_center()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        linux::screen_center()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        anyhow::bail!("the screen size is not available on this platform")
+    }
+}
+
+/// Centre of the window the user was looking at before the GUI took focus.
+pub fn active_window_center() -> Result<Point> {
+    #[cfg(windows)]
+    {
+        win::active_window_center()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        linux::active_window_center()
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        anyhow::bail!("window targeting is not available on this platform")
+    }
 }
 
 pub fn cursor_position() -> Result<Point> {

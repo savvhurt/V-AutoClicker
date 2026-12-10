@@ -22,7 +22,7 @@
 # V-AutoClicker
 
 **A fast, minimal, lightweight autoclicker written on Rust for Windows and Linux.**<br>
-Native input, five click modes, twenty-nine themes, one small binary.
+Native input, five click modes, fifteen themes, one small binary.
 
 [Download](https://github.com/savvhurt/V-AutoClicker/releases/latest) ·
 [CLI](#cli) ·
@@ -35,14 +35,19 @@ Native input, five click modes, twenty-nine themes, one small binary.
 ## Highlights
 
 - **0.2-1000 CPS** with hold duration, jitter, start delay and a per-session limit.
-- **Cursor, Point, Sequence and Random modes** - click where the mouse is, at
-  fixed coordinates, through up to 16 points in order, or at random points
-  across the whole desktop.
+- **Cursor, Point, Sequence, Random and Keys modes** - click where the mouse
+  is, at fixed coordinates, through up to 16 points in order, at random points
+  across the whole desktop, or repeat a key with optional modifiers.
 - **Hold mode** - press down the left, right or middle button and keep it held
   until you press the hotkey or stop, then release it.
+- **Quick targets** - fill the point from the screen centre, the centre of the
+  previously active window, or coordinates copied to the clipboard; copy the
+  current point back with one click.
 - **Simple and Advanced layouts** - a compact Start/Stop panel or the full
   tabbed interface, switchable at any time.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
+- **First-run quick setup** with an input permission check and a real click
+  test that counts the clicks it sends. Reopen it any time from **System**.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
@@ -51,8 +56,9 @@ Native input, five click modes, twenty-nine themes, one small binary.
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
-- **29 themes**, including **Liquid Glass**, seasonal wallpapers, space and
-  neon, six interface languages and automatic DPI scaling.
+- **15 themes**, including **Liquid Glass**, plus named custom themes with
+  their own accent, glass and background image; six interface languages and
+  automatic DPI scaling.
 - **One binary**: no arguments opens the GUI, subcommands stay on the CLI.
 - Settings live in `gui.toml` and are saved automatically.
 
@@ -142,6 +148,21 @@ Random mode ignores CPS, hold, jitter and multi-click: it simply waits for the
 **Random interval** (10-60000 ms) and clicks once at a random point. The button,
 session limit and start delay still apply. Points are kept 8 px away from the
 edges and cover every monitor, including negative virtual-desktop coordinates.
+
+Under the point coordinates, **Screen** and **Window** fill the point with the
+centre of the virtual desktop or of the topmost non-V-AutoClicker window.
+**Paste** reads `x, y` from the clipboard and **Copy** writes the current point
+back. The quick targets use the same X11 geometry as point mode, so on Wayland
+Screen and Window are disabled with the usual notice; Paste and Copy still
+work.
+
+### Keys mode
+
+Keys mode repeats a key instead of a mouse button. Click the key field and press
+the key you want to repeat, or tick Ctrl, Alt, Shift and Win below it. CPS,
+jitter, the session limit and the start delay work as usual; target, hold and
+multi-click do not apply. On Linux the key is sent through the same virtual
+input device as the mouse; on Windows it uses `SendInput`.
 
 ### Hold mode
 
@@ -238,6 +259,13 @@ control is hidden there instead of silently doing nothing.
   <img src="docs/gui-simple.png" alt="V-AutoClicker Simple mode" width="380">
 </p>
 
+On the first launch a short **Quick setup** dialog checks that the app may open
+the virtual input device and reports whether fixed-point targeting and key spam
+are available. Its **Test clicks** step asks you to move the pointer over the
+test area, counts down 3-2-1, sends a short burst at the configured speed and
+shows the measured CPS. The same check can be reopened from the **Setup** section
+of the **System** tab.
+
 Settings apply live, including while clicking.
 
 The window opens at 380×214 in Simple and 420×450 in Advanced (420×470 on
@@ -289,6 +317,7 @@ multi_click = 1
 mode = "cursor"
 point_interval_ms = 100
 random_interval_ms = 500
+key = "space"
 ```
 
 Old `gui.toml` files that still contain the flat `[[profiles]]` section from
@@ -298,7 +327,15 @@ Available themes:
 
 | Light | Dark |
 |---|---|
-| Paper, Sand, Contrast, Rose, Lavender, Coffee, Glacier, Apricot, Mint, Liquid Glass, Winter / New Year, Spring / Sakura, Summer / Beach, Autumn / Leaves, Valentine's Day | Graphite, Ocean, Forest, Midnight, Nord, Matcha, Ember, Plum, Wine, Halloween, Neon, Terminal Green, Galaxy, Aurora |
+| Paper, Sand, Contrast, Rose, Lavender, Glacier, Mint, Liquid Glass | Graphite, Ocean, Forest, Nord, Ember, Plum, Wine |
+
+The **Choose…** button opens a theme gallery with the built-in cards and a
+**My themes** section. A custom theme can be based on any built-in palette and
+gets its own name, accent colour, optional glass effect and background: a solid
+colour or a PNG/JPEG/WebP image with cover/contain fit and dimming. Images are
+copied into `backgrounds/` next to `gui.toml`, so moving the original file does
+not break the theme. Custom themes are local to the machine and are not included
+in profile export/import.
 
 **Liquid Glass** is inspired by macOS and iOS: a bright multi-color backdrop
 with translucent cards, thin white specular edges, dark hairlines and rounded
@@ -307,27 +344,6 @@ OS blur and looks the same on every compositor.
 
 Hover a control or its row to see its description; warnings, errors and
 session status stay visible under the controls instead of hiding in a tooltip.
-
-The seasonal, cosmic and neon themes add a static wallpaper behind the normal
-cards:
-
-- **Halloween** — dark plum night with orange light and small bat silhouettes.
-- **Winter / New Year** — light frosty blue surfaces, a gold accent and snow.
-- **Spring / Sakura** — pale pink and mint sky with soft hills and drifting
-  petals.
-- **Summer / Beach** — blue sky, sun, sea horizon and small waves.
-- **Autumn / Leaves** — warm amber light with rust-coloured falling leaves.
-- **Valentine's Day** — rose gradient with bokeh and floating hearts.
-- **Galaxy** — deep space with stars, nebula clouds and a ringed planet.
-- **Aurora** — dark polar sky with stars and green-violet aurora ribbons.
-- **Neon** — near-black background with cyan and magenta glow and a faint grid.
-- **Terminal Green** — phosphor green on black, scanlines, and a monospaced
-  interface.
-
-<p align="center">
-  <img src="docs/gui-spring.png" alt="V-AutoClicker Spring / Sakura theme" height="400">
-  <img src="docs/gui-galaxy.png" alt="V-AutoClicker Galaxy theme" height="400">
-</p>
 
 <p align="center">
   <img src="docs/gui-glass.png" alt="V-AutoClicker Liquid Glass theme" width="420">

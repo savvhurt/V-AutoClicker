@@ -106,6 +106,21 @@ fn lang_from_locale(locale: &str) -> Option<Lang> {
     }
 }
 
+/// Turns the all-caps labels used by small badges into sentence case for the
+/// larger interface text. Keeps every non-Latin script working through the
+/// standard Unicode case mapping.
+pub fn title_case(text: &str) -> String {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+
+    let mut result = String::with_capacity(text.len());
+    result.extend(first.to_uppercase());
+    result.extend(chars.flat_map(char::to_lowercase));
+    result
+}
+
 macro_rules! define_strings {
     ($( $variant:ident : [$en:literal, $ru:literal, $de:literal, $fr:literal, $es:literal, $pt:literal] ),* $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,12 +158,8 @@ define_strings! {
     ThemeContrast: ["Contrast", "Контраст", "Kontrast", "Contraste", "Contraste", "Contraste"],
     ThemeRose: ["Rose", "Роза", "Rose", "Rose", "Rosa", "Rosa"],
     ThemeLavender: ["Lavender", "Лаванда", "Lavendel", "Lavande", "Lavanda", "Lavanda"],
-    ThemeMidnight: ["Midnight", "Полночь", "Mitternacht", "Minuit", "Medianoche", "Meia-noite"],
     ThemeNord: ["Nord", "Норд", "Nord", "Nord", "Nord", "Nord"],
-    ThemeCoffee: ["Coffee", "Кофе", "Kaffee", "Café", "Café", "Café"],
-    ThemeMatcha: ["Matcha", "Матча", "Matcha", "Matcha", "Matcha", "Matcha"],
     ThemeGlacier: ["Glacier", "Ледник", "Gletscher", "Glacier", "Glaciar", "Glaciar"],
-    ThemeApricot: ["Apricot", "Абрикос", "Aprikose", "Abricot", "Albaricoque", "Damasco"],
     ThemeMint: ["Mint", "Мята", "Minze", "Menthe", "Menta", "Menta"],
     ThemeEmber: ["Ember", "Угли", "Glut", "Braise", "Brasa", "Brasa"],
     ThemePlum: ["Plum", "Слива", "Pflaume", "Prune", "Ciruela", "Ameixa"],
@@ -161,80 +172,176 @@ define_strings! {
         "Vidrio líquido",
         "Vidro líquido"
     ],
-    ThemeHalloween: [
-        "Halloween",
-        "Хэллоуин",
-        "Halloween",
-        "Halloween",
-        "Halloween",
-        "Halloween"
-    ],
-    ThemeWinter: [
-        "Winter / New Year",
-        "Зима / Новый год",
-        "Winter / Neujahr",
-        "Hiver / Nouvel an",
-        "Invierno / Año Nuevo",
-        "Inverno / Ano Novo"
-    ],
-    ThemeNeon: ["Neon", "Неон", "Neon", "Néon", "Neón", "Néon"],
-    ThemeTerminalGreen: [
-        "Terminal Green",
-        "Зелёный терминал",
-        "Terminalgrün",
-        "Vert terminal",
-        "Verde terminal",
-        "Verde terminal"
-    ],
-    ThemeSpring: [
-        "Spring / Sakura",
-        "Весна / Сакура",
-        "Frühling / Sakura",
-        "Printemps / Sakura",
-        "Primavera / Sakura",
-        "Primavera / Sakura"
-    ],
-    ThemeSummer: [
-        "Summer / Beach",
-        "Лето / Пляж",
-        "Sommer / Strand",
-        "Été / Plage",
-        "Verano / Playa",
-        "Verão / Praia"
-    ],
-    ThemeAutumn: [
-        "Autumn / Leaves",
-        "Осень / Листья",
-        "Herbst / Blätter",
-        "Automne / Feuilles",
-        "Otoño / Hojas",
-        "Outono / Folhas"
-    ],
-    ThemeValentine: [
-        "Valentine's Day",
-        "День святого Валентина",
-        "Valentinstag",
-        "Saint-Valentin",
-        "San Valentín",
-        "Dia dos Namorados"
-    ],
-    ThemeGalaxy: [
-        "Galaxy",
-        "Космос / Галактика",
-        "Galaxie",
-        "Galaxie",
-        "Galaxia",
-        "Galáxia"
-    ],
-    ThemeAurora: [
-        "Aurora",
-        "Северное сияние",
-        "Polarlicht",
-        "Aurore boréale",
-        "Aurora boreal",
-        "Aurora boreal"
-    ],
     ThemeNotice: ["Theme: {}.", "Тема: {}.", "Design: {}.", "Thème : {}.", "Tema: {}.", "Tema: {}."],
+    ThemeMissing: [
+        "The selected custom theme no longer exists.",
+        "Выбранная своя тема больше не существует.",
+        "Das gewählte eigene Design existiert nicht mehr.",
+        "Le thème personnalisé sélectionné n'existe plus.",
+        "El tema personalizado seleccionado ya no existe.",
+        "O tema personalizado selecionado não existe mais."
+    ],
+    RowFollowSystem: ["Follow system", "Как в системе", "System folgen", "Suivre le système", "Seguir el sistema", "Seguir o sistema"],
+    HintFollowSystem: [
+        "Switch between the light and dark theme with the system.",
+        "Переключать светлую и тёмную тему вместе с системой.",
+        "Zwischen hellem und dunklem Design mit dem System wechseln.",
+        "Basculer entre les thèmes clair et sombre avec le système.",
+        "Cambiar entre tema claro y oscuro con el sistema.",
+        "Alternar entre tema claro e escuro com o sistema."
+    ],
+    RowLightTheme: ["Light theme", "Светлая тема", "Helles Design", "Thème clair", "Tema claro", "Tema claro"],
+    RowDarkTheme: ["Dark theme", "Тёмная тема", "Dunkles Design", "Thème sombre", "Tema oscuro", "Tema escuro"],
+    ThemeSlotLight: ["Light slot", "Светлый слот", "Heller Slot", "Emplacement clair", "Ranura clara", "Slot claro"],
+    ThemeSlotDark: ["Dark slot", "Тёмный слот", "Dunkler Slot", "Emplacement sombre", "Ranura oscura", "Slot escuro"],
+    RowReduceMotion: ["Reduce motion", "Меньше анимации", "Weniger Bewegung", "Réduire les animations", "Reducir movimiento", "Reduzir movimento"],
+    HintReduceMotion: [
+        "Turn off hover and transition animations.",
+        "Отключить анимации наведения и переходов.",
+        "Hover- und Übergangsanimationen ausschalten.",
+        "Désactiver les animations de survol et de transition.",
+        "Desactivar animaciones al pasar el cursor y de transición.",
+        "Desativar animações de foco e transição."
+    ],
+    RowGlassOpacity: ["Glass opacity", "Плотность стекла", "Glasdeckkraft", "Opacité du verre", "Opacidad del cristal", "Opacidade do vidro"],
+    HintGlassOpacity: [
+        "How solid translucent panels look.",
+        "Насколько плотными выглядят полупрозрачные панели.",
+        "Wie deckend durchscheinende Flächen wirken.",
+        "À quel point les panneaux translucides sont opaques.",
+        "Cuán opacos se ven los paneles translúcidos.",
+        "Quão opacos ficam os painéis translúcidos."
+    ],
+    ThemeChoose: ["Choose…", "Выбрать…", "Auswählen…", "Choisir…", "Elegir…", "Escolher…"],
+    ThemeGalleryTitle: ["Appearance", "Оформление", "Darstellung", "Apparence", "Apariencia", "Aparência"],
+    ThemeGalleryHint: [
+        "Pick a built-in theme or create your own.",
+        "Выберите готовую тему или создайте свою.",
+        "Wähle ein fertiges Design oder erstelle dein eigenes.",
+        "Choisissez un thème intégré ou créez le vôtre.",
+        "Elige un tema integrado o crea el tuyo.",
+        "Escolha um tema integrado ou crie o seu."
+    ],
+    ThemeMine: ["My themes", "Мои темы", "Meine Designs", "Mes thèmes", "Mis temas", "Meus temas"],
+    ThemeImageMissing: [
+        "Image not found: {}",
+        "Картинка не найдена: {}",
+        "Bild nicht gefunden: {}",
+        "Image introuvable : {}",
+        "Imagen no encontrada: {}",
+        "Imagem não encontrada: {}"
+    ],
+    ThemeCreate: ["New theme", "Создать тему", "Neues Design", "Nouveau thème", "Nuevo tema", "Novo tema"],
+    ThemeRandom: ["Random", "Случайная", "Zufällig", "Aléatoire", "Aleatorio", "Aleatório"],
+    ThemeEdit: ["Edit", "Изменить", "Ändern", "Modifier", "Editar", "Editar"],
+    ThemeDuplicate: ["Duplicate", "Дублировать", "Duplizieren", "Dupliquer", "Duplicar", "Duplicar"],
+    ThemeDelete: ["Delete", "Удалить", "Löschen", "Supprimer", "Eliminar", "Excluir"],
+    ThemeNewTitle: ["Create a theme", "Новая тема", "Design erstellen", "Créer un thème", "Crear un tema", "Criar um tema"],
+    ThemeEditTitle: ["Edit theme", "Изменить тему", "Design ändern", "Modifier le thème", "Editar tema", "Editar tema"],
+    ThemeNameLabel: ["NAME", "НАЗВАНИЕ", "NAME", "NOM", "NOMBRE", "NOME"],
+    ThemeNameHint: [
+        "For example Work, Gaming or Night.",
+        "Например: Работа, Игры или Ночь.",
+        "Zum Beispiel Arbeit, Gaming oder Nacht.",
+        "Par exemple Travail, Jeux ou Nuit.",
+        "Por ejemplo Trabajo, Juegos o Noche.",
+        "Por exemplo Trabalho, Jogos ou Noite."
+    ],
+    ThemeBaseLabel: ["Base", "Основа", "Basis", "Base", "Base", "Base"],
+    ThemeAccentLabel: ["Accent", "Акцент", "Akzent", "Accent", "Acento", "Destaque"],
+    ThemeAccentHint: [
+        "Used for sliders, buttons and highlights.",
+        "Для ползунков, кнопок и выделения.",
+        "Für Regler, Schaltflächen und Hervorhebungen.",
+        "Pour les curseurs, boutons et surbrillances.",
+        "Para controles, botones y resaltados.",
+        "Para controles, botões e destaques."
+    ],
+    ThemeGlassLabel: ["Glass surface", "Стеклянные панели", "Glasarbeitsfläche", "Surface en verre", "Superficie de cristal", "Superfície de vidro"],
+    ThemeGlassHint: [
+        "Translucent cards over the background.",
+        "Полупрозрачные карточки поверх фона.",
+        "Durchscheinende Karten über dem Hintergrund.",
+        "Cartes translucides sur l'arrière-plan.",
+        "Tarjetas translúcidas sobre el fondo.",
+        "Cartões translúcidos sobre o fundo."
+    ],
+    ThemeBackgroundLabel: ["Background", "Фон", "Hintergrund", "Arrière-plan", "Fondo", "Fundo"],
+    ThemeBgNone: ["Plain", "Обычный", "Einfach", "Simple", "Normal", "Simples"],
+    ThemeBgColor: ["Color", "Цвет", "Farbe", "Couleur", "Color", "Cor"],
+    ThemeBgImage: ["Image", "Картинка", "Bild", "Image", "Imagen", "Imagem"],
+    ThemeBgColorLabel: ["Colour", "Цвет фона", "Farbe", "Couleur", "Color", "Cor"],
+    ThemeBgImageLabel: ["Image file", "Файл картинки", "Bilddatei", "Fichier image", "Archivo de imagen", "Arquivo de imagem"],
+    ThemePickImage: ["Choose file…", "Выбрать файл…", "Datei wählen…", "Choisir un fichier…", "Elegir archivo…", "Escolher arquivo…"],
+    ThemeImagePathHint: [
+        "PNG, JPEG or WebP.",
+        "PNG, JPEG или WebP.",
+        "PNG, JPEG oder WebP.",
+        "PNG, JPEG ou WebP.",
+        "PNG, JPEG o WebP.",
+        "PNG, JPEG ou WebP."
+    ],
+    ThemeFitLabel: ["Fit", "Заполнение", "Anpassen", "Cadrage", "Ajuste", "Ajuste"],
+    ThemeFitCover: ["Fill", "Заполнить", "Füllen", "Remplir", "Rellenar", "Preencher"],
+    ThemeFitContain: ["Fit in", "Вписать", "Einpassen", "Ajuster", "Ajustar", "Ajustar"],
+    ThemeFitCenter: ["Centre", "По центру", "Zentrieren", "Centrer", "Centrar", "Centralizar"],
+    ThemeDimLabel: ["Dim", "Затемнение", "Abdunkeln", "Assombrir", "Oscurecer", "Escurecer"],
+    ThemeDimHint: [
+        "Darkens a busy image so text stays readable.",
+        "Затемняет пёструю картинку, чтобы текст читался.",
+        "Dunkelt ein unruhiges Bild ab, damit Text lesbar bleibt.",
+        "Assombrit une image chargée pour garder le texte lisible.",
+        "Oscurece una imagen recargada para que el texto se lea.",
+        "Escurece uma imagem carregada para manter o texto legível."
+    ],
+    ThemeSave: ["Save", "Сохранить", "Speichern", "Enregistrer", "Guardar", "Salvar"],
+    ThemeNameRequired: [
+        "Enter a theme name.",
+        "Введите название темы.",
+        "Gib einen Designnamen ein.",
+        "Saisissez un nom de thème.",
+        "Introduce un nombre de tema.",
+        "Digite um nome para o tema."
+    ],
+    ThemeNameTaken: [
+        "That name is already used.",
+        "Это название уже занято.",
+        "Dieser Name ist bereits vergeben.",
+        "Ce nom est déjà utilisé.",
+        "Ese nombre ya está en uso.",
+        "Esse nome já está em uso."
+    ],
+    ThemeSaved: ["Theme “{}” saved.", "Тема «{}» сохранена.", "Design „{}“ gespeichert.", "Thème « {} » enregistré.", "Tema «{}» guardado.", "Tema “{}” salvo."],
+    ThemeDeleted: ["Theme “{}” deleted.", "Тема «{}» удалена.", "Design „{}“ gelöscht.", "Thème « {} » supprimé.", "Tema «{}» eliminado.", "Tema “{}” excluído."],
+    ThemeDeleteTitle: ["THEME", "ТЕМА", "DESIGN", "THÈME", "TEMA", "TEMA"],
+    ThemeDeleteQuestion: ["Delete “{}”?", "Удалить «{}»?", "„{}“ löschen?", "Supprimer « {} » ?", "¿Eliminar «{}»?", "Excluir “{}”?"],
+    ThemeDeleteText: [
+        "The theme is removed from the list. Your other themes are unaffected.",
+        "Тема будет удалена из списка. Остальные темы не изменятся.",
+        "Das Design wird aus der Liste entfernt. Andere Designs bleiben erhalten.",
+        "Le thème est retiré de la liste. Vos autres thèmes sont conservés.",
+        "El tema se elimina de la lista. Los demás temas no cambian.",
+        "O tema é removido da lista. Os outros temas não mudam."
+    ],
+    ThemePickTitle: ["Choose an image", "Выбор картинки", "Bild wählen", "Choisir une image", "Elegir una imagen", "Escolher uma imagem"],
+    ThemePickHint: [
+        "Pick a background image file.",
+        "Выберите файл фона.",
+        "Wähle eine Hintergrunddatei.",
+        "Choisissez un fichier d'arrière-plan.",
+        "Elige un archivo de fondo.",
+        "Escolha um arquivo de fundo."
+    ],
+    ThemeUp: ["Up", "Вверх", "Aufwärts", "Monter", "Subir", "Acima"],
+    ThemeNoImages: [
+        "No images in this folder.",
+        "В этой папке нет картинок.",
+        "Keine Bilder in diesem Ordner.",
+        "Aucune image dans ce dossier.",
+        "No hay imágenes en esta carpeta.",
+        "Não há imagens nesta pasta."
+    ],
+    ThemeOpen: ["Open", "Открыть", "Öffnen", "Ouvrir", "Abrir", "Abrir"],
     HeroStarting: ["Starting…", "Запуск…", "Startet…", "Démarrage…", "Iniciando…", "Iniciando…"],
     HeroStopping: ["Stopping…", "Остановка…", "Wird gestoppt…", "Arrêt…", "Deteniendo…", "Parando…"],
     HeroWaitDaemon: [
@@ -344,14 +451,6 @@ define_strings! {
         "Mode curseur : éloignez le curseur de la fenêtre, les clics commencent dans 1,5 s.",
         "Modo cursor: aleja el cursor de la ventana, los clics empiezan en 1,5 s.",
         "Modo cursor: afaste o cursor da janela, os cliques começam em 1,5 s."
-    ],
-    HeroPressStart: [
-        "Press the button to start.",
-        "Нажмите кнопку, чтобы начать.",
-        "Drücke die Taste, um zu starten.",
-        "Appuyez sur le bouton pour démarrer.",
-        "Pulsa el botón para empezar.",
-        "Pressione o botão para começar."
     ],
     HeroDaemonAuto: [
         "The daemon will start automatically.",
@@ -716,6 +815,125 @@ define_strings! {
     ],
     TargetSequence: ["SEQUENCE", "СЕРИЯ", "SEQUENZ", "SÉQUENCE", "SECUENCIA", "SEQUÊNCIA"],
     TargetRandom: ["RANDOM", "СЛУЧАЙНО", "ZUFALL", "ALÉATOIRE", "ALEATORIO", "ALEATÓRIO"],
+    TargetKeys: ["KEYS", "КЛАВИШИ", "TASTEN", "TOUCHES", "TECLAS", "TECLAS"],
+    ModeKeysHint: [
+        "The chosen key is pressed repeatedly at the speed above.",
+        "Выбранная клавиша нажимается повторно с указанной скоростью.",
+        "Die gewählte Taste wird mit der Geschwindigkeit oben wiederholt.",
+        "La touche choisie est répétée à la vitesse indiquée.",
+        "La tecla elegida se pulsa repetidamente a la velocidad indicada.",
+        "A tecla escolhida é pressionada repetidamente na velocidade indicada."
+    ],
+    RowKey: ["Key", "Клавиша", "Taste", "Touche", "Tecla", "Tecla"],
+    HintKey: [
+        "Click the key, then press the key to repeat",
+        "Нажмите на поле и введите клавишу для повтора",
+        "Auf die Taste klicken und dann die gewünschte Taste drücken",
+        "Cliquez sur la touche, puis appuyez sur la touche à répéter",
+        "Haz clic en la tecla y luego pulsa la tecla que quieres repetir",
+        "Clique na tecla e depois pressione a tecla que deseja repetir"
+    ],
+    KeyRecord: ["Press a key…", "Нажмите клавишу…", "Taste drücken…", "Appuyez sur une touche…", "Pulsa una tecla…", "Pressione uma tecla…"],
+    RowModifiers: ["Modifiers", "Модификаторы", "Modifikatoren", "Modificateurs", "Modificadores", "Modificadores"],
+    HintModifiers: [
+        "Add Ctrl, Alt, Shift or Win to the repeated key",
+        "Добавить Ctrl, Alt, Shift или Win к нажимаемой клавише",
+        "Ctrl, Alt, Shift oder Win zur Taste hinzufügen",
+        "Ajouter Ctrl, Alt, Shift ou Win à la touche répétée",
+        "Añadir Ctrl, Alt, Shift o Win a la tecla repetida",
+        "Adicionar Ctrl, Alt, Shift ou Win à tecla repetida"
+    ],
+    SectionSetup: ["Setup", "Настройка", "Einrichtung", "Configuration", "Configuración", "Configuração"],
+    RowQuickSetup: ["Quick setup", "Быстрая проверка", "Schnellprüfung", "Vérification rapide", "Comprobación rápida", "Verificação rápida"],
+    HintQuickSetup: [
+        "Check input permission and test clicks.",
+        "Проверить разрешение на ввод и протестировать клики.",
+        "Eingabeberechtigung prüfen und Klicks testen.",
+        "Vérifier l'autorisation d'entrée et tester les clics.",
+        "Comprueba el permiso de entrada y prueba los clics.",
+        "Verifique a permissão de entrada e teste os cliques."
+    ],
+    WizardOpen: ["OPEN", "ОТКРЫТЬ", "ÖFFNEN", "OUVRIR", "ABRIR", "ABRIR"],
+    WizardTitle: ["Quick setup", "Быстрая проверка", "Schnellprüfung", "Vérification rapide", "Comprobación rápida", "Verificação rápida"],
+    WizardIntro: [
+        "This short check confirms that V-AutoClicker can send input on this system.",
+        "Эта короткая проверка покажет, что V-AutoClicker может отправлять ввод в этой системе.",
+        "Diese kurze Prüfung bestätigt, dass V-AutoClicker auf diesem System Eingaben senden kann.",
+        "Cette courte vérification confirme que V-AutoClicker peut envoyer des entrées sur ce système.",
+        "Esta breve comprobación confirma que V-AutoClicker puede enviar entrada en este sistema.",
+        "Esta verificação curta confirma que o V-AutoClicker pode enviar entrada neste sistema."
+    ],
+    WizardCheckInput: ["Input permission", "Разрешение на ввод", "Eingabeberechtigung", "Autorisation d'entrée", "Permiso de entrada", "Permissão de entrada"],
+    WizardCheckTargets: ["Clicks at a point", "Клики в точку", "Klicks auf einen Punkt", "Clics sur un point", "Clics en un punto", "Cliques num ponto"],
+    WizardCheckKeys: ["Key spam", "Спам клавиш", "Tasten-Spam", "Spam de touches", "Spam de teclas", "Spam de teclas"],
+    WizardAvailable: ["Available", "Доступно", "Verfügbar", "Disponible", "Disponible", "Disponível"],
+    WizardUnavailable: ["Unavailable", "Недоступно", "Nicht verfügbar", "Indisponible", "No disponible", "Indisponível"],
+    WizardInputError: [
+        "Input permission is unavailable: {}",
+        "Нет разрешения на ввод: {}",
+        "Eingabeberechtigung fehlt: {}",
+        "Autorisation d'entrée indisponible : {}",
+        "Permiso de entrada no disponible: {}",
+        "Permissão de entrada indisponível: {}"
+    ],
+    WizardRecheck: ["CHECK AGAIN", "ПРОВЕРИТЬ СНОВА", "ERNEUT PRÜFEN", "REVÉRIFIER", "COMPROBAR DE NUEVO", "VERIFICAR DE NOVO"],
+    WizardTestTitle: ["Test clicks", "Проверка кликов", "Klicks testen", "Tester les clics", "Probar clics", "Testar cliques"],
+    WizardTestIntro: [
+        "Move the pointer over the test area. After 3-2-1, the app sends {} CPS for {} seconds.",
+        "Наведите курсор на область проверки. После 3-2-1 приложение отправит {} CPS в течение {} с.",
+        "Den Zeiger über den Testbereich bewegen. Nach 3-2-1 sendet die App {} CPS für {} Sekunden.",
+        "Placez le pointeur sur la zone de test. Après 3-2-1, l'application envoie {} CPS pendant {} secondes.",
+        "Mueve el puntero a la zona de prueba. Tras 3-2-1, la app envía {} CPS durante {} segundos.",
+        "Mova o ponteiro para a área de teste. Após 3-2-1, o app envia {} CPS durante {} segundos."
+    ],
+    WizardTestPad: ["TEST AREA", "ОБЛАСТЬ ПРОВЕРКИ", "TESTBEREICH", "ZONE DE TEST", "ZONA DE PRUEBA", "ÁREA DE TESTE"],
+    WizardStartTest: ["START TEST", "НАЧАТЬ ПРОВЕРКУ", "TEST STARTEN", "DÉMARRER LE TEST", "INICIAR PRUEBA", "INICIAR TESTE"],
+    WizardTestAgain: ["TEST AGAIN", "ПОВТОРИТЬ", "ERNEUT TESTEN", "RETESTER", "PROBAR DE NUEVO", "TESTAR DE NOVO"],
+    WizardTesting: [
+        "Testing… {} clicks",
+        "Проверка… {} кликов",
+        "Test läuft… {} Klicks",
+        "Test en cours… {} clics",
+        "Probando… {} clics",
+        "Testando… {} cliques"
+    ],
+    WizardTestResult: [
+        "Actual speed: {} CPS · {} clicks",
+        "Фактическая скорость: {} CPS · {} кликов",
+        "Tatsächliche Geschwindigkeit: {} CPS · {} Klicks",
+        "Vitesse réelle : {} CPS · {} clics",
+        "Velocidad real: {} CPS · {} clics",
+        "Velocidade real: {} CPS · {} cliques"
+    ],
+    WizardTestFailed: [
+        "Test failed: {}",
+        "Проверка не удалась: {}",
+        "Test fehlgeschlagen: {}",
+        "Échec du test : {}",
+        "La prueba falló: {}",
+        "O teste falhou: {}"
+    ],
+    WizardTestPointer: [
+        "Move the pointer over the test area before the countdown ends.",
+        "Наведите курсор на область проверки до конца отсчёта.",
+        "Den Zeiger vor dem Ende des Countdowns über den Testbereich bewegen.",
+        "Placez le pointeur sur la zone de test avant la fin du compte à rebours.",
+        "Mueve el puntero a la zona de prueba antes de que termine la cuenta atrás.",
+        "Mova o ponteiro para a área de teste antes do fim da contagem."
+    ],
+    WizardDoneTitle: ["You're all set", "Всё готово", "Alles bereit", "Tout est prêt", "Todo listo", "Tudo pronto"],
+    WizardDoneText: [
+        "Choose a mode and hotkey, then press Start. You can reopen this check from the System tab.",
+        "Выберите режим и горячую клавишу, затем нажмите «Старт». Проверку можно открыть снова на вкладке «Система».",
+        "Modus und Tastenkürzel wählen und dann Start drücken. Diese Prüfung lässt sich im Tab System erneut öffnen.",
+        "Choisissez un mode et un raccourci, puis appuyez sur Démarrer. Cette vérification se rouvre dans l'onglet Système.",
+        "Elige un modo y una tecla rápida y pulsa Iniciar. Puedes reabrir esta comprobación en la pestaña Sistema.",
+        "Escolha um modo e um atalho e pressione Iniciar. Você pode reabrir esta verificação na aba Sistema."
+    ],
+    WizardBack: ["BACK", "НАЗАД", "ZURÜCK", "RETOUR", "ATRÁS", "VOLTAR"],
+    WizardNext: ["NEXT", "ДАЛЕЕ", "WEITER", "SUIVANT", "SIGUIENTE", "PRÓXIMO"],
+    WizardSkip: ["SKIP", "ПРОПУСТИТЬ", "ÜBERSPRINGEN", "PASSER", "OMITIR", "PULAR"],
+    WizardFinish: ["FINISH", "ГОТОВО", "FERTIG", "TERMINER", "TERMINAR", "CONCLUIR"],
     TargetHold: ["HOLD", "ЗАЖАТИЕ", "HALTEN", "MAINTIEN", "MANTENER", "SEGURAR"],
     PickWaiting: [
         "Click anywhere to pick a point. Esc cancels.",
@@ -740,6 +958,67 @@ define_strings! {
         "Choisir un point (Échap annule)",
         "Elegir un punto (Esc cancela)",
         "Escolher um ponto (Esc cancela)"
+    ],
+    QuickScreen: ["Screen", "Экран", "Bildschirm", "Écran", "Pantalla", "Tela"],
+    QuickScreenHint: [
+        "Move the target to the centre of the screen.",
+        "Поставить цель в центр экрана.",
+        "Setzt das Ziel in die Bildschirmmitte.",
+        "Placer la cible au centre de l'écran.",
+        "Mover el objetivo al centro de la pantalla.",
+        "Mover o alvo para o centro da tela."
+    ],
+    QuickWindow: ["Window", "Окно", "Fenster", "Fenêtre", "Ventana", "Janela"],
+    QuickWindowHint: [
+        "Centre of the last window you used.",
+        "Центр последнего использованного окна.",
+        "Mitte des zuletzt verwendeten Fensters.",
+        "Centre de la dernière fenêtre utilisée.",
+        "Centro de la última ventana usada.",
+        "Centro da última janela usada."
+    ],
+    QuickWindowFocus: [
+        "Focus the target window first, then press Window.",
+        "Сначала переключитесь в нужное окно, затем нажмите «Окно».",
+        "Zuerst das Zielfenster fokussieren, dann Fenster drücken.",
+        "Activez d'abord la fenêtre cible, puis appuyez sur Fenêtre.",
+        "Primero enfoca la ventana objetivo y luego pulsa Ventana.",
+        "Foque primeiro a janela de destino e depois pressione Janela."
+    ],
+    QuickPaste: ["Paste", "Вставить", "Einfügen", "Coller", "Pegar", "Colar"],
+    QuickPasteHint: [
+        "Read X and Y from the clipboard.",
+        "Взять X и Y из буфера обмена.",
+        "X und Y aus der Zwischenablage übernehmen.",
+        "Lire X et Y depuis le presse-papiers.",
+        "Leer X e Y del portapapeles.",
+        "Ler X e Y da área de transferência."
+    ],
+    QuickCopy: ["Copy", "Копировать", "Kopieren", "Copier", "Copiar", "Copiar"],
+    QuickCopyHint: [
+        "Copy these coordinates to the clipboard.",
+        "Скопировать эти координаты в буфер обмена.",
+        "Diese Koordinaten in die Zwischenablage kopieren.",
+        "Copier ces coordonnées dans le presse-papiers.",
+        "Copiar estas coordenadas al portapapeles.",
+        "Copiar estas coordenadas para a área de transferência."
+    ],
+    QuickCopied: ["Coordinates copied.", "Координаты скопированы.", "Koordinaten kopiert.", "Coordonnées copiées.", "Coordenadas copiadas.", "Coordenadas copiadas."],
+    QuickPasteInvalid: [
+        "The clipboard does not contain X, Y coordinates.",
+        "В буфере обмена нет координат X, Y.",
+        "Die Zwischenablage enthält keine X,Y-Koordinaten.",
+        "Le presse-papiers ne contient pas de coordonnées X, Y.",
+        "El portapapeles no contiene coordenadas X, Y.",
+        "A área de transferência não contém coordenadas X, Y."
+    ],
+    QuickUnavailable: [
+        "That target is not available on this display.",
+        "Эта цель недоступна на этом дисплее.",
+        "Dieses Ziel ist auf diesem Display nicht verfügbar.",
+        "Cette cible n'est pas disponible sur cet écran.",
+        "Ese objetivo no está disponible en esta pantalla.",
+        "Esse alvo não está disponível nesta tela."
     ],
     RowInterval: ["Point interval", "Интервал точек", "Punktintervall", "Intervalle des points", "Intervalo de puntos", "Intervalo dos pontos"],
     HintInterval: [
@@ -1223,6 +1502,22 @@ define_strings! {
         "Apariencia; se aplica al instante",
         "Aparência; aplica-se imediatamente"
     ],
+    SectionInterface: [
+        "Interface",
+        "Интерфейс",
+        "Oberfläche",
+        "Interface",
+        "Interfaz",
+        "Interface"
+    ],
+    SectionBehavior: [
+        "Behavior",
+        "Поведение",
+        "Verhalten",
+        "Comportement",
+        "Comportamiento",
+        "Comportamento"
+    ],
     RowAutostart: ["Start at login", "Запускать при входе", "Beim Anmelden starten", "Lancer à la connexion", "Iniciar al entrar", "Iniciar no login"],
     HintAutostart: [
         "Start the app automatically when you log in",
@@ -1657,6 +1952,14 @@ mod tests {
         }
         found.sort_unstable();
         found
+    }
+
+    #[test]
+    fn title_case_capitalizes_only_the_first_letter() {
+        assert_eq!(title_case("CLICKS"), "Clicks");
+        assert_eq!(title_case("КЛИКИ"), "Клики");
+        assert_eq!(title_case("DÉBIT RÉEL"), "Débit réel");
+        assert_eq!(title_case(""), "");
     }
 
     #[test]

@@ -12,7 +12,6 @@ use std::cell::RefCell;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::mem::size_of;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
@@ -40,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::i18n::{Key, Lang};
+use crate::platform::wide;
 
 const WINDOW_TITLE: &str = "V-AutoClicker";
 const TRAY_CLASS: &str = "V-AutoClickerTray";
@@ -464,10 +464,10 @@ fn exit_window() {
 }
 
 fn log_error(message: impl AsRef<str>) {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(directory) = crate::platform::env_dir("APPDATA") else {
         return;
     };
-    let directory = PathBuf::from(appdata).join("V-AutoClicker");
+    let directory = directory.join("V-AutoClicker");
     if std::fs::create_dir_all(&directory).is_err() {
         return;
     }
@@ -484,8 +484,4 @@ fn log_error(message: impl AsRef<str>) {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     let _ = writeln!(file, "[{timestamp}] {}", message.as_ref());
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
