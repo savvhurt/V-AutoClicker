@@ -96,7 +96,7 @@ pub fn active_window_center() -> Result<Point> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
 
     let window = unsafe { GetForegroundWindow() };
-    if window.0 == 0 {
+    if window.0.is_null() {
         bail!("there is no foreground window");
     }
     let mut rect = RECT::default();

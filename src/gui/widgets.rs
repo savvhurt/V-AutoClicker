@@ -537,6 +537,7 @@ pub fn choice_grid<T: Copy + PartialEq>(
 }
 
 /// A keycap-style label used by the hotkey bindings.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn keycap(ui: &mut Ui, label: &str, color: Color32) -> Response {
     let size = Vec2::new(ui.available_width().clamp(130.0, 190.0), 28.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
