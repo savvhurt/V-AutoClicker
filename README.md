@@ -22,7 +22,7 @@
 # V-AutoClicker
 
 **A fast, minimal, lightweight autoclicker written on Rust for Windows and Linux.**<br>
-Native input, five click modes, fifteen themes, one small binary.
+Native input, six click modes, fifteen themes, one small binary.
 
 [Download](https://github.com/savvhurt/V-AutoClicker/releases/latest) ·
 [CLI](#cli) ·
@@ -46,8 +46,6 @@ Native input, five click modes, fifteen themes, one small binary.
 - **Simple and Advanced layouts** - a compact Start/Stop panel or the full
   tabbed interface, switchable at any time.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
-- **First-run quick setup** with an input permission check and a real click
-  test that counts the clicks it sends. Reopen it any time from **System**.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
@@ -243,10 +241,11 @@ Sequence and random mode intervals are configured in the GUI.
 ## GUI and themes
 
 The GUI has two layouts. **Simple** keeps only Start/Stop, the session state,
-the mouse button and the speed slider on one compact screen; in Random mode the
-speed slider becomes the random interval, and in Hold mode it is replaced by a
-short reminder that the button stays down until you stop. **Advanced** is the full interface
-with the **Clicks**, **Mode**, **Hotkeys** and **System** tabs. The
+the mouse button (the configured key in Keys mode) and the speed slider on one
+compact screen; in Random mode the speed slider becomes the random interval,
+and in Hold mode it is replaced by a short reminder that the button stays down
+until you stop. **Advanced** is the full interface with the **Clicks**, **Mode**,
+**Hotkeys** and **System** tabs. The
 Simple/Advanced button sits in the top-right corner of the session report card,
 and the choice is saved in `gui.toml`. The pin beside it toggles **Always on
 top**; the same switch is available in the **System** tab.
@@ -259,16 +258,9 @@ control is hidden there instead of silently doing nothing.
   <img src="docs/gui-simple.png" alt="V-AutoClicker Simple mode" width="380">
 </p>
 
-On the first launch a short **Quick setup** dialog checks that the app may open
-the virtual input device and reports whether fixed-point targeting and key spam
-are available. Its **Test clicks** step asks you to move the pointer over the
-test area, counts down 3-2-1, sends a short burst at the configured speed and
-shows the measured CPS. The same check can be reopened from the **Setup** section
-of the **System** tab.
-
 Settings apply live, including while clicking.
 
-The window opens at 380×214 in Simple and 420×450 in Advanced (420×470 on
+The window opens at 400×225 in Simple and 440×520 in Advanced (440×580 on
 Linux, where the daemon footer takes the extra row). A tiling compositor may
 override this: on **niri** the GUI is tiled by default, so the compact size only
 applies when the window floats. To keep it at the designed size, add:
