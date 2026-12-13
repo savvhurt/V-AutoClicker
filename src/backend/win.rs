@@ -88,23 +88,56 @@ pub fn screen_center() -> Result<Point> {
     Ok(Point::new(x + width / 2, y + height / 2))
 }
 
-/// Centre of the foreground window. If V-AutoClicker itself is focused this
-/// returns the centre of the app window, so the caller shows a hint to focus
-/// the target first.
+/// Centre of the topmost visible window that does not belong to this process.
+/// Clicking the Quick target button focuses V-AutoClicker itself, so walking
+/// down the Z-order finds the window the user was looking at before. This
+/// matches the X11 behaviour instead of silently targeting the app window.
 pub fn active_window_center() -> Result<Point> {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDNEXT, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
 
-    let window = unsafe { GetForegroundWindow() };
+    let own_pid = unsafe { GetCurrentProcessId() };
+    let shell = unsafe { GetShellWindow() };
+    let mut window = unsafe { GetForegroundWindow() };
     if window.0.is_null() {
         bail!("there is no foreground window");
     }
-    let mut rect = RECT::default();
-    unsafe { GetWindowRect(window, &mut rect) }.context("GetWindowRect failed")?;
-    Ok(Point::new(
-        (rect.left + rect.right) / 2,
-        (rect.top + rect.bottom) / 2,
-    ))
+
+    // Walk a bounded part of the Z-order so a malformed list cannot spin.
+    for _ in 0..512 {
+        if window.0.is_null() {
+            break;
+        }
+        if window != shell {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+            let usable = pid != own_pid
+                && unsafe { IsWindowVisible(window) }.as_bool()
+                && !unsafe { IsIconic(window) }.as_bool();
+            if usable {
+                let mut rect = RECT::default();
+                if unsafe { GetWindowRect(window, &mut rect) }.is_ok()
+                    && rect.right > rect.left
+                    && rect.bottom > rect.top
+                {
+                    return Ok(Point::new(
+                        (rect.left + rect.right) / 2,
+                        (rect.top + rect.bottom) / 2,
+                    ));
+                }
+            }
+        }
+        match unsafe { GetWindow(window, GW_HWNDNEXT) } {
+            Ok(next) => window = next,
+            Err(_) => break,
+        }
+    }
+
+    bail!("there is no other visible window to target")
 }
 
 pub fn cursor_position() -> Result<Point> {
