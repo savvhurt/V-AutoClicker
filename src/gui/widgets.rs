@@ -20,31 +20,48 @@ const INPUT_GAP: f32 = 4.0;
 pub const ROW_HEIGHT: f32 = 34.0;
 pub const ROW_RADIUS: u8 = 10;
 
-/// Widths of a numeric field. The compact variant keeps the value and unit
-/// readable but frees enough room for the step buttons in the narrow Simple
-/// layout.
+/// Widths of a numeric field. The compact variant keeps the value readable but
+/// frees enough room for the step buttons in the narrow Simple layout.
 #[derive(Clone, Copy)]
 struct FieldMetrics {
     value: f32,
     gap: f32,
     suffix: f32,
+    steps: f32,
 }
+
+/// Width of the stacked `+`/`-` buttons that sit right of every parameter
+/// field. It is deliberately narrow: the buttons replace the old unit slot,
+/// so adding them does not shrink the slider track.
+const STEP_COLUMN: f32 = 24.0;
+const STEP_GAP: f32 = 2.0;
 
 const STANDARD_FIELD: FieldMetrics = FieldMetrics {
     value: FIELD_WIDTH,
     gap: INPUT_GAP,
-    suffix: SUFFIX_SLOT,
+    suffix: 0.0,
+    steps: STEP_COLUMN,
 };
 
 const COMPACT_FIELD: FieldMetrics = FieldMetrics {
     value: 58.0,
     gap: 3.0,
-    suffix: 18.0,
+    suffix: 0.0,
+    steps: STEP_COLUMN,
+};
+
+/// Coordinate fields keep their `X`/`Y` tag but have no step buttons: sequence
+/// rows already hold two fields plus the pipette and delete controls.
+const COORDINATE_FIELD: FieldMetrics = FieldMetrics {
+    value: FIELD_WIDTH,
+    gap: INPUT_GAP,
+    suffix: SUFFIX_SLOT,
+    steps: 0.0,
 };
 
 impl FieldMetrics {
     fn width(self) -> f32 {
-        self.value + self.gap + self.suffix
+        self.value + self.gap + self.suffix + self.steps
     }
 }
 
@@ -883,15 +900,15 @@ fn paint_field_border(ui: &Ui, rect: Rect, hovered: bool, focused: bool) {
     );
 }
 
-/// Total width of a numeric field plus its unit label, so the slider row can
-/// reserve enough space without clipping the field. The suffix slot is fixed,
-/// which is what makes all slider tracks and field boxes line up.
+/// Total width of a parameter field plus its stacked step buttons, so the
+/// slider row can reserve enough space without clipping the group. The width
+/// is fixed per style, which is what makes all slider tracks and fields line
+/// up.
 pub fn numeric_row_width() -> f32 {
     STANDARD_FIELD.width()
 }
 
-/// Width of the compact field used by the Simple layout, where the row must
-/// also fit the two step buttons.
+/// Width of the compact field used by the Simple layout.
 pub fn compact_numeric_row_width() -> f32 {
     COMPACT_FIELD.width()
 }
@@ -929,43 +946,177 @@ fn configure_field_child(ui: &mut Ui, rect: Rect, value_width: f32) -> Ui {
     child
 }
 
-fn add_field(
-    ui: &mut Ui,
-    suffix: &str,
-    value: impl egui::widgets::Widget,
-    metrics: FieldMetrics,
-) -> bool {
-    // The bordered box holds only the value; the unit label sits just outside
-    // its right edge. The reserved suffix slot keeps the overall width fixed,
-    // so every row still shares the same right edge as the segmented controls.
+/// Allocates the whole field group and returns its outer rect together with
+/// the rect that holds only the value box.
+fn allocate_field(ui: &mut Ui, metrics: FieldMetrics) -> (Rect, Rect) {
     let (rect, _) =
         ui.allocate_exact_size(Vec2::new(metrics.width(), FIELD_HEIGHT), Sense::hover());
     let value_rect = Rect::from_min_size(rect.min, Vec2::new(metrics.value, rect.height()));
+    (rect, value_rect)
+}
+
+/// Draws the bordered value box and adds the inner widget.
+fn add_value_box(ui: &mut Ui, value_rect: Rect, value: impl egui::widgets::Widget) -> Response {
     paint_field_fill(ui, value_rect);
-
-    let mut child = configure_field_child(ui, value_rect, metrics.value);
+    let mut child = configure_field_child(ui, value_rect, value_rect.width());
     let response = child.add_sized(
-        Vec2::new(metrics.value - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0),
+        Vec2::new(value_rect.width() - 2.0 * FIELD_PADDING, FIELD_HEIGHT - 2.0),
         value,
-    );
-
-    let galley =
-        ui.painter()
-            .layout_no_wrap(suffix.to_owned(), theme::mono_medium(9.0), theme::dim());
-    ui.painter().galley(
-        pos2(
-            rect.right() - galley.size().x,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        theme::dim(),
     );
 
     // Paint the border last so it stays crisp over the field content, and give
     // idle fields a visible outline instead of blending into the panel.
     let hovered = response.hovered() || ui.rect_contains_pointer(value_rect);
     paint_field_border(ui, value_rect, hovered, response.has_focus());
-    response.changed()
+    response
+}
+
+fn paint_suffix(ui: &Ui, group: Rect, suffix: &str) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(suffix.to_owned(), theme::mono_medium(9.0), theme::dim());
+    ui.painter().galley(
+        pos2(
+            group.right() - galley.size().x,
+            group.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        theme::dim(),
+    );
+}
+
+/// One half of the stacked step control. The plus sits on top, the minus
+/// below, mirroring the direction of the value.
+fn step_button(ui: &mut Ui, rect: Rect, plus: bool, enabled: bool) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    // Coordinates make the id unique per row without threading a name through
+    // every caller.
+    let id = egui::Id::new((
+        "field_step",
+        plus,
+        rect.left().to_bits(),
+        rect.top().to_bits(),
+    ));
+    let mut response = ui.interact(rect, id, sense);
+    if enabled {
+        response = response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+
+    let hovered = enabled && response.hovered();
+    let fill = if hovered {
+        theme::alpha(theme::accent(), 24)
+    } else {
+        theme::field()
+    };
+    let stroke = if hovered {
+        theme::alpha(theme::accent(), 150)
+    } else {
+        theme::line_soft()
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(7), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+
+    let color = if !enabled {
+        theme::dim()
+    } else if hovered {
+        theme::accent()
+    } else {
+        theme::muted()
+    };
+    let center = rect.center();
+    let half = 4.0;
+    let stroke = Stroke::new(1.4_f32, color);
+    painter.line_segment(
+        [
+            pos2(center.x - half, center.y),
+            pos2(center.x + half, center.y),
+        ],
+        stroke,
+    );
+    if plus {
+        painter.line_segment(
+            [
+                pos2(center.x, center.y - half),
+                pos2(center.x, center.y + half),
+            ],
+            stroke,
+        );
+    }
+    response
+}
+
+/// Draws the stacked `+`/`-` buttons and reports `-1`, `0` or `1`.
+fn step_column(ui: &mut Ui, rect: Rect, can_decrease: bool, can_increase: bool) -> i32 {
+    let button_height = (rect.height() - STEP_GAP) * 0.5;
+    let plus_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), button_height));
+    let minus_rect = Rect::from_min_size(
+        pos2(rect.left(), plus_rect.bottom() + STEP_GAP),
+        Vec2::new(rect.width(), button_height),
+    );
+
+    let mut delta = 0;
+    if step_button(ui, minus_rect, false, can_decrease).clicked() {
+        delta -= 1;
+    }
+    if step_button(ui, plus_rect, true, can_increase).clicked() {
+        delta += 1;
+    }
+    delta
+}
+
+fn field_slider_position(value_rect: Rect, metrics: FieldMetrics) -> Rect {
+    Rect::from_min_size(
+        pos2(value_rect.right() + metrics.gap, value_rect.top()),
+        Vec2::new(metrics.steps, value_rect.height()),
+    )
+}
+
+fn f64_field(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    speed: f64,
+    decimals: usize,
+    step: f64,
+    metrics: FieldMetrics,
+) -> bool {
+    let before = *value;
+    let (_, value_rect) = allocate_field(ui, metrics);
+    let response = add_value_box(
+        ui,
+        value_rect,
+        egui::DragValue::new(value)
+            .range(range.clone())
+            .speed(speed)
+            .max_decimals(decimals),
+    );
+
+    if metrics.steps > 0.0 {
+        let can_decrease = *value > *range.start();
+        let can_increase = *value < *range.end();
+        let delta = step_column(
+            ui,
+            field_slider_position(value_rect, metrics),
+            can_decrease,
+            can_increase,
+        );
+        if delta != 0 {
+            let next = *value + delta as f64 * step;
+            *value = next.clamp(*range.start(), *range.end());
+        }
+    }
+
+    response.changed() || (*value - before).abs() > f64::EPSILON
 }
 
 pub fn numeric_field(
@@ -974,17 +1125,9 @@ pub fn numeric_field(
     range: std::ops::RangeInclusive<f64>,
     speed: f64,
     decimals: usize,
-    suffix: &str,
+    step: f64,
 ) -> bool {
-    add_field(
-        ui,
-        suffix,
-        egui::DragValue::new(value)
-            .range(range)
-            .speed(speed)
-            .max_decimals(decimals),
-        STANDARD_FIELD,
-    )
+    f64_field(ui, value, range, speed, decimals, step, STANDARD_FIELD)
 }
 
 /// Same numeric field as [`numeric_field`], narrowed for the Simple layout.
@@ -994,17 +1137,9 @@ pub fn numeric_field_compact(
     range: std::ops::RangeInclusive<f64>,
     speed: f64,
     decimals: usize,
-    suffix: &str,
+    step: f64,
 ) -> bool {
-    add_field(
-        ui,
-        suffix,
-        egui::DragValue::new(value)
-            .range(range)
-            .speed(speed)
-            .max_decimals(decimals),
-        COMPACT_FIELD,
-    )
+    f64_field(ui, value, range, speed, decimals, step, COMPACT_FIELD)
 }
 
 /// Single-line text input that follows the same field styling as the numeric
@@ -1051,27 +1186,46 @@ pub fn integer_field(
     value: &mut u64,
     range: std::ops::RangeInclusive<u64>,
     speed: f64,
-    suffix: &str,
+    step: u64,
 ) -> bool {
-    add_field(
+    let before = *value;
+    let (_, value_rect) = allocate_field(ui, STANDARD_FIELD);
+    let response = add_value_box(
         ui,
-        suffix,
+        value_rect,
         egui::DragValue::new(value)
-            .range(range)
+            .range(range.clone())
             .speed(speed)
             .max_decimals(0),
-        STANDARD_FIELD,
-    )
+    );
+
+    let can_decrease = *value > *range.start();
+    let can_increase = *value < *range.end();
+    let delta = step_column(
+        ui,
+        field_slider_position(value_rect, STANDARD_FIELD),
+        can_decrease,
+        can_increase,
+    );
+    if delta != 0 {
+        let step = step as i64;
+        let next = (*value as i64).saturating_add(delta as i64 * step);
+        *value = next.clamp(*range.start() as i64, *range.end() as i64) as u64;
+    }
+
+    response.changed() || *value != before
 }
 
 /// Signed whole-number field used by the fixed-point coordinates.
 pub fn coordinate_field(ui: &mut Ui, value: &mut i32, suffix: &str) -> bool {
-    add_field(
+    let (rect, value_rect) = allocate_field(ui, COORDINATE_FIELD);
+    let response = add_value_box(
         ui,
-        suffix,
+        value_rect,
         egui::DragValue::new(value).speed(1.0).max_decimals(0),
-        STANDARD_FIELD,
-    )
+    );
+    paint_suffix(ui, rect, suffix);
+    response.changed()
 }
 
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {

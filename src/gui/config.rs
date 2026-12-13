@@ -368,9 +368,6 @@ impl Default for Config {
 pub struct Loaded {
     pub config: Config,
     pub warning: Option<String>,
-    /// True when no `gui.toml` existed yet, so the GUI can offer the first-run
-    /// quick setup without showing it to every existing user.
-    pub first_run: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -693,7 +690,6 @@ pub fn load() -> Loaded {
             return Loaded {
                 config: fallback(),
                 warning: Some(format!("Could not determine the config path: {error:#}")),
-                first_run: false,
             };
         }
     };
@@ -704,7 +700,6 @@ pub fn load() -> Loaded {
             return Loaded {
                 config: fallback(),
                 warning: None,
-                first_run: true,
             };
         }
         Err(error) => {
@@ -714,7 +709,6 @@ pub fn load() -> Loaded {
                     "Could not read {}: {error}. Using defaults.",
                     path.display()
                 )),
-                first_run: false,
             };
         }
     };
@@ -727,7 +721,6 @@ pub fn load() -> Loaded {
                 "Could not parse {}: {error:#}. Using defaults.",
                 path.display()
             )),
-            first_run: false,
         },
     }
 }
@@ -917,7 +910,6 @@ fn parse_config(text: &str) -> Result<Loaded> {
     Ok(Loaded {
         config,
         warning: (!warnings.is_empty()).then(|| warnings.join("\n")),
-        first_run: false,
     })
 }
 

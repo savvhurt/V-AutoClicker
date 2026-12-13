@@ -535,11 +535,15 @@ impl Settings {
 /// zeroes. Shared by the wire protocol and the GUI so both trim identically.
 pub fn format_decimal(value: f64, decimals: usize) -> String {
     let mut text = format!("{value:.decimals$}");
-    while text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.pop();
+    // Only strip fractional zeroes. With `decimals == 0` the trailing zero is
+    // a significant integer digit (`50` must not become `5`).
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
     }
     text
 }
@@ -1279,6 +1283,9 @@ mod tests {
         assert_eq!(format_decimal(10.125, 3), "10.125");
         assert_eq!(format_decimal(10.1256, 2), "10.13");
         assert_eq!(format_decimal(0.0, 2), "0");
+        assert_eq!(format_decimal(50.0, 0), "50");
+        assert_eq!(format_decimal(0.0, 0), "0");
+        assert_eq!(format_decimal(100.0, 0), "100");
     }
 
     #[test]

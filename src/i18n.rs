@@ -109,7 +109,15 @@ fn lang_from_locale(locale: &str) -> Option<Lang> {
 /// Turns the all-caps labels used by small badges into sentence case for the
 /// larger interface text. Keeps every non-Latin script working through the
 /// standard Unicode case mapping.
+///
+/// Mixed-case text is returned unchanged: German nouns and proper names such
+/// as „Neues Design“ or „Als Administrator neu starten“ must keep their inner
+/// capitals when a badge label is reused on a button or a tab.
 pub fn title_case(text: &str) -> String {
+    if text.chars().any(char::is_lowercase) {
+        return text.to_string();
+    }
+
     let mut chars = text.chars();
     let Some(first) = chars.next() else {
         return String::new();
@@ -418,6 +426,38 @@ define_strings! {
         "Os pulsos vão para a posição atual do cursor."
     ],
     HeroClicking: ["Clicking", "Клики идут", "Klicks laufen", "Clics en cours", "Clics en curso", "Cliques em andamento"],
+    HeroKeysActive: [
+        "Sending keys",
+        "Клавиши нажимаются",
+        "Tasten werden gesendet",
+        "Envoi des touches",
+        "Enviando teclas",
+        "A enviar teclas"
+    ],
+    HeroKeysStopped: [
+        "Keys stopped",
+        "Клавиши остановлены",
+        "Tasten gestoppt",
+        "Touches arrêtées",
+        "Teclas detenidas",
+        "Teclas paradas"
+    ],
+    HeroKeysDescription: [
+        "The configured key is pressed repeatedly.",
+        "Выбранная клавиша нажимается повторно.",
+        "Die eingestellte Taste wird wiederholt gedrückt.",
+        "La touche configurée est enfoncée à répétition.",
+        "La tecla configurada se pulsa repetidamente.",
+        "A tecla configurada é premida repetidamente."
+    ],
+    HeroKeyProgress: [
+        "{} of {} key presses.",
+        "{} из {} нажатий.",
+        "{} von {} Tastendrücken.",
+        "{} frappes sur {}.",
+        "{} de {} pulsaciones.",
+        "{} de {} pressões."
+    ],
     HeroLimitDone: ["Limit reached", "Лимит выполнен", "Limit erreicht", "Limite atteinte", "Límite alcanzado", "Limite atingido"],
     HeroLimitText: [
         "{} session clicks. Start again or change the limit.",
@@ -426,6 +466,14 @@ define_strings! {
         "{} clics pour cette session. Relancez ou modifiez la limite.",
         "{} clics de la sesión. Inicia de nuevo o cambia el límite.",
         "{} cliques da sessão. Inicie novamente ou altere o limite."
+    ],
+    HeroKeyLimitText: [
+        "{} key presses. Start again or change the limit.",
+        "{} нажатий. Запустите снова или измените лимит.",
+        "{} Tastendrücke. Erneut starten oder das Limit ändern.",
+        "{} frappes. Relancez ou modifiez la limite.",
+        "{} pulsaciones. Inicia de nuevo o cambia el límite.",
+        "{} pressões. Inicie novamente ou altere o limite."
     ],
     HeroStopped: ["Clicks stopped", "Клики остановлены", "Klicks gestoppt", "Clics arrêtés", "Clics detenidos", "Cliques parados"],
     HeroMovePointer: [
@@ -468,6 +516,14 @@ define_strings! {
         "CLICS DE LA SESSION",
         "CLICS DE LA SESIÓN",
         "CLIQUES DA SESSÃO"
+    ],
+    MetricKeyPresses: [
+        "SESSION PRESSES",
+        "НАЖАТИЙ ЗА СЕССИЮ",
+        "TASTENDRÜCKE",
+        "FRAPPES DE LA SESSION",
+        "PULSACIONES DE LA SESIÓN",
+        "PRESSÕES DA SESSÃO"
     ],
     UnitPieces: ["PCS", "ШТ", "STK", "PCS", "UDS", "UN"],
     UnitMs: ["MS", "МС", "MS", "MS", "MS", "MS"],
@@ -541,7 +597,15 @@ define_strings! {
         "Clics por segundo",
         "Cliques por segundo"
     ],
-    RowButton: ["Button", "Кнопка", "Taste", "Bouton", "Botón", "Botão"],
+    HintKeyRate: [
+        "Key presses per second",
+        "Нажатий клавиши в секунду",
+        "Tastendrücke pro Sekunde",
+        "Frappes de touche par seconde",
+        "Pulsaciones de tecla por segundo",
+        "Pulsações de tecla por segundo"
+    ],
+    RowButton: ["Button", "Кнопка", "Maustaste", "Bouton", "Botón", "Botão"],
     HintButton: [
         "Which mouse button to press",
         "Какую кнопку мыши нажимать",
@@ -817,12 +881,12 @@ define_strings! {
     TargetRandom: ["RANDOM", "СЛУЧАЙНО", "ZUFALL", "ALÉATOIRE", "ALEATORIO", "ALEATÓRIO"],
     TargetKeys: ["KEYS", "КЛАВИШИ", "TASTEN", "TOUCHES", "TECLAS", "TECLAS"],
     ModeKeysHint: [
-        "The chosen key is pressed repeatedly at the speed above.",
-        "Выбранная клавиша нажимается повторно с указанной скоростью.",
-        "Die gewählte Taste wird mit der Geschwindigkeit oben wiederholt.",
-        "La touche choisie est répétée à la vitesse indiquée.",
-        "La tecla elegida se pulsa repetidamente a la velocidad indicada.",
-        "A tecla escolhida é pressionada repetidamente na velocidade indicada."
+        "The chosen key is pressed repeatedly at the configured speed.",
+        "Выбранная клавиша нажимается повторно с заданной скоростью.",
+        "Die gewählte Taste wird mit der eingestellten Geschwindigkeit wiederholt.",
+        "La touche choisie est répétée à la vitesse définie.",
+        "La tecla elegida se pulsa repetidamente a la velocidad configurada.",
+        "A tecla escolhida é pressionada repetidamente na velocidade definida."
     ],
     RowKey: ["Key", "Клавиша", "Taste", "Touche", "Tecla", "Tecla"],
     HintKey: [
@@ -834,6 +898,14 @@ define_strings! {
         "Clique na tecla e depois pressione a tecla que deseja repetir"
     ],
     KeyRecord: ["Press a key…", "Нажмите клавишу…", "Taste drücken…", "Appuyez sur une touche…", "Pulsa una tecla…", "Pressione uma tecla…"],
+    HintKeyReadOnly: [
+        "Change the key in Advanced → Mode.",
+        "Изменить клавишу можно в расширенном режиме → «Режим».",
+        "Die Taste lässt sich im erweiterten Modus unter „Modus“ ändern.",
+        "Changez la touche en mode Avancé → Mode.",
+        "Cambia la tecla en el modo Avanzado → Modo.",
+        "Altere a tecla no modo Avançado → Modo."
+    ],
     RowModifiers: ["Modifiers", "Модификаторы", "Modifikatoren", "Modificateurs", "Modificadores", "Modificadores"],
     HintModifiers: [
         "Add Ctrl, Alt, Shift or Win to the repeated key",
@@ -843,97 +915,6 @@ define_strings! {
         "Añadir Ctrl, Alt, Shift o Win a la tecla repetida",
         "Adicionar Ctrl, Alt, Shift ou Win à tecla repetida"
     ],
-    SectionSetup: ["Setup", "Настройка", "Einrichtung", "Configuration", "Configuración", "Configuração"],
-    RowQuickSetup: ["Quick setup", "Быстрая проверка", "Schnellprüfung", "Vérification rapide", "Comprobación rápida", "Verificação rápida"],
-    HintQuickSetup: [
-        "Check input permission and test clicks.",
-        "Проверить разрешение на ввод и протестировать клики.",
-        "Eingabeberechtigung prüfen und Klicks testen.",
-        "Vérifier l'autorisation d'entrée et tester les clics.",
-        "Comprueba el permiso de entrada y prueba los clics.",
-        "Verifique a permissão de entrada e teste os cliques."
-    ],
-    WizardOpen: ["OPEN", "ОТКРЫТЬ", "ÖFFNEN", "OUVRIR", "ABRIR", "ABRIR"],
-    WizardTitle: ["Quick setup", "Быстрая проверка", "Schnellprüfung", "Vérification rapide", "Comprobación rápida", "Verificação rápida"],
-    WizardIntro: [
-        "This short check confirms that V-AutoClicker can send input on this system.",
-        "Эта короткая проверка покажет, что V-AutoClicker может отправлять ввод в этой системе.",
-        "Diese kurze Prüfung bestätigt, dass V-AutoClicker auf diesem System Eingaben senden kann.",
-        "Cette courte vérification confirme que V-AutoClicker peut envoyer des entrées sur ce système.",
-        "Esta breve comprobación confirma que V-AutoClicker puede enviar entrada en este sistema.",
-        "Esta verificação curta confirma que o V-AutoClicker pode enviar entrada neste sistema."
-    ],
-    WizardCheckInput: ["Input permission", "Разрешение на ввод", "Eingabeberechtigung", "Autorisation d'entrée", "Permiso de entrada", "Permissão de entrada"],
-    WizardCheckTargets: ["Clicks at a point", "Клики в точку", "Klicks auf einen Punkt", "Clics sur un point", "Clics en un punto", "Cliques num ponto"],
-    WizardCheckKeys: ["Key spam", "Спам клавиш", "Tasten-Spam", "Spam de touches", "Spam de teclas", "Spam de teclas"],
-    WizardAvailable: ["Available", "Доступно", "Verfügbar", "Disponible", "Disponible", "Disponível"],
-    WizardUnavailable: ["Unavailable", "Недоступно", "Nicht verfügbar", "Indisponible", "No disponible", "Indisponível"],
-    WizardInputError: [
-        "Input permission is unavailable: {}",
-        "Нет разрешения на ввод: {}",
-        "Eingabeberechtigung fehlt: {}",
-        "Autorisation d'entrée indisponible : {}",
-        "Permiso de entrada no disponible: {}",
-        "Permissão de entrada indisponível: {}"
-    ],
-    WizardRecheck: ["CHECK AGAIN", "ПРОВЕРИТЬ СНОВА", "ERNEUT PRÜFEN", "REVÉRIFIER", "COMPROBAR DE NUEVO", "VERIFICAR DE NOVO"],
-    WizardTestTitle: ["Test clicks", "Проверка кликов", "Klicks testen", "Tester les clics", "Probar clics", "Testar cliques"],
-    WizardTestIntro: [
-        "Move the pointer over the test area. After 3-2-1, the app sends {} CPS for {} seconds.",
-        "Наведите курсор на область проверки. После 3-2-1 приложение отправит {} CPS в течение {} с.",
-        "Den Zeiger über den Testbereich bewegen. Nach 3-2-1 sendet die App {} CPS für {} Sekunden.",
-        "Placez le pointeur sur la zone de test. Après 3-2-1, l'application envoie {} CPS pendant {} secondes.",
-        "Mueve el puntero a la zona de prueba. Tras 3-2-1, la app envía {} CPS durante {} segundos.",
-        "Mova o ponteiro para a área de teste. Após 3-2-1, o app envia {} CPS durante {} segundos."
-    ],
-    WizardTestPad: ["TEST AREA", "ОБЛАСТЬ ПРОВЕРКИ", "TESTBEREICH", "ZONE DE TEST", "ZONA DE PRUEBA", "ÁREA DE TESTE"],
-    WizardStartTest: ["START TEST", "НАЧАТЬ ПРОВЕРКУ", "TEST STARTEN", "DÉMARRER LE TEST", "INICIAR PRUEBA", "INICIAR TESTE"],
-    WizardTestAgain: ["TEST AGAIN", "ПОВТОРИТЬ", "ERNEUT TESTEN", "RETESTER", "PROBAR DE NUEVO", "TESTAR DE NOVO"],
-    WizardTesting: [
-        "Testing… {} clicks",
-        "Проверка… {} кликов",
-        "Test läuft… {} Klicks",
-        "Test en cours… {} clics",
-        "Probando… {} clics",
-        "Testando… {} cliques"
-    ],
-    WizardTestResult: [
-        "Actual speed: {} CPS · {} clicks",
-        "Фактическая скорость: {} CPS · {} кликов",
-        "Tatsächliche Geschwindigkeit: {} CPS · {} Klicks",
-        "Vitesse réelle : {} CPS · {} clics",
-        "Velocidad real: {} CPS · {} clics",
-        "Velocidade real: {} CPS · {} cliques"
-    ],
-    WizardTestFailed: [
-        "Test failed: {}",
-        "Проверка не удалась: {}",
-        "Test fehlgeschlagen: {}",
-        "Échec du test : {}",
-        "La prueba falló: {}",
-        "O teste falhou: {}"
-    ],
-    WizardTestPointer: [
-        "Move the pointer over the test area before the countdown ends.",
-        "Наведите курсор на область проверки до конца отсчёта.",
-        "Den Zeiger vor dem Ende des Countdowns über den Testbereich bewegen.",
-        "Placez le pointeur sur la zone de test avant la fin du compte à rebours.",
-        "Mueve el puntero a la zona de prueba antes de que termine la cuenta atrás.",
-        "Mova o ponteiro para a área de teste antes do fim da contagem."
-    ],
-    WizardDoneTitle: ["You're all set", "Всё готово", "Alles bereit", "Tout est prêt", "Todo listo", "Tudo pronto"],
-    WizardDoneText: [
-        "Choose a mode and hotkey, then press Start. You can reopen this check from the System tab.",
-        "Выберите режим и горячую клавишу, затем нажмите «Старт». Проверку можно открыть снова на вкладке «Система».",
-        "Modus und Tastenkürzel wählen und dann Start drücken. Diese Prüfung lässt sich im Tab System erneut öffnen.",
-        "Choisissez un mode et un raccourci, puis appuyez sur Démarrer. Cette vérification se rouvre dans l'onglet Système.",
-        "Elige un modo y una tecla rápida y pulsa Iniciar. Puedes reabrir esta comprobación en la pestaña Sistema.",
-        "Escolha um modo e um atalho e pressione Iniciar. Você pode reabrir esta verificação na aba Sistema."
-    ],
-    WizardBack: ["BACK", "НАЗАД", "ZURÜCK", "RETOUR", "ATRÁS", "VOLTAR"],
-    WizardNext: ["NEXT", "ДАЛЕЕ", "WEITER", "SUIVANT", "SIGUIENTE", "PRÓXIMO"],
-    WizardSkip: ["SKIP", "ПРОПУСТИТЬ", "ÜBERSPRINGEN", "PASSER", "OMITIR", "PULAR"],
-    WizardFinish: ["FINISH", "ГОТОВО", "FERTIG", "TERMINER", "TERMINAR", "CONCLUIR"],
     TargetHold: ["HOLD", "ЗАЖАТИЕ", "HALTEN", "MAINTIEN", "MANTENER", "SEGURAR"],
     PickWaiting: [
         "Click anywhere to pick a point. Esc cancels.",
@@ -1064,7 +1045,7 @@ define_strings! {
     ModeHoldHint: [
         "The selected button stays pressed until you stop.",
         "Выбранная кнопка остаётся зажатой до остановки.",
-        "Die gewählte Taste bleibt bis zum Stopp gedrückt.",
+        "Die gewählte Maustaste bleibt bis zum Stopp gedrückt.",
         "Le bouton choisi reste enfoncé jusqu'à l'arrêt.",
         "El botón elegido sigue pulsado hasta detener.",
         "O botão escolhido permanece pressionado até parar."
@@ -1174,7 +1155,7 @@ define_strings! {
     ElevationRestart: [
         "RESTART AS ADMINISTRATOR",
         "ПЕРЕЗАПУСТИТЬ ОТ АДМИНИСТРАТОРА",
-        "ALS ADMINISTRATOR NEU STARTEN",
+        "Als Administrator neu starten",
         "REDÉMARRER EN ADMINISTRATEUR",
         "REINICIAR COMO ADMINISTRADOR",
         "REINICIAR COMO ADMINISTRADOR"
@@ -1960,6 +1941,14 @@ mod tests {
         assert_eq!(title_case("КЛИКИ"), "Клики");
         assert_eq!(title_case("DÉBIT RÉEL"), "Débit réel");
         assert_eq!(title_case(""), "");
+    }
+
+    #[test]
+    fn title_case_keeps_already_mixed_case_text() {
+        assert_eq!(title_case("Neues Design"), "Neues Design");
+        assert_eq!(title_case("Als Administrator neu starten"), "Als Administrator neu starten");
+        assert_eq!(title_case("System"), "System");
+        assert_eq!(title_case("CPS-Modus"), "CPS-Modus");
     }
 
     #[test]
