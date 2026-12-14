@@ -240,6 +240,39 @@ impl ThemeChoice {
     }
 }
 
+/// Picks a theme for the optional startup shuffle. The current choice is
+/// excluded when possible so the change is visible, and the built-in themes
+/// are always part of the pool. The seed is passed in so tests can be
+/// deterministic.
+pub fn random_theme_choice(current: ThemeChoice, custom: &[CustomTheme], seed: u64) -> ThemeChoice {
+    let mut pool: Vec<ThemeChoice> = Theme::ALL
+        .iter()
+        .copied()
+        .map(ThemeChoice::Builtin)
+        .collect();
+    pool.extend(custom.iter().map(|theme| ThemeChoice::Custom(theme.id)));
+
+    let alternatives: Vec<ThemeChoice> = pool
+        .iter()
+        .copied()
+        .filter(|choice| *choice != current)
+        .collect();
+    let choices = if alternatives.is_empty() {
+        &pool
+    } else {
+        &alternatives
+    };
+    if choices.is_empty() {
+        return current;
+    }
+
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    choices[(state % choices.len() as u64) as usize]
+}
+
 /// Where a custom theme paints its backdrop.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThemeBackground {
@@ -326,9 +359,7 @@ pub struct Config {
     pub hold_hotkey: String,
     pub theme: ThemeChoice,
     pub custom_themes: Vec<CustomTheme>,
-    pub follow_system: bool,
-    pub light_theme: ThemeChoice,
-    pub dark_theme: ThemeChoice,
+    pub random_theme_on_start: bool,
     pub reduce_motion: bool,
     pub glass_opacity: u8,
     pub language: Language,
@@ -349,9 +380,7 @@ impl Default for Config {
             hold_hotkey: String::new(),
             theme: ThemeChoice::Builtin(Theme::Paper),
             custom_themes: Vec::new(),
-            follow_system: false,
-            light_theme: ThemeChoice::Builtin(Theme::Paper),
-            dark_theme: ThemeChoice::Builtin(Theme::Graphite),
+            random_theme_on_start: false,
             reduce_motion: false,
             glass_opacity: DEFAULT_GLASS_OPACITY,
             language: Language::Auto,
@@ -462,11 +491,7 @@ struct PersistedSettings {
     #[serde(default = "default_theme")]
     theme: String,
     #[serde(default)]
-    follow_system: bool,
-    #[serde(default = "default_light_theme")]
-    light_theme: String,
-    #[serde(default = "default_dark_theme")]
-    dark_theme: String,
+    random_theme_on_start: bool,
     #[serde(default)]
     reduce_motion: bool,
     #[serde(default = "default_glass_opacity")]
@@ -498,9 +523,7 @@ impl PersistedSettings {
             hotkey: config.hotkey.clone(),
             hold_hotkey: config.hold_hotkey.clone(),
             theme: config.theme.encode(),
-            follow_system: config.follow_system,
-            light_theme: config.light_theme.encode(),
-            dark_theme: config.dark_theme.encode(),
+            random_theme_on_start: config.random_theme_on_start,
             reduce_motion: config.reduce_motion,
             glass_opacity: config.glass_opacity,
             language: config.language.as_str().to_string(),
@@ -648,14 +671,6 @@ const MAX_GLASS_OPACITY: u8 = 100;
 
 fn default_theme() -> String {
     Theme::Paper.as_str().to_string()
-}
-
-fn default_light_theme() -> String {
-    Theme::Paper.as_str().to_string()
-}
-
-fn default_dark_theme() -> String {
-    Theme::Graphite.as_str().to_string()
 }
 
 fn default_glass_opacity() -> u8 {
@@ -865,18 +880,6 @@ fn parse_config(text: &str) -> Result<Loaded> {
         &mut warnings,
         Theme::Paper,
     );
-    let light_theme = parse_theme_choice(
-        &persisted.light_theme,
-        &custom_themes,
-        &mut warnings,
-        Theme::Paper,
-    );
-    let dark_theme = parse_theme_choice(
-        &persisted.dark_theme,
-        &custom_themes,
-        &mut warnings,
-        Theme::Graphite,
-    );
     let glass_opacity = persisted
         .glass_opacity
         .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
@@ -898,9 +901,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         hold_hotkey,
         theme,
         custom_themes,
-        follow_system: persisted.follow_system,
-        light_theme,
-        dark_theme,
+        random_theme_on_start: persisted.random_theme_on_start,
         reduce_motion: persisted.reduce_motion,
         glass_opacity,
         language,
@@ -1188,9 +1189,7 @@ mod tests {
             hold_hotkey: "alt+space".to_string(),
             theme: ThemeChoice::Builtin(Theme::Graphite),
             custom_themes: Vec::new(),
-            follow_system: false,
-            light_theme: ThemeChoice::Builtin(Theme::Paper),
-            dark_theme: ThemeChoice::Builtin(Theme::Graphite),
+            random_theme_on_start: true,
             reduce_motion: true,
             glass_opacity: 70,
             language: Language::De,
@@ -1222,9 +1221,7 @@ mod tests {
         assert_eq!(parsed.hotkey, "f8");
         assert_eq!(parsed.hold_hotkey, "alt+space");
         assert_eq!(parsed.theme, "graphite");
-        assert!(!parsed.follow_system);
-        assert_eq!(parsed.light_theme, "paper");
-        assert_eq!(parsed.dark_theme, "graphite");
+        assert!(parsed.random_theme_on_start);
         assert!(parsed.reduce_motion);
         assert_eq!(parsed.glass_opacity, 70);
         assert_eq!(parsed.language, "de");
@@ -1267,7 +1264,41 @@ mod tests {
         let persisted: PersistedSettings = toml::from_str(text).unwrap();
         assert!(!persisted.simple_mode);
         assert!(!persisted.always_on_top);
+        assert!(!persisted.random_theme_on_start);
         assert!(persisted.check_updates);
+    }
+
+    #[test]
+    fn startup_theme_randomizer_avoids_the_current_choice() {
+        let current = ThemeChoice::Builtin(Theme::Paper);
+        for seed in 0..64 {
+            let choice = random_theme_choice(current, &[], seed);
+            assert_ne!(choice, current);
+            assert!(matches!(choice, ThemeChoice::Builtin(_)));
+        }
+
+        let custom = vec![CustomTheme {
+            id: 7,
+            name: "Mine".to_string(),
+            base: Theme::Ocean,
+            accent: [1, 2, 3],
+            glass: false,
+            background: ThemeBackground::None,
+            fit: BackgroundFit::Cover,
+            dim: 0,
+        }];
+        let picked_custom = (0..128)
+            .map(|seed| random_theme_choice(current, &custom, seed))
+            .any(|choice| choice == ThemeChoice::Custom(7));
+        assert!(picked_custom, "the custom theme should be in the pool");
+    }
+
+    #[test]
+    fn startup_theme_randomizer_is_deterministic() {
+        let current = ThemeChoice::Builtin(Theme::Graphite);
+        let first = random_theme_choice(current, &[], 42);
+        let second = random_theme_choice(current, &[], 42);
+        assert_eq!(first, second);
     }
 
     #[test]

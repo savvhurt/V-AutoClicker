@@ -1,0 +1,49 @@
+# Maintainer: savvhurt <savvhurt@users.noreply.github.com>
+
+pkgname=v-autoclicker-bin
+pkgver=0.15.0
+pkgrel=1
+pkgdesc="Fast, minimal, lightweight autoclicker for Windows and Linux (prebuilt binary)"
+arch=('x86_64')
+url="https://github.com/savvhurt/V-AutoClicker"
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+optdepends=('systemd: udev uinput access rule')
+provides=("v-autoclicker=$pkgver")
+conflicts=('v-autoclicker')
+source=(
+  "v-autoclicker-linux-x86_64.tar.gz::$url/releases/download/v$pkgver/v-autoclicker-linux-x86_64.tar.gz"
+  "LICENSE"
+  "v-autoclicker.desktop"
+  "v-autoclicker.svg"
+  "99-v-autoclicker-uinput.rules"
+  "v-autoclicker-uinput.conf"
+)
+sha256sums=(
+  '43a73c16c07b09be261f048df55dfaa4afc429dd7f9268b838d636a4002c221b'
+  '83345c9685737e73dc2cc30de7fe405f640e9e245428a5e5ba33836f19724861'
+  '0313fb88868c0df964cb9664bdc6d0302c0fbc9ba51d3ebb01e856aeb3272f90'
+  '8d9061138035344699b451febae9b2310ee9e59c47733cbe55d1b63d4b3a6292'
+  '2bd13bc5ec86b158c26d20afb6b27ea25069fd2d63e0eaf14e7b10d24b05c788'
+  'a771c9695d7283f7771adc00b680bd27391e6ac00e9fd026f4796067ee9a87eb'
+)
+
+package() {
+  install -Dm755 "$srcdir/v-autoclicker-linux-x86_64/v-autoclicker" \
+    "$pkgdir/usr/bin/v-autoclicker"
+  install -Dm644 "$srcdir/v-autoclicker.desktop" \
+    "$pkgdir/usr/share/applications/v-autoclicker.desktop"
+  install -Dm644 "$srcdir/v-autoclicker.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/v-autoclicker.svg"
+  install -Dm644 "$srcdir/99-v-autoclicker-uinput.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/99-v-autoclicker-uinput.rules"
+  install -Dm644 "$srcdir/v-autoclicker-uinput.conf" \
+    "$pkgdir/usr/lib/modules-load.d/v-autoclicker-uinput.conf"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/v-autoclicker-linux-x86_64/FONT-LICENSE.txt" \
+    "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSE.txt"
+  install -Dm644 "$srcdir/v-autoclicker-linux-x86_64/README.md" \
+    "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/v-autoclicker-linux-x86_64/README_RU.md" \
+    "$pkgdir/usr/share/doc/$pkgname/README_RU.md"
+}

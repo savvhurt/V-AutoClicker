@@ -1,0 +1,53 @@
+# Maintainer: savvhurt <savvhurt@users.noreply.github.com>
+
+pkgname=v-autoclicker
+pkgver=0.15.0
+pkgrel=1
+pkgdesc="Fast, minimal, lightweight autoclicker for Windows and Linux"
+arch=('x86_64')
+url="https://github.com/savvhurt/V-AutoClicker"
+license=('MIT')
+depends=('gcc-libs' 'glibc')
+makedepends=('rust')
+optdepends=('systemd: udev uinput access rule')
+# Cargo applies its own thin LTO. Letting makepkg add -flto to CFLAGS breaks
+# ring's precompiled assembly when linking the GUI.
+options=('!lto')
+source=(
+  "V-AutoClicker-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+  "v-autoclicker.desktop"
+  "v-autoclicker.svg"
+  "99-v-autoclicker-uinput.rules"
+  "v-autoclicker-uinput.conf"
+)
+sha256sums=(
+  'f6558d1a9fc65e620509cc2da337d849075675033985dabf46f881b46edb95e4'
+  '0313fb88868c0df964cb9664bdc6d0302c0fbc9ba51d3ebb01e856aeb3272f90'
+  '8d9061138035344699b451febae9b2310ee9e59c47733cbe55d1b63d4b3a6292'
+  '2bd13bc5ec86b158c26d20afb6b27ea25069fd2d63e0eaf14e7b10d24b05c788'
+  'a771c9695d7283f7771adc00b680bd27391e6ac00e9fd026f4796067ee9a87eb'
+)
+
+build() {
+  cd "V-AutoClicker-$pkgver"
+  export V_AUTOCLICKER_DISTRO=1
+  cargo build --release --locked --features gui
+}
+
+package() {
+  cd "V-AutoClicker-$pkgver"
+  install -Dm755 target/release/v-autoclicker "$pkgdir/usr/bin/v-autoclicker"
+  install -Dm644 "$srcdir/v-autoclicker.desktop" \
+    "$pkgdir/usr/share/applications/v-autoclicker.desktop"
+  install -Dm644 "$srcdir/v-autoclicker.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/v-autoclicker.svg"
+  install -Dm644 "$srcdir/99-v-autoclicker-uinput.rules" \
+    "$pkgdir/usr/lib/udev/rules.d/99-v-autoclicker-uinput.rules"
+  install -Dm644 "$srcdir/v-autoclicker-uinput.conf" \
+    "$pkgdir/usr/lib/modules-load.d/v-autoclicker-uinput.conf"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 assets/fonts/LICENSE.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSE.txt"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 README_RU.md "$pkgdir/usr/share/doc/$pkgname/README_RU.md"
+}

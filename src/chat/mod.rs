@@ -21,11 +21,23 @@ use crate::i18n::Lang;
 pub enum Action {
     Apply(Change),
     ApplyMany(Vec<Change>),
+    /// A change that needs an explicit confirmation before it is applied.
+    Plan {
+        changes: Vec<Change>,
+    },
+    /// Restore the settings snapshot kept by the GUI.
+    Undo,
+    /// Dismiss a pending question or plan.
+    Cancel,
     Start,
     Stop,
     Help,
-    Unknown { suggestions: Vec<Intent> },
-    Ask { intent: Intent },
+    Unknown {
+        suggestions: Vec<Intent>,
+    },
+    Ask {
+        intent: Intent,
+    },
     None,
 }
 
@@ -55,6 +67,15 @@ impl Context {
         self.pending = None;
         self.last = None;
         self.last_intent = None;
+    }
+
+    /// Records a change after the GUI confirms and applies a plan.
+    pub fn remember(&mut self, changes: &[Change]) {
+        self.pending = None;
+        if let Some(change) = changes.last() {
+            self.last = Some(change.clone());
+            self.last_intent = Some(change.kind());
+        }
     }
 }
 
@@ -90,13 +111,30 @@ impl ChatBot {
     /// Dialogue-aware entry point. The context holds the pending question and
     /// the last applied change, so “12”, “right” or “again” work on their own.
     pub fn respond_with(&self, text: &str, lang: Lang, context: &mut Context) -> Response {
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
+        let raw = text.trim();
+        if raw.is_empty() {
             return Response {
                 intent: Intent::Unknown,
                 confidence: 1.0,
                 reply: reply::bare(lang),
                 action: Action::None,
+            };
+        }
+
+        let normalized = intent::normalize_input(raw);
+        let trimmed = normalized.trim();
+        if trimmed.is_empty() {
+            return unknown_response(lang, self, "", 0.0);
+        }
+
+        if intent::is_undo(trimmed) {
+            // The previous question or pending value is stale after an undo.
+            context.clear();
+            return Response {
+                intent: Intent::Unknown,
+                confidence: 1.0,
+                reply: String::new(),
+                action: Action::Undo,
             };
         }
 
@@ -107,7 +145,7 @@ impl ChatBot {
                 intent: Intent::Unknown,
                 confidence: 1.0,
                 reply: reply::cancelled(lang),
-                action: Action::None,
+                action: Action::Cancel,
             };
         }
 
@@ -154,6 +192,7 @@ impl ChatBot {
         } else {
             self.resolve(trimmed, lang)
         };
+        response = maybe_plan(response, lang);
 
         match &response.action {
             Action::Apply(change) => {
@@ -169,7 +208,14 @@ impl ChatBot {
                 }
             }
             Action::Ask { intent } => context.pending = Some(*intent),
-            Action::None | Action::Unknown { .. } | Action::Help | Action::Start | Action::Stop => {
+            Action::Plan { .. }
+            | Action::Undo
+            | Action::Cancel
+            | Action::None
+            | Action::Unknown { .. }
+            | Action::Help
+            | Action::Start
+            | Action::Stop => {
                 context.pending = None;
             }
         }
@@ -184,7 +230,10 @@ impl ChatBot {
 
     fn resolve(&self, text: &str, lang: Lang) -> Response {
         let slots = intent::extract(text);
-        let (predicted, predicted_confidence) = self.predict(text);
+        let ranked = self.ranked(text, 2);
+        let (predicted, predicted_confidence) =
+            ranked.first().copied().unwrap_or((Intent::Unknown, 0.0));
+        let margin = predicted_confidence - ranked.get(1).map(|(_, other)| *other).unwrap_or(0.0);
         let ruled = intent::rule_intent(text, &slots);
         let (intent, confidence, forced) = match ruled {
             Some(intent) => (intent, predicted_confidence.max(0.5), true),
@@ -200,7 +249,7 @@ impl ChatBot {
         if !forced && !intent::has_control_hint(text) {
             return unknown_response(lang, self, text, confidence);
         }
-        if !forced && confidence < 0.38 {
+        if !forced && (confidence < 0.38 || margin < 0.08) {
             return clarify_response(lang, self, text, confidence);
         }
 
@@ -312,6 +361,36 @@ fn applied_response(change: Change, lang: Lang) -> Response {
         reply: reply::applied(lang, &change),
         action: Action::Apply(change),
     }
+}
+
+/// Wraps risky or low-confidence changes into a plan that the GUI shows with
+/// Apply and Cancel buttons. Ordinary settings still apply immediately.
+fn maybe_plan(mut response: Response, lang: Lang) -> Response {
+    let changes = match &response.action {
+        Action::Apply(change) => vec![change.clone()],
+        Action::ApplyMany(changes) => changes.clone(),
+        _ => return response,
+    };
+    if !needs_confirmation(&changes, response.confidence) {
+        return response;
+    }
+    response.reply = reply::plan(lang, &changes);
+    response.action = Action::Plan { changes };
+    response
+}
+
+fn needs_confirmation(changes: &[Change], confidence: f32) -> bool {
+    confidence < 0.45
+        || changes.iter().any(|change| {
+            matches!(
+                change,
+                Change::Hotkey(_)
+                    | Change::Language(_)
+                    | Change::Profile(_)
+                    | Change::Simple(_)
+                    | Change::RandomTheme(_)
+            )
+        })
 }
 
 /// Splits a message into independent clauses. Commas only split when the next
@@ -461,6 +540,18 @@ pub fn applied(lang: Lang, change: &Change) -> String {
     reply::applied(lang, change)
 }
 
+pub fn cancelled(lang: Lang) -> String {
+    reply::cancelled(lang)
+}
+
+pub fn undo_done(lang: Lang) -> String {
+    reply::undo_done(lang)
+}
+
+pub fn nothing_to_undo(lang: Lang) -> String {
+    reply::nothing_to_undo(lang)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,9 +601,87 @@ mod tests {
         ));
 
         let response = bot.respond("hotkey ctrl+alt+c", Lang::En);
-        assert!(
-            matches!(response.action, Action::Apply(Change::Hotkey(ref key)) if key == "ctrl+alt+c")
-        );
+        assert!(matches!(
+            response.action,
+            Action::Plan { ref changes }
+                if changes == &[Change::Hotkey("ctrl+alt+c".to_string())]
+        ));
+    }
+
+    #[test]
+    fn risky_changes_are_planned_for_confirmation() {
+        let bot = trained();
+        for text in [
+            "hotkey ctrl+alt+c",
+            "language german",
+            "simple mode",
+            "random theme on startup",
+        ] {
+            let response = bot.respond(text, Lang::En);
+            assert!(
+                matches!(response.action, Action::Plan { .. }),
+                "{text} produced {:?}",
+                response.action
+            );
+            assert!(response.reply.contains(':'), "{text}: {}", response.reply);
+        }
+
+        // An ordinary numeric setting still applies without a prompt.
+        let response = bot.respond("speed 12 cps", Lang::En);
+        assert!(matches!(response.action, Action::Apply(Change::Cps(_))));
+    }
+
+    #[test]
+    fn fillers_and_small_typos_do_not_block_commands() {
+        let bot = trained();
+        let cases = [
+            (Lang::En, "uh speed 12 cps", 12.0),
+            (Lang::En, "um, speeed 18 cps", 18.0),
+            (Lang::Ru, "эээ скорость 20 cps", 20.0),
+            (Lang::De, "äh geschwindigkeit 14 cps", 14.0),
+        ];
+        for (lang, text, expected) in cases {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Cps(value)) if (value - expected).abs() < f64::EPSILON
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+
+        let response = bot.respond("themee ocean", Lang::En);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Theme(ref theme)) if theme == "ocean"
+        ));
+    }
+
+    #[test]
+    fn undo_is_explicit_and_cancel_dismisses_a_plan() {
+        let bot = trained();
+        assert!(matches!(bot.respond("undo", Lang::En).action, Action::Undo));
+        assert!(matches!(
+            bot.respond("отмени последнее", Lang::Ru).action,
+            Action::Undo
+        ));
+
+        let mut context = Context::new();
+        let response = bot.respond_with("hotkey ctrl+alt+c", Lang::En, &mut context);
+        assert!(matches!(response.action, Action::Plan { .. }));
+        let response = bot.respond_with("cancel", Lang::En, &mut context);
+        assert!(matches!(response.action, Action::Cancel));
+
+        // Undo also drops a pending dialogue so a following bare number cannot
+        // apply a value from before the undo.
+        let response = bot.respond_with("speed", Lang::En, &mut context);
+        assert!(matches!(response.action, Action::Ask { .. }));
+        assert!(context.pending.is_some());
+        let response = bot.respond_with("undo", Lang::En, &mut context);
+        assert!(matches!(response.action, Action::Undo));
+        assert!(context.pending.is_none());
     }
 
     #[test]
@@ -764,7 +933,7 @@ mod tests {
             );
 
             let response = bot.respond_with("cancel", lang, &mut context);
-            assert!(matches!(response.action, Action::None));
+            assert!(matches!(response.action, Action::Cancel));
             let response = bot.respond_with("50", lang, &mut context);
             assert!(
                 !matches!(response.action, Action::Apply(Change::Cps(_))),

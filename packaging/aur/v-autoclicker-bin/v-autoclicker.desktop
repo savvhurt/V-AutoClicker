@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=V-AutoClicker
+Comment=Fast, lightweight autoclicker
+Exec=v-autoclicker
+Icon=v-autoclicker
+Terminal=false
+Categories=Utility;
+Keywords=autoclicker;clicker;mouse;macro;
+StartupWMClass=v-autoclicker

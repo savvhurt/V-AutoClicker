@@ -30,7 +30,7 @@ pub enum Intent {
     Theme,
     Profile,
     Simple,
-    FollowSystem,
+    RandomTheme,
     Faster,
     Slower,
     Start,
@@ -58,7 +58,7 @@ impl Intent {
         Self::Theme,
         Self::Profile,
         Self::Simple,
-        Self::FollowSystem,
+        Self::RandomTheme,
         Self::Faster,
         Self::Slower,
         Self::Start,
@@ -98,7 +98,7 @@ impl Intent {
             Self::Theme => Key::RowTheme,
             Self::Profile => Key::RowProfile,
             Self::Simple => Key::ModeSimple,
-            Self::FollowSystem => Key::RowFollowSystem,
+            Self::RandomTheme => Key::RowRandomTheme,
             Self::Start => Key::NoticeStart,
             Self::Stop => Key::ChatStop,
             Self::Help => Key::ChatHelpTitle,
@@ -137,7 +137,7 @@ pub struct Slots {
     pub language: Option<&'static str>,
     pub profile: Option<String>,
     pub simple: Option<bool>,
-    pub follow: Option<bool>,
+    pub random_theme: Option<bool>,
     pub multi: Option<u8>,
 }
 
@@ -160,7 +160,7 @@ pub enum Change {
     Theme(String),
     Profile(String),
     Simple(bool),
-    FollowSystem(bool),
+    RandomTheme(bool),
     Faster,
     Slower,
 }
@@ -185,7 +185,7 @@ impl Change {
             Self::Theme(_) => Intent::Theme,
             Self::Profile(_) => Intent::Profile,
             Self::Simple(_) => Intent::Simple,
-            Self::FollowSystem(_) => Intent::FollowSystem,
+            Self::RandomTheme(_) => Intent::RandomTheme,
             Self::Faster => Intent::Faster,
             Self::Slower => Intent::Slower,
         }
@@ -205,7 +205,7 @@ pub fn extract(text: &str) -> Slots {
         language: detect_language(&lower),
         profile: detect_profile(text),
         simple: detect_simple(&lower),
-        follow: detect_follow(&lower),
+        random_theme: detect_random_theme(&lower),
         multi: detect_multi(&lower),
         ..Slots::default()
     };
@@ -222,8 +222,8 @@ pub fn extract(text: &str) -> Slots {
 pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     let lower = text.to_lowercase();
 
-    if slots.follow.is_some() {
-        return Some(Intent::FollowSystem);
+    if slots.random_theme.is_some() {
+        return Some(Intent::RandomTheme);
     }
     if slots.simple.is_some() {
         return Some(Intent::Simple);
@@ -255,7 +255,7 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     if slots.point.is_some() {
         return Some(Intent::Point);
     }
-    if slots.button.is_some() && button_word(&lower) {
+    if (slots.button.is_some() && button_word(&lower)) || button_prompt_word(&lower) {
         return Some(Intent::Button);
     }
     if slots.mode.is_some() && mode_word(&lower) {
@@ -363,8 +363,8 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
             slots.profile.clone().ok_or(Intent::Profile)?,
         )),
         Intent::Simple => Ok(Change::Simple(slots.simple.ok_or(Intent::Simple)?)),
-        Intent::FollowSystem => Ok(Change::FollowSystem(
-            slots.follow.ok_or(Intent::FollowSystem)?,
+        Intent::RandomTheme => Ok(Change::RandomTheme(
+            slots.random_theme.ok_or(Intent::RandomTheme)?,
         )),
         Intent::Faster => Ok(Change::Faster),
         Intent::Slower => Ok(Change::Slower),
@@ -1037,52 +1037,55 @@ fn detect_simple(lower: &str) -> Option<bool> {
     }
 }
 
-fn detect_follow(lower: &str) -> Option<bool> {
-    let follow = any_phrase(
+fn detect_random_theme(lower: &str) -> Option<bool> {
+    let random = any_phrase(
         lower,
         &[
-            "follow",
-            "following",
-            "следовать",
-            "следуй",
-            "folgen",
-            "suivre",
-            "seguir",
-            "segue",
+            "random",
+            "randomize",
+            "randomise",
+            "shuffle",
+            "случайн",
+            "рандом",
+            "перемешай",
+            "zufällig",
+            "zufall",
+            "aléatoire",
+            "aleatoire",
+            "aleatorio",
+            "aleatória",
+            "aleatoria",
         ],
     );
-    let system = any_phrase(
+    let theme = any_phrase(
         lower,
         &[
-            "system",
-            "systems",
-            "систем",
-            "system",
-            "système",
-            "systeme",
-            "sistema",
+            "theme", "themes", "design", "тема", "тему", "темы", "thema", "thème", "theme", "tema",
+            "temas",
         ],
     );
-    let phrase = any_phrase(
-        lower,
-        &[
-            "system theme",
-            "системная тема",
-            "системную тему",
-            "systemthema",
-            "thème système",
-            "theme systeme",
-            "tema del sistema",
-            "tema do sistema",
-        ],
-    );
-    if !(phrase || (follow && system)) {
+    if !(random && theme) {
         return None;
     }
     let negative = any_phrase(
         lower,
         &[
-            "stop", "don't", "dont", "not", "no", "nicht", "не", "ne", "pas", "não", "nao",
+            "stop",
+            "don't",
+            "dont",
+            "not",
+            "no",
+            "disable",
+            "off",
+            "nicht",
+            "kein",
+            "ne",
+            "pas",
+            "não",
+            "nao",
+            "desativar",
+            "выключи",
+            "не",
         ],
     );
     Some(!negative)
@@ -1329,6 +1332,25 @@ fn button_word(text: &str) -> bool {
             "мышк",
             "мыши",
             "мышь",
+        ],
+    )
+}
+
+/// A bare “button” should ask which button instead of letting the classifier
+/// guess. “Mouse” is intentionally excluded: it also appears in phrases such
+/// as “mouse speed”.
+fn button_prompt_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "button",
+            "maustaste",
+            "bouton",
+            "botón",
+            "boton",
+            "botão",
+            "botao",
+            "кнопк",
         ],
     )
 }
@@ -1618,7 +1640,7 @@ pub fn has_control_hint(text: &str) -> bool {
         || slots.point.is_some()
         || slots.multi.is_some()
         || slots.simple.is_some()
-        || slots.follow.is_some()
+        || slots.random_theme.is_some()
         || theme_word(&lower)
         || language_word(&lower)
         || profile_word(&lower)
@@ -1734,7 +1756,7 @@ pub fn value_for(intent: Intent, text: &str) -> Option<Change> {
                 Some(Change::Profile(name.chars().take(40).collect()))
             }
         }
-        Intent::FollowSystem => yes_no(text).map(Change::FollowSystem),
+        Intent::RandomTheme => yes_no(text).map(Change::RandomTheme),
         Intent::Point => {
             let values = point_numbers(&lower);
             if values.len() >= 2 {
@@ -1813,6 +1835,130 @@ pub fn yes_no(text: &str) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// Removes interjections and keyboard mash before classification. The tokens
+/// are kept in order so a command such as “эээ speed 20” still works.
+pub fn normalize_input(text: &str) -> String {
+    normalize_typos(&strip_fillers(text))
+}
+
+pub fn strip_fillers(text: &str) -> String {
+    let mut kept = Vec::new();
+    for raw in text.split_whitespace() {
+        let token = token_text(raw).to_lowercase();
+        if !is_filler(&token) {
+            kept.push(raw);
+        }
+    }
+    kept.join(" ")
+}
+
+fn is_filler(token: &str) -> bool {
+    if matches!(
+        token,
+        "эээ"
+            | "ээ"
+            | "ммм"
+            | "мм"
+            | "ыыы"
+            | "ну"
+            | "uh"
+            | "um"
+            | "umm"
+            | "hmm"
+            | "hm"
+            | "erm"
+            | "er"
+            | "ah"
+            | "oh"
+            | "эм"
+            | "хм"
+            | "blah"
+            | "bla"
+            | "asdf"
+            | "qwerty"
+            | "lol"
+            | "haha"
+            | "хаха"
+            | "хех"
+            | "ага"
+            | "угу"
+    ) {
+        return true;
+    }
+    let mut chars = token.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_alphabetic() && chars.clone().count() >= 2 && chars.all(|character| character == first)
+}
+
+fn normalize_typos(text: &str) -> String {
+    let mut kept = Vec::new();
+    for raw in text.split_whitespace() {
+        let token = token_text(raw).to_lowercase();
+        let replacement = match token.as_str() {
+            "themee" | "theem" | "thme" => Some("theme"),
+            "speeed" | "sped" => Some("speed"),
+            "скрост" | "скорост" | "скоростьь" => Some("скорость"),
+            "языкк" | "языки" => Some("язык"),
+            "профил" | "профильь" => Some("профиль"),
+            _ => None,
+        };
+        match replacement {
+            Some(canonical) => kept.push(replace_token(raw, canonical)),
+            None => kept.push(raw.to_string()),
+        }
+    }
+    kept.join(" ")
+}
+
+fn token_text(raw: &str) -> &str {
+    raw.trim_matches(|character: char| character.is_ascii_punctuation())
+}
+
+fn replace_token(raw: &str, canonical: &str) -> String {
+    let trimmed = raw.trim_matches(|character: char| character.is_ascii_punctuation());
+    let start = raw.find(trimmed).unwrap_or(0);
+    let prefix = &raw[..start];
+    let suffix = &raw[start + trimmed.len()..];
+    format!("{prefix}{canonical}{suffix}")
+}
+
+pub fn is_undo(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    any_phrase(
+        &lower,
+        &[
+            "undo",
+            "revert",
+            "undo last",
+            "undo the last change",
+            "restore the previous",
+            "отмени последнее",
+            "отменить последнее",
+            "верни обратно",
+            "верни",
+            "откати",
+            "откатить",
+            "rückgängig",
+            "rueckgaengig",
+            "letzte änderung rückgängig",
+            "wiederherstellen",
+            "annule la dernière",
+            "annuler la dernière",
+            "rétablis",
+            "retablis",
+            "deshacer",
+            "revierte",
+            "restaura",
+            "desfazer",
+            "desfaça",
+            "desfaca",
+            "reverter",
+        ],
+    )
 }
 
 pub fn is_cancel(text: &str) -> bool {

@@ -570,6 +570,8 @@ pub fn inset() -> Color32 {
 #[derive(Clone, Copy)]
 pub struct Preview {
     pub bg: Color32,
+    pub panel: Color32,
+    pub text: Color32,
     pub accent: Color32,
     pub dark: bool,
 }
@@ -578,6 +580,8 @@ pub fn preview(theme: Theme) -> Preview {
     let palette = palette_for(theme);
     Preview {
         bg: palette.bg,
+        panel: palette.panel,
+        text: palette.text,
         accent: palette.accent,
         dark: palette.dark,
     }
@@ -589,6 +593,8 @@ pub fn preview_custom(theme: &CustomTheme) -> Preview {
     let runtime = RuntimeTheme::resolve(theme);
     Preview {
         bg: runtime.tint.unwrap_or(runtime.palette.bg),
+        panel: runtime.palette.panel,
+        text: runtime.palette.text,
         accent: runtime.palette.accent,
         dark: runtime.palette.dark,
     }

@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon/v-autoclicker.ico");
+    println!("cargo:rerun-if-env-changed=V_AUTOCLICKER_DISTRO");
 
     // `cfg(windows)` in a build script describes the host that runs the
     // script, so inspect the actual compilation target instead. This keeps

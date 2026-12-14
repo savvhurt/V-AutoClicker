@@ -189,19 +189,26 @@ define_strings! {
         "El tema personalizado seleccionado ya no existe.",
         "O tema personalizado selecionado não existe mais."
     ],
-    RowFollowSystem: ["Follow system", "Как в системе", "System folgen", "Suivre le système", "Seguir el sistema", "Seguir o sistema"],
-    HintFollowSystem: [
-        "Switch between the light and dark theme with the system.",
-        "Переключать светлую и тёмную тему вместе с системой.",
-        "Zwischen hellem und dunklem Design mit dem System wechseln.",
-        "Basculer entre les thèmes clair et sombre avec le système.",
-        "Cambiar entre tema claro y oscuro con el sistema.",
-        "Alternar entre tema claro e escuro com o sistema."
+    RowRandomTheme: ["Random theme on startup", "Случайная тема при запуске", "Zufälliges Design beim Start", "Thème aléatoire au démarrage", "Tema aleatorio al iniciar", "Tema aleatório ao iniciar"],
+    HintRandomTheme: [
+        "Pick a different theme each time the app starts.",
+        "Выбирать другую тему при каждом запуске приложения.",
+        "Bei jedem Start ein anderes Design wählen.",
+        "Choisir un thème différent à chaque démarrage.",
+        "Elegir un tema distinto cada vez que se inicia.",
+        "Escolher um tema diferente a cada início."
     ],
-    RowLightTheme: ["Light theme", "Светлая тема", "Helles Design", "Thème clair", "Tema claro", "Tema claro"],
-    RowDarkTheme: ["Dark theme", "Тёмная тема", "Dunkles Design", "Thème sombre", "Tema oscuro", "Tema escuro"],
-    ThemeSlotLight: ["Light slot", "Светлый слот", "Heller Slot", "Emplacement clair", "Ranura clara", "Slot claro"],
-    ThemeSlotDark: ["Dark slot", "Тёмный слот", "Dunkler Slot", "Emplacement sombre", "Ranura oscura", "Slot escuro"],
+    ThemeFilterAll: ["All", "Все", "Alle", "Tous", "Todos", "Todos"],
+    ThemeFilterLight: ["Light", "Светлые", "Hell", "Clairs", "Claros", "Claros"],
+    ThemeFilterDark: ["Dark", "Тёмные", "Dunkel", "Sombres", "Oscuros", "Escuros"],
+    ThemeFilterEmpty: [
+        "No themes match this filter.",
+        "Под этот фильтр нет тем.",
+        "Keine Designs passen zu diesem Filter.",
+        "Aucun thème ne correspond à ce filtre.",
+        "Ningún tema coincide con este filtro.",
+        "Nenhum tema corresponde a este filtro."
+    ],
     RowReduceMotion: ["Reduce motion", "Меньше анимации", "Weniger Bewegung", "Réduire les animations", "Reducir movimiento", "Reduzir movimento"],
     HintReduceMotion: [
         "Turn off hover and transition animations.",
@@ -1981,6 +1988,24 @@ define_strings! {
     ChatSlower: ["Slower", "Медленнее", "Langsamer", "Plus lent", "Más lento", "Mais lento"],
     ChatHelpTitle: ["Help", "Помощь", "Hilfe", "Aide", "Ayuda", "Ajuda"],
     ChatUnknownTitle: ["Unknown", "Неизвестно", "Unbekannt", "Inconnu", "Desconocido", "Desconhecido"],
+    ChatApply: ["APPLY", "ПРИМЕНИТЬ", "ANWENDEN", "APPLIQUER", "APLICAR", "APLICAR"],
+    ChatWhy: ["WHY?", "ПОЧЕМУ?", "WARUM?", "POURQUOI ?", "¿POR QUÉ?", "POR QUÊ?"],
+    ChatWhyDetails: [
+        "Intent: {} · confidence: {}%{}",
+        "Намерение: {} · уверенность: {}%{}",
+        "Absicht: {} · Konfidenz: {} %{}",
+        "Intention : {} · confiance : {} %{}",
+        "Intención: {} · confianza: {} %{}",
+        "Intenção: {} · confiança: {} %{}"
+    ],
+    ChatWhyChanges: [
+        "\nChanges: {}",
+        "\nИзменения: {}",
+        "\nÄnderungen: {}",
+        "\nModifications : {}",
+        "\nCambios: {}",
+        "\nAlterações: {}"
+    ],
 }
 
 #[cfg(test)]

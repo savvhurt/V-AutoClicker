@@ -146,6 +146,9 @@ struct ChatMessage {
     from_user: bool,
     text: String,
     suggestions: Vec<ChatIntent>,
+    /// Parsed intent, confidence and changes, shown only when “Why?” is open.
+    details: Option<String>,
+    show_details: bool,
 }
 
 impl ChatMessage {
@@ -154,8 +157,35 @@ impl ChatMessage {
             from_user: false,
             text,
             suggestions: Vec::new(),
+            details: None,
+            show_details: false,
         }
     }
+
+    fn assistant_with_details(text: String, details: String) -> Self {
+        Self {
+            from_user: false,
+            text,
+            suggestions: Vec::new(),
+            details: Some(details),
+            show_details: false,
+        }
+    }
+}
+
+/// A settings snapshot taken before the assistant changes anything. Keeping
+/// the hotkeys, layout and theme here makes one “undo” restore what the user
+/// actually sees, not just the four numeric fields.
+#[derive(Clone)]
+struct ChatSnapshot {
+    settings: DraftSettings,
+    hotkey: String,
+    hold_hotkey: String,
+    theme: ThemeChoice,
+    random_theme_on_start: bool,
+    language: Language,
+    simple_mode: bool,
+    active_profile: ActiveProfile,
 }
 
 struct ChatUi {
@@ -166,6 +196,9 @@ struct ChatUi {
     training: Option<Receiver<Result<ChatBot, String>>>,
     error: Option<String>,
     confirm_start: bool,
+    /// A parsed change set awaiting Apply or Cancel.
+    pending_plan: Option<Vec<ChatChange>>,
+    undo: Vec<ChatSnapshot>,
     context: chat::Context,
 }
 
@@ -179,6 +212,8 @@ impl ChatUi {
             training: None,
             error: None,
             confirm_start: false,
+            pending_plan: None,
+            undo: Vec::new(),
             context: chat::Context::new(),
         }
     }
@@ -293,6 +328,24 @@ enum ThemeBgKind {
     None,
     Color,
     Image,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ThemeFilter {
+    #[default]
+    All,
+    Light,
+    Dark,
+}
+
+impl ThemeFilter {
+    fn matches(self, dark: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Light => !dark,
+            Self::Dark => dark,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -413,13 +466,10 @@ pub struct GuiApp {
     recording: Option<RecordTarget>,
     theme: ThemeChoice,
     custom_themes: Vec<CustomTheme>,
-    follow_system: bool,
-    light_theme: ThemeChoice,
-    dark_theme: ThemeChoice,
-    system_dark: Option<bool>,
+    random_theme_on_start: bool,
     reduce_motion: bool,
     glass_opacity: u8,
-    gallery_slot: Option<bool>,
+    theme_filter: ThemeFilter,
     theme_gallery: bool,
     theme_editor: Option<ThemeEditor>,
     theme_delete: Option<(u32, String)>,
@@ -502,15 +552,11 @@ impl GuiApp {
         let loaded = config::load();
         let config = loaded.config;
         let lang = config.language.resolve();
-        let system_dark = ctx.system_theme().map(|theme| theme == egui::Theme::Dark);
-        let initial_theme = if config.follow_system {
-            if system_dark.unwrap_or(false) {
-                config.dark_theme
-            } else {
-                config.light_theme
-            }
+        let saved_theme = config.theme;
+        let initial_theme = if config.random_theme_on_start {
+            config::random_theme_choice(saved_theme, &config.custom_themes, random_seed())
         } else {
-            config.theme
+            saved_theme
         };
         theme::set_reduce_motion(&ctx, config.reduce_motion);
         theme::set_glass_opacity(config.glass_opacity);
@@ -538,13 +584,10 @@ impl GuiApp {
             recording: None,
             theme: initial_theme,
             custom_themes: config.custom_themes,
-            follow_system: config.follow_system,
-            light_theme: config.light_theme,
-            dark_theme: config.dark_theme,
-            system_dark,
+            random_theme_on_start: config.random_theme_on_start,
             reduce_motion: config.reduce_motion,
             glass_opacity: config.glass_opacity,
-            gallery_slot: None,
+            theme_filter: ThemeFilter::All,
             theme_gallery: false,
             theme_editor: None,
             theme_delete: None,
@@ -620,7 +663,11 @@ impl GuiApp {
             worker_stop,
             saver: config::Saver::new(),
         };
-        app.normalize_follow_slots();
+        if initial_theme != saved_theme {
+            // Persist the shuffle so the current window and the next launch
+            // agree even if the process exits before the first config save.
+            app.save_config();
+        }
 
         #[cfg(windows)]
         {
@@ -1419,9 +1466,7 @@ impl GuiApp {
                 hold_hotkey: self.hold_hotkey.clone(),
                 theme: self.theme,
                 custom_themes: self.custom_themes.clone(),
-                follow_system: self.follow_system,
-                light_theme: self.light_theme,
-                dark_theme: self.dark_theme,
+                random_theme_on_start: self.random_theme_on_start,
                 reduce_motion: self.reduce_motion,
                 glass_opacity: self.glass_opacity,
                 language: self.language,
@@ -1487,53 +1532,7 @@ impl GuiApp {
     }
 
     fn select_gallery_theme(&mut self, ctx: &egui::Context, choice: ThemeChoice) {
-        let slot = self.gallery_slot.take().or_else(|| {
-            self.follow_system
-                .then(|| self.system_dark.unwrap_or(false))
-        });
-        let Some(dark) = slot else {
-            self.set_theme(ctx, choice);
-            return;
-        };
-        if self.theme_choice_is_dark(choice) != dark {
-            return;
-        }
-        if dark {
-            self.dark_theme = choice;
-        } else {
-            self.light_theme = choice;
-        }
-        if !self.follow_system || dark == self.system_dark.unwrap_or(false) {
-            self.set_theme(ctx, choice);
-        }
-        self.save_config();
-    }
-
-    fn sync_system_theme(&mut self, ctx: &egui::Context) {
-        let dark = ctx.system_theme().map(|theme| theme == egui::Theme::Dark);
-        if dark == self.system_dark {
-            return;
-        }
-        self.system_dark = dark;
-        if self.follow_system {
-            let choice = if dark.unwrap_or(false) {
-                self.dark_theme
-            } else {
-                self.light_theme
-            };
-            if choice != self.theme {
-                self.apply_theme(ctx, choice);
-            }
-        }
-    }
-
-    fn apply_follow_system(&mut self, ctx: &egui::Context) {
-        let choice = if self.system_dark.unwrap_or(false) {
-            self.dark_theme
-        } else {
-            self.light_theme
-        };
-        self.apply_theme(ctx, choice);
+        self.set_theme(ctx, choice);
     }
 
     fn theme_label(&self, theme: ThemeChoice) -> String {
@@ -1570,34 +1569,9 @@ impl GuiApp {
         }
     }
 
-    fn theme_choice_is_dark(&self, choice: ThemeChoice) -> bool {
-        self.theme_choice_preview(choice).dark
-    }
-
-    /// Follow-system slots only make sense when each one holds a theme of its
-    /// own kind. Older configs (and hand-edited files) may pair a dark theme
-    /// with the light slot, so reset the odd one out to the matching default.
-    fn normalize_follow_slots(&mut self) {
-        if self.theme_choice_is_dark(self.light_theme) {
-            self.light_theme = ThemeChoice::Builtin(Theme::Paper);
-        }
-        if !self.theme_choice_is_dark(self.dark_theme) {
-            self.dark_theme = ThemeChoice::Builtin(Theme::Graphite);
-        }
-    }
-
-    /// Compact replacement for the old 62 px theme card: the row label names
-    /// the slot and a single pill shows the swatch, the theme name and a
-    /// chevron. `slot` selects which follow-system side the gallery edits;
-    /// `None` edits the main theme.
-    fn draw_theme_choice_row(
-        &mut self,
-        ui: &mut Ui,
-        title: Key,
-        hint: Key,
-        choice: ThemeChoice,
-        slot: Option<bool>,
-    ) {
+    /// One-line theme selector used by the System tab. The pill carries a
+    /// small three-colour preview, the name and a light/dark badge.
+    fn draw_theme_choice_row(&mut self, ui: &mut Ui, title: Key, hint: Key, choice: ThemeChoice) {
         let label = self.theme_label(choice);
         let preview = self.theme_choice_preview(choice);
         let thumb = self.theme_choice_thumb(choice);
@@ -1609,7 +1583,6 @@ impl GuiApp {
             false
         });
         if clicked {
-            self.gallery_slot = slot;
             self.theme_gallery = true;
             self.theme_thumb_failures.clear();
             self.refresh_theme_thumbs(ui.ctx());
@@ -1856,9 +1829,7 @@ impl GuiApp {
         self.hold_hotkey.clear();
         self.theme = ThemeChoice::Builtin(Theme::Paper);
         theme::set_theme(ctx, Theme::Paper);
-        self.follow_system = false;
-        self.light_theme = ThemeChoice::Builtin(Theme::Paper);
-        self.dark_theme = ThemeChoice::Builtin(Theme::Graphite);
+        self.random_theme_on_start = false;
         self.reduce_motion = false;
         theme::set_reduce_motion(ctx, false);
         self.glass_opacity = 55;
@@ -3412,34 +3383,56 @@ impl GuiApp {
         if text.is_empty() {
             return;
         }
-        let Some(bot) = self.chat.bot.as_ref() else {
-            return;
+        let response = {
+            let Some(bot) = self.chat.bot.as_ref() else {
+                return;
+            };
+            bot.respond_with(&text, self.lang, &mut self.chat.context)
         };
-        let response = bot.respond_with(&text, self.lang, &mut self.chat.context);
+        let details = self.chat_details(&response);
 
         self.chat.input.clear();
         self.chat.history.push(ChatMessage {
             from_user: true,
             text,
             suggestions: Vec::new(),
+            details: None,
+            show_details: false,
         });
 
         let mut reply = response.reply;
         let mut suggestions = Vec::new();
         match &response.action {
             ChatAction::Apply(change) => {
+                self.record_undo();
                 if let Some(updated) = self.apply_chat_change(ctx, change) {
                     reply = updated;
                 }
+                self.chat.pending_plan = None;
                 self.chat.confirm_start = false;
             }
             ChatAction::ApplyMany(changes) => {
                 let changes = changes.clone();
+                self.record_undo();
                 for change in &changes {
                     if let Some(updated) = self.apply_chat_change(ctx, change) {
                         reply = updated;
                     }
                 }
+                self.chat.pending_plan = None;
+                self.chat.confirm_start = false;
+            }
+            ChatAction::Plan { changes } => {
+                self.chat.pending_plan = Some(changes.clone());
+                self.chat.confirm_start = false;
+            }
+            ChatAction::Undo => {
+                reply = self.undo_chat(ctx);
+                self.chat.pending_plan = None;
+                self.chat.confirm_start = false;
+            }
+            ChatAction::Cancel => {
+                self.chat.pending_plan = None;
                 self.chat.confirm_start = false;
             }
             ChatAction::Start => {
@@ -3462,11 +3455,99 @@ impl GuiApp {
             ChatAction::Help | ChatAction::Ask { .. } | ChatAction::None => {}
         }
 
-        self.chat.history.push(ChatMessage {
-            from_user: false,
-            text: reply,
-            suggestions,
+        self.chat
+            .history
+            .push(ChatMessage::assistant_with_details(reply, details));
+        let message = self
+            .chat
+            .history
+            .last_mut()
+            .expect("message was just pushed");
+        message.suggestions = suggestions;
+    }
+
+    /// Local explanation for the “Why?” button: which intent was recognised,
+    /// how sure the tiny model was, and which changes were parsed.
+    fn chat_details(&self, response: &chat::Response) -> String {
+        let changes: Vec<String> = match &response.action {
+            ChatAction::Apply(change) => vec![chat::applied(self.lang, change)],
+            ChatAction::ApplyMany(changes) | ChatAction::Plan { changes } => changes
+                .iter()
+                .map(|change| chat::applied(self.lang, change))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let changes_text = if changes.is_empty() {
+            String::new()
+        } else {
+            self.fill(Key::ChatWhyChanges, &[changes.join("; ")])
+        };
+        let intent = response.intent.label(self.lang);
+        let confidence = format!("{:.0}", response.confidence * 100.0);
+        self.fill(Key::ChatWhyDetails, &[intent, confidence, changes_text])
+    }
+
+    fn record_undo(&mut self) {
+        const MAX_UNDO: usize = 8;
+        self.chat.undo.push(ChatSnapshot {
+            settings: self.settings,
+            hotkey: self.hotkey.clone(),
+            hold_hotkey: self.hold_hotkey.clone(),
+            theme: self.theme,
+            random_theme_on_start: self.random_theme_on_start,
+            language: self.language,
+            simple_mode: self.simple_mode,
+            active_profile: self.active_profile.clone(),
         });
+        if self.chat.undo.len() > MAX_UNDO {
+            self.chat.undo.remove(0);
+        }
+    }
+
+    fn apply_chat_plan(&mut self, ctx: &egui::Context, changes: &[ChatChange]) -> String {
+        let mut updated = None;
+        for change in changes {
+            if let Some(reply) = self.apply_chat_change(ctx, change) {
+                updated = Some(reply);
+            }
+        }
+        self.chat.context.remember(changes);
+        updated.unwrap_or_else(|| match changes {
+            [change] => chat::applied(self.lang, change),
+            _ => chat::applied_many(self.lang, changes),
+        })
+    }
+
+    fn undo_chat(&mut self, ctx: &egui::Context) -> String {
+        let Some(snapshot) = self.chat.undo.pop() else {
+            return chat::nothing_to_undo(self.lang);
+        };
+
+        self.settings = snapshot.settings;
+        if self.hotkey != snapshot.hotkey {
+            self.hotkey = snapshot.hotkey;
+            let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
+        }
+        if self.hold_hotkey != snapshot.hold_hotkey {
+            self.hold_hotkey = snapshot.hold_hotkey;
+            let _ = self
+                .commands
+                .send(Command::SetHoldHotkey(self.hold_hotkey.clone()));
+        }
+        self.random_theme_on_start = snapshot.random_theme_on_start;
+        self.active_profile = snapshot.active_profile;
+        if self.language != snapshot.language {
+            self.set_language(snapshot.language);
+        }
+        if self.simple_mode != snapshot.simple_mode {
+            self.set_simple_mode(ctx, snapshot.simple_mode);
+        }
+        if self.theme != snapshot.theme {
+            self.apply_theme(ctx, snapshot.theme);
+        }
+        self.flush_settings();
+        self.save_config();
+        chat::undo_done(self.lang)
     }
 
     fn apply_chat_change(&mut self, ctx: &egui::Context, change: &ChatChange) -> Option<String> {
@@ -3547,12 +3628,8 @@ impl GuiApp {
                 self.set_simple_mode(ctx, *simple);
                 return None;
             }
-            ChatChange::FollowSystem(follow) => {
-                self.follow_system = *follow;
-                if *follow {
-                    self.normalize_follow_slots();
-                    self.apply_follow_system(ctx);
-                }
+            ChatChange::RandomTheme(enabled) => {
+                self.random_theme_on_start = *enabled;
                 self.save_config();
                 return None;
             }
@@ -3584,6 +3661,9 @@ impl GuiApp {
         let mut send = false;
         let mut clear = false;
         let mut confirm_start = false;
+        let mut plan_apply = false;
+        let mut plan_cancel = false;
+        let mut toggle_why: Option<usize> = None;
         let mut picked: Option<String> = None;
         let close_label = self.t(Key::ChatClose);
         let memory = self.t(Key::ChatMemory);
@@ -3593,6 +3673,8 @@ impl GuiApp {
         let clear_label = self.t(Key::Clear);
         let cancel_label = self.t(Key::Cancel);
         let start_label = self.t(Key::ChatConfirmStart);
+        let why_label = self.t(Key::ChatWhy);
+        let apply_label = self.t(Key::ChatApply);
         let title = self.t(Key::ChatTitle);
         // The dialog frame adds 24 px of margin on each side; keep the modal
         // inside the narrow Simple window as well as the Advanced one.
@@ -3659,7 +3741,7 @@ impl GuiApp {
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        for message in &self.chat.history {
+                        for (index, message) in self.chat.history.iter().enumerate() {
                             let (author, color) = if message.from_user {
                                 ("YOU", theme::muted())
                             } else {
@@ -3678,6 +3760,23 @@ impl GuiApp {
                                 )
                                 .wrap(),
                             );
+                            if let Some(details) = &message.details {
+                                if message.show_details {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(details)
+                                                .font(theme::sans(10.0))
+                                                .color(theme::dim()),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                if widgets::text_button(ui, why_label, theme::muted(), theme::dim())
+                                    .clicked()
+                                {
+                                    toggle_why = Some(index);
+                                }
+                            }
                             if !message.suggestions.is_empty() {
                                 ui.add_space(2.0);
                                 ui.horizontal_wrapped(|ui| {
@@ -3717,6 +3816,27 @@ impl GuiApp {
                             .clicked()
                         {
                             self.chat.confirm_start = false;
+                        }
+                    });
+                }
+
+                if self.chat.pending_plan.is_some() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if widgets::solid_button(
+                            ui,
+                            apply_label,
+                            theme::accent(),
+                            theme::on_accent(),
+                        )
+                        .clicked()
+                        {
+                            plan_apply = true;
+                        }
+                        if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
+                            .clicked()
+                        {
+                            plan_cancel = true;
                         }
                     });
                 }
@@ -3762,7 +3882,26 @@ impl GuiApp {
                 .push(ChatMessage::assistant(chat::welcome(self.lang)));
             self.chat.input.clear();
             self.chat.confirm_start = false;
+            self.chat.pending_plan = None;
+            self.chat.undo.clear();
             self.chat.context.clear();
+        }
+        if let Some(index) = toggle_why {
+            if let Some(message) = self.chat.history.get_mut(index) {
+                message.show_details = !message.show_details;
+            }
+        }
+        if plan_cancel {
+            self.chat.pending_plan = None;
+            self.chat
+                .history
+                .push(ChatMessage::assistant(chat::cancelled(self.lang)));
+        } else if plan_apply {
+            if let Some(changes) = self.chat.pending_plan.take() {
+                self.record_undo();
+                let reply = self.apply_chat_plan(ctx, &changes);
+                self.chat.history.push(ChatMessage::assistant(reply));
+            }
         }
         if let Some(text) = picked {
             self.chat.input = text;
@@ -3778,6 +3917,7 @@ impl GuiApp {
         if closed {
             self.chat.open = false;
             self.chat.confirm_start = false;
+            self.chat.pending_plan = None;
             self.chat.context.clear();
         }
     }
@@ -4299,9 +4439,7 @@ impl GuiApp {
                 Key::RowProfile,
                 Key::RowLanguage,
                 Key::RowTheme,
-                Key::RowFollowSystem,
-                Key::RowLightTheme,
-                Key::RowDarkTheme,
+                Key::RowRandomTheme,
                 Key::RowReduceMotion,
                 Key::RowGlassOpacity,
                 Key::RowAlwaysOnTop,
@@ -4345,43 +4483,21 @@ impl GuiApp {
         }
 
         self.refresh_theme_thumbs(ui.ctx());
-        self.draw_theme_choice_row(ui, Key::RowTheme, Key::HintTheme, self.theme, None);
+        self.draw_theme_choice_row(ui, Key::RowTheme, Key::HintTheme, self.theme);
 
-        let mut follow = self.follow_system;
-        let follow_changed = compact_choice_row(
+        let mut random_theme = self.random_theme_on_start;
+        let random_changed = compact_choice_row(
             ui,
-            self.t(Key::RowFollowSystem),
-            self.t(Key::HintFollowSystem),
+            self.t(Key::RowRandomTheme),
+            self.t(Key::HintRandomTheme),
             |ui| {
-                widgets::checkbox(ui, &mut follow, self.t(Key::Enabled));
-                follow != self.follow_system
+                widgets::checkbox(ui, &mut random_theme, self.t(Key::Enabled));
+                random_theme != self.random_theme_on_start
             },
         );
-        if follow_changed {
-            self.follow_system = follow;
-            if follow {
-                self.normalize_follow_slots();
-                self.apply_follow_system(ui.ctx());
-            }
+        if random_changed {
+            self.random_theme_on_start = random_theme;
             self.save_config();
-        }
-
-        if self.follow_system {
-            self.refresh_theme_thumbs(ui.ctx());
-            self.draw_theme_choice_row(
-                ui,
-                Key::RowLightTheme,
-                Key::HintFollowSystem,
-                self.light_theme,
-                Some(false),
-            );
-            self.draw_theme_choice_row(
-                ui,
-                Key::RowDarkTheme,
-                Key::HintFollowSystem,
-                self.dark_theme,
-                Some(true),
-            );
         }
 
         let mut reduce_motion = self.reduce_motion;
@@ -4669,23 +4785,17 @@ impl GuiApp {
         let mut duplicate: Option<u32> = None;
         let mut delete: Option<(u32, String)> = None;
 
-        // The follow-system slots may only hold a theme that matches the
-        // slot's polarity, so a light slot lists light themes and the dark
-        // slot lists dark ones. `None` keeps the full gallery for the main
-        // theme choice.
-        let slot = self.gallery_slot.or_else(|| {
-            self.follow_system
-                .then(|| self.system_dark.unwrap_or(false))
-        });
+        let filter = self.theme_filter;
         let builtin_themes: Vec<Theme> = Theme::ALL
             .iter()
             .copied()
-            .filter(|theme| slot.is_none_or(|dark| theme::preview(*theme).dark == dark))
+            .filter(|theme| filter.matches(theme::preview(*theme).dark))
             .collect();
-        let custom_themes: Vec<&CustomTheme> = self
+        let custom_themes: Vec<CustomTheme> = self
             .custom_themes
             .iter()
-            .filter(|theme| slot.is_none_or(|dark| theme::preview_custom(theme).dark == dark))
+            .filter(|theme| filter.matches(theme::preview_custom(theme).dark))
+            .cloned()
             .collect();
 
         let modal = egui::Modal::new(egui::Id::new("theme_gallery"))
@@ -4700,18 +4810,6 @@ impl GuiApp {
                         .color(theme::dim()),
                 );
                 ui.add_space(4.0);
-                if let Some(dark) = slot {
-                    ui.label(
-                        RichText::new(self.t(if dark {
-                            Key::ThemeSlotDark
-                        } else {
-                            Key::ThemeSlotLight
-                        }))
-                        .font(theme::mono_medium(8.0))
-                        .color(theme::accent_ink()),
-                    );
-                    ui.add_space(2.0);
-                }
                 ui.add(
                     egui::Label::new(
                         RichText::new(self.t(Key::ThemeGalleryHint))
@@ -4720,12 +4818,36 @@ impl GuiApp {
                     )
                     .wrap(),
                 );
-                ui.add_space(12.0);
+                ui.add_space(10.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (filter, key) in [
+                        (ThemeFilter::All, Key::ThemeFilterAll),
+                        (ThemeFilter::Light, Key::ThemeFilterLight),
+                        (ThemeFilter::Dark, Key::ThemeFilterDark),
+                    ] {
+                        if theme_filter_chip(ui, self.t(key), self.theme_filter == filter) {
+                            self.theme_filter = filter;
+                        }
+                    }
+                });
+                ui.add_space(10.0);
                 let max_height = modal_max_height(ui.ctx());
                 egui::ScrollArea::vertical()
                     .max_height(max_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        if builtin_themes.is_empty() && custom_themes.is_empty() {
+                            ui.add_space(18.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(self.t(Key::ThemeFilterEmpty))
+                                        .font(theme::sans(11.5))
+                                        .color(theme::muted()),
+                                );
+                            });
+                            ui.add_space(18.0);
+                            return;
+                        }
                         let gap = 6.0;
                         let columns = if width >= 500.0 {
                             4
@@ -4774,7 +4896,6 @@ impl GuiApp {
                             );
                             ui.add_space(4.0);
                             for custom in &custom_themes {
-                                let custom = *custom;
                                 let choice = ThemeChoice::Custom(custom.id);
                                 let selected = choice == self.theme;
                                 let preview = theme::preview_custom(custom);
@@ -4881,15 +5002,13 @@ impl GuiApp {
             let mut pool: Vec<ThemeChoice> = Theme::ALL
                 .iter()
                 .copied()
-                .filter(|theme| slot.is_none_or(|dark| theme::preview(*theme).dark == dark))
+                .filter(|theme| self.theme_filter.matches(theme::preview(*theme).dark))
                 .map(ThemeChoice::Builtin)
                 .collect();
             pool.extend(
                 self.custom_themes
                     .iter()
-                    .filter(|theme| {
-                        slot.is_none_or(|dark| theme::preview_custom(theme).dark == dark)
-                    })
+                    .filter(|theme| self.theme_filter.matches(theme::preview_custom(theme).dark))
                     .map(|theme| ThemeChoice::Custom(theme.id)),
             );
             let alternatives: Vec<ThemeChoice> = pool
@@ -4903,11 +5022,7 @@ impl GuiApp {
                 alternatives
             };
             if !choices.is_empty() {
-                let seed = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|duration| duration.subsec_nanos() as usize)
-                    .unwrap_or(0);
-                let choice = choices[seed % choices.len()];
+                let choice = choices[(random_seed() % choices.len() as u64) as usize];
                 self.select_gallery_theme(ctx, choice);
             }
             close = true;
@@ -4959,7 +5074,6 @@ impl GuiApp {
         }
         if close {
             self.theme_gallery = false;
-            self.gallery_slot = None;
         }
     }
 
@@ -5458,9 +5572,6 @@ impl GuiApp {
             self.custom_themes.retain(|theme| theme.id != id);
             self.theme_thumbs.remove(&id);
             self.theme_thumb_failures.remove(&id);
-            // Follow-system slots must not keep pointing at the deleted id.
-            self.light_theme = reset_theme_choice(self.light_theme, id, Theme::Paper);
-            self.dark_theme = reset_theme_choice(self.dark_theme, id, Theme::Graphite);
             if self.theme == ThemeChoice::Custom(id) {
                 self.apply_theme(ctx, ThemeChoice::Builtin(Theme::Paper));
             }
@@ -6040,7 +6151,6 @@ impl egui_software_backend::App for GuiApp {
         }
 
         self.apply_auto_scale(ui.ctx());
-        self.sync_system_theme(ui.ctx());
         #[cfg(windows)]
         self.sync_tray(ui.ctx());
         #[cfg(windows)]
@@ -6260,14 +6370,6 @@ fn remove_unused_background(themes: &[CustomTheme], path: &Path) {
         if path.starts_with(&directory) {
             let _ = fs::remove_file(path);
         }
-    }
-}
-
-fn reset_theme_choice(choice: ThemeChoice, deleted: u32, fallback: Theme) -> ThemeChoice {
-    if choice == ThemeChoice::Custom(deleted) {
-        ThemeChoice::Builtin(fallback)
-    } else {
-        choice
     }
 }
 
@@ -6678,19 +6780,36 @@ fn paint_theme_swatch(
     if let Some(thumb) = thumb {
         paint_cover(&clipped, rect, &thumb.texture, thumb.size);
     } else {
+        let margin = (rect.width().min(rect.height()) * 0.14).clamp(2.0, 6.0);
+        let bar_height = (rect.height() * 0.17).clamp(2.0, 7.0);
         let panel = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 5.0, rect.top() + 5.0),
-            egui::pos2(rect.right() - 5.0, rect.top() + 13.0),
+            egui::pos2(rect.left() + margin, rect.top() + margin),
+            egui::pos2(rect.right() - margin, rect.top() + margin + bar_height),
         );
-        let fill = if preview.dark {
-            theme::alpha(Color32::WHITE, 28)
-        } else {
-            theme::alpha(Color32::BLACK, 18)
-        };
-        clipped.rect_filled(panel, egui::CornerRadius::same(3), fill);
+        clipped.rect_filled(panel, egui::CornerRadius::same(2), preview.panel);
+        let line_top = panel.bottom() + margin.max(2.0);
+        let mut line = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + margin * 1.5, line_top),
+            egui::pos2(rect.right() - margin * 2.0, line_top + 1.5),
+        );
+        clipped.rect_filled(
+            line,
+            egui::CornerRadius::same(1),
+            theme::alpha(preview.text, 150),
+        );
+        line = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + margin * 1.5, line_top + 3.5),
+            egui::pos2(rect.right() - margin * 3.0, line_top + 5.0),
+        );
+        clipped.rect_filled(
+            line,
+            egui::CornerRadius::same(1),
+            theme::alpha(preview.text, 80),
+        );
+        let dot = (rect.height() * 0.16).clamp(2.0, 5.0);
         clipped.circle_filled(
-            egui::pos2(rect.right() - 11.0, rect.bottom() - 11.0),
-            5.0,
+            egui::pos2(rect.right() - margin - dot, rect.bottom() - margin - dot),
+            dot,
             preview.accent,
         );
     }
@@ -6702,9 +6821,58 @@ fn paint_theme_swatch(
     );
 }
 
-/// One-line theme selector: a swatch, the name and a chevron inside a field
-/// sized like the other compact rows. Long custom names are elided instead of
-/// widening the row.
+/// One of the All / Light / Dark filter chips above the theme gallery.
+fn theme_filter_chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
+    let color = if selected {
+        theme::on_accent()
+    } else {
+        theme::muted()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), theme::sans_medium(10.0), color);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(galley.size().x + 20.0, 24.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(
+        rect,
+        egui::CornerRadius::same(12),
+        if selected {
+            theme::accent()
+        } else if response.hovered() {
+            theme::alpha(theme::accent(), 12)
+        } else {
+            theme::field()
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(12),
+        egui::Stroke::new(
+            1.0_f32,
+            if selected {
+                theme::accent()
+            } else {
+                theme::line_soft()
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        egui::pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        color,
+    );
+    response.clicked()
+}
+
+/// One-line theme selector: a swatch, the name, a light/dark badge and a
+/// chevron inside a field sized like the other compact rows. Long custom names
+/// are elided instead of widening the row.
 fn theme_choice_pill(
     ui: &mut Ui,
     name: &str,
@@ -6751,8 +6919,25 @@ fn theme_choice_pill(
     painter.line_segment([tip + egui::vec2(-3.0, -3.5), tip], stroke);
     painter.line_segment([tip, tip + egui::vec2(-3.0, 3.5)], stroke);
 
+    let badge = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 35.0, rect.center().y),
+        Vec2::new(17.0, 15.0),
+    );
+    painter.rect_filled(
+        badge,
+        egui::CornerRadius::same(4),
+        theme::alpha(theme::line_soft(), 170),
+    );
+    painter.text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        if preview.dark { "D" } else { "L" },
+        theme::mono(7.0),
+        theme::muted(),
+    );
+
     let text_left = swatch.right() + 8.0;
-    let text_width = (rect.right() - 20.0 - text_left).max(0.0);
+    let text_width = (badge.left() - 6.0 - text_left).max(0.0);
     let budget = ((text_width / 7.2).round() as usize).max(3);
     let name_galley =
         painter.layout_no_wrap(elide(name, budget), theme::sans_medium(11.5), theme::text());
@@ -6857,7 +7042,20 @@ fn import_theme_background(id: u32, source: &Path) -> Result<PathBuf, String> {
     Ok(destination)
 }
 
+fn random_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
 fn update_supported() -> bool {
+    if option_env!("V_AUTOCLICKER_DISTRO").is_some() {
+        return false;
+    }
+    if std::env::current_exe().is_ok_and(|path| path.starts_with("/usr/")) {
+        return false;
+    }
     crate::update::asset_name_for(std::env::consts::OS, std::env::consts::ARCH).is_some()
 }
 
@@ -7061,21 +7259,5 @@ mod tests {
         assert_eq!(elide("Night", 8), "Night");
         assert_eq!(elide("Long theme name", 6), "Long …");
         assert_eq!(elide("", 4), "");
-    }
-
-    #[test]
-    fn deleting_a_theme_resets_only_its_own_slots() {
-        assert_eq!(
-            reset_theme_choice(ThemeChoice::Custom(3), 3, Theme::Paper),
-            ThemeChoice::Builtin(Theme::Paper)
-        );
-        assert_eq!(
-            reset_theme_choice(ThemeChoice::Custom(4), 3, Theme::Paper),
-            ThemeChoice::Custom(4)
-        );
-        assert_eq!(
-            reset_theme_choice(ThemeChoice::Builtin(Theme::Ocean), 3, Theme::Paper),
-            ThemeChoice::Builtin(Theme::Ocean)
-        );
     }
 }

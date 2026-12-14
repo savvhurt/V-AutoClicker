@@ -49,10 +49,13 @@ Native input, six click modes, fifteen themes, one small binary.
   (Advanced mode), then describe a setting such as "speed 12 cps" or
   "theme ocean" in the chat. A tiny sequence network trained locally on this
   device maps the request to the normal controls; it works in all six
-  languages, accepts several changes in one message ("speed 20 and theme
-  ocean") and remembers the previous question and setting for short answers
-  ("speed", then "12"). It needs no network and keeps its weights only in
-  memory.
+  languages, ignores filler words and small typos, accepts several changes in
+  one message ("speed 20 and theme ocean") and remembers the previous question
+  and setting for short answers ("speed", then "12"). Risky changes such as
+  hotkeys, language, layout switches and profiles ask for confirmation first;
+  **Why?** shows the intent, confidence and parsed changes, and typing "undo"
+  in the chat restores the previous state. It needs no network and keeps its
+  weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
@@ -99,6 +102,21 @@ Make sure `~/.local/bin` is in `PATH`, then run:
 ```bash
 v-autoclicker
 ```
+
+### AUR
+
+Arch and CachyOS users can install from the AUR:
+
+```bash
+yay -S v-autoclicker-bin   # prebuilt release binary
+# or
+yay -S v-autoclicker       # built from the release source tag
+```
+
+Both packages install the executable as `/usr/bin/v-autoclicker`, a desktop
+entry, the scalable icon, the `uinput` udev rule and a modules-load entry. Keep
+system installs updated with your AUR helper rather than replacing the packaged
+binary through the in-app updater.
 
 ### Allow access to `/dev/uinput`
 
@@ -298,6 +316,10 @@ never changes how the window looks or how the shortcut works.
 - **Import…** adds a profile from a file. A duplicate name gets a ` (2)` suffix.
 - The line under the selector shows the current summary and a `modified` badge
   when the settings no longer match the selected profile.
+
+The **System** tab also has **Random theme on startup**, which picks a different
+theme from the built-in and custom themes each time the app starts. The theme
+gallery has **All / Light / Dark** filters to narrow the cards.
 
 Profiles are stored inside `gui.toml`. An exported file is portable and looks
 like this:

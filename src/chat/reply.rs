@@ -243,24 +243,24 @@ pub fn applied(lang: Lang, change: &Change) -> String {
             "Interface avançada ativada.",
         )
         .to_string(),
-        Change::FollowSystem(true) => pick(
+        Change::RandomTheme(true) => pick(
             lang,
-            "The theme now follows the system.",
-            "Тема теперь следует за системой.",
-            "Das Design folgt jetzt dem System.",
-            "Le thème suit maintenant le système.",
-            "El tema ahora sigue al sistema.",
-            "O tema agora segue o sistema.",
+            "A random theme will be picked on startup.",
+            "При запуске будет выбираться случайная тема.",
+            "Beim Start wird ein zufälliges Design gewählt.",
+            "Un thème aléatoire sera choisi au démarrage.",
+            "Se elegirá un tema aleatorio al iniciar.",
+            "Um tema aleatório será escolhido ao iniciar.",
         )
         .to_string(),
-        Change::FollowSystem(false) => pick(
+        Change::RandomTheme(false) => pick(
             lang,
-            "System theme following disabled.",
-            "Следование системной теме выключено.",
-            "Systemthema-Folgen deaktiviert.",
-            "Suivi du thème système désactivé.",
-            "Seguimiento del tema del sistema desactivado.",
-            "Seguir o tema do sistema desativado.",
+            "Random theme on startup disabled.",
+            "Случайная тема при запуске выключена.",
+            "Zufälliges Design beim Start deaktiviert.",
+            "Thème aléatoire au démarrage désactivé.",
+            "Tema aleatorio al iniciar desactivado.",
+            "Tema aleatório ao iniciar desativado.",
         )
         .to_string(),
         Change::Faster => pick(
@@ -441,14 +441,14 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
             "¿Interfaz simple o avanzada?",
             "Interface simples ou avançada?",
         ),
-        Intent::FollowSystem => pick(
+        Intent::RandomTheme => pick(
             lang,
-            "Should the theme follow the system?",
-            "Должна ли тема следовать за системой?",
-            "Soll das Design dem System folgen?",
-            "Le thème doit-il suivre le système ?",
-            "¿El tema debe seguir al sistema?",
-            "O tema deve seguir o sistema?",
+            "Should a random theme be picked on startup?",
+            "Выбирать случайную тему при запуске?",
+            "Soll beim Start ein zufälliges Design gewählt werden?",
+            "Faut-il choisir un thème aléatoire au démarrage ?",
+            "¿Elegir un tema aleatorio al iniciar?",
+            "Escolher um tema aleatório ao iniciar?",
         ),
         Intent::Faster
         | Intent::Slower
@@ -499,6 +499,52 @@ pub fn applied_many(lang: Lang, changes: &[Change]) -> String {
         ),
         &[changes.len().to_string(), details],
     )
+}
+
+pub fn plan(lang: Lang, changes: &[Change]) -> String {
+    let details = changes
+        .iter()
+        .map(|change| format!("• {}", applied(lang, change)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fill(
+        pick(
+            lang,
+            "Ready to apply:\n{}",
+            "Готово к применению:\n{}",
+            "Bereit zum Anwenden:\n{}",
+            "Prêt à appliquer :\n{}",
+            "Listo para aplicar:\n{}",
+            "Pronto para aplicar:\n{}",
+        ),
+        &[details],
+    )
+}
+
+pub fn undo_done(lang: Lang) -> String {
+    pick(
+        lang,
+        "Undone. Restored the previous settings.",
+        "Отменено. Предыдущие настройки восстановлены.",
+        "Rückgängig gemacht. Die vorherigen Einstellungen wurden wiederhergestellt.",
+        "Annulé. Les réglages précédents ont été rétablis.",
+        "Deshecho. Se restauraron los ajustes anteriores.",
+        "Desfeito. As configurações anteriores foram restauradas.",
+    )
+    .to_string()
+}
+
+pub fn nothing_to_undo(lang: Lang) -> String {
+    pick(
+        lang,
+        "Nothing to undo.",
+        "Нечего отменять.",
+        "Nichts zum Rückgängigmachen.",
+        "Rien à annuler.",
+        "Nada que deshacer.",
+        "Nada para desfazer.",
+    )
+    .to_string()
 }
 
 pub fn bare(lang: Lang) -> String {

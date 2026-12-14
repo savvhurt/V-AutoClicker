@@ -1,0 +1,26 @@
+pkgbase = v-autoclicker-bin
+	pkgdesc = Fast, minimal, lightweight autoclicker for Windows and Linux (prebuilt binary)
+	pkgver = 0.15.0
+	pkgrel = 1
+	url = https://github.com/savvhurt/V-AutoClicker
+	arch = x86_64
+	license = MIT
+	depends = gcc-libs
+	depends = glibc
+	optdepends = systemd: udev uinput access rule
+	provides = v-autoclicker=0.15.0
+	conflicts = v-autoclicker
+	source = v-autoclicker-linux-x86_64.tar.gz::https://github.com/savvhurt/V-AutoClicker/releases/download/v0.15.0/v-autoclicker-linux-x86_64.tar.gz
+	source = LICENSE
+	source = v-autoclicker.desktop
+	source = v-autoclicker.svg
+	source = 99-v-autoclicker-uinput.rules
+	source = v-autoclicker-uinput.conf
+	sha256sums = 43a73c16c07b09be261f048df55dfaa4afc429dd7f9268b838d636a4002c221b
+	sha256sums = 83345c9685737e73dc2cc30de7fe405f640e9e245428a5e5ba33836f19724861
+	sha256sums = 0313fb88868c0df964cb9664bdc6d0302c0fbc9ba51d3ebb01e856aeb3272f90
+	sha256sums = 8d9061138035344699b451febae9b2310ee9e59c47733cbe55d1b63d4b3a6292
+	sha256sums = 2bd13bc5ec86b158c26d20afb6b27ea25069fd2d63e0eaf14e7b10d24b05c788
+	sha256sums = a771c9695d7283f7771adc00b680bd27391e6ac00e9fd026f4796067ee9a87eb
+
+pkgname = v-autoclicker-bin
