@@ -18,6 +18,9 @@ use super::profiles::{self, ActiveProfile, Preset, Profile};
 use super::worker::{Command, Event, Worker};
 use super::{theme, widgets};
 
+use crate::chat::{
+    self, Action as ChatAction, Change as ChatChange, ChatBot, Intent as ChatIntent,
+};
 use crate::i18n::{self, Key, Lang, Language};
 use crate::state::{
     Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_LIMIT, MAX_POINT_INTERVAL_MS, MAX_POINTS,
@@ -137,6 +140,46 @@ enum ProfileDialog {
     SaveAs { name: String },
     Export { path: String },
     Import { path: String },
+}
+
+struct ChatMessage {
+    from_user: bool,
+    text: String,
+    suggestions: Vec<ChatIntent>,
+}
+
+impl ChatMessage {
+    fn assistant(text: String) -> Self {
+        Self {
+            from_user: false,
+            text,
+            suggestions: Vec::new(),
+        }
+    }
+}
+
+struct ChatUi {
+    open: bool,
+    input: String,
+    history: Vec<ChatMessage>,
+    bot: Option<ChatBot>,
+    training: Option<Receiver<Result<ChatBot, String>>>,
+    error: Option<String>,
+    confirm_start: bool,
+}
+
+impl ChatUi {
+    fn new() -> Self {
+        Self {
+            open: false,
+            input: String::new(),
+            history: Vec::new(),
+            bot: None,
+            training: None,
+            error: None,
+            confirm_start: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -388,6 +431,8 @@ pub struct GuiApp {
     always_on_top: bool,
     minimize_to_tray: bool,
     check_updates: bool,
+    chat_experimental: bool,
+    chat: ChatUi,
     update: UpdateState,
     update_events: Receiver<UpdateEvent>,
     update_sender: Sender<UpdateEvent>,
@@ -513,6 +558,8 @@ impl GuiApp {
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
+            chat_experimental: config.chat_experimental,
+            chat: ChatUi::new(),
             update: UpdateState::Idle,
             update_events,
             update_sender,
@@ -1380,6 +1427,7 @@ impl GuiApp {
                 always_on_top: self.always_on_top,
                 minimize_to_tray: self.minimize_to_tray,
                 check_updates: self.check_updates,
+                chat_experimental: self.chat_experimental,
                 profiles: self.profiles.clone(),
                 active_profile: self.active_profile.clone(),
             })
@@ -1610,6 +1658,10 @@ impl GuiApp {
 
         self.simple_mode = simple;
         self.save_config();
+        if simple {
+            self.chat.open = false;
+            self.chat.confirm_start = false;
+        }
 
         let scale = ctx.zoom_factor();
         let size = window_size(simple);
@@ -2022,14 +2074,20 @@ impl GuiApp {
     fn draw_header(&mut self, ui: &mut Ui, advanced: bool) {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
+        let mut open_chat = false;
 
         // One card holds the report, the power button and the layout switch.
         theme::card_show(ui, |ui| {
             ui.set_width(ui.available_width());
 
             let pinned = always_on_top_supported();
-            let controls_width =
-                widgets::LAYOUT_TOGGLE_WIDTH + if pinned { 6.0 + 28.0 } else { 0.0 };
+            let controls_width = widgets::LAYOUT_TOGGLE_WIDTH
+                + if pinned { 6.0 + 28.0 } else { 0.0 }
+                + if self.chat_experimental && advanced {
+                    6.0 + widgets::ICON_BUTTON_SIZE
+                } else {
+                    0.0
+                };
             let controls_rect = egui::Rect::from_min_size(
                 egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
                 Vec2::new(controls_width, 30.0),
@@ -2067,6 +2125,19 @@ impl GuiApp {
                     toggle_pin = true;
                 }
             }
+            if self.chat_experimental && advanced {
+                controls.add_space(4.0);
+                if widgets::icon_button(
+                    &mut controls,
+                    widgets::Icon::Chat,
+                    self.t(Key::ChatOpen),
+                    false,
+                )
+                .clicked()
+                {
+                    open_chat = true;
+                }
+            }
         });
 
         if toggle_mode {
@@ -2076,6 +2147,9 @@ impl GuiApp {
         if toggle_pin {
             let enabled = !self.always_on_top;
             self.set_always_on_top(ui.ctx(), enabled);
+        }
+        if open_chat {
+            self.open_chat(ui.ctx());
         }
     }
 
@@ -3273,6 +3347,428 @@ impl GuiApp {
         self.notice = Some(self.fill(Key::ProfileApplied, &[label]));
     }
 
+    fn open_chat(&mut self, ctx: &egui::Context) {
+        if !self.chat_experimental {
+            return;
+        }
+        self.chat.open = true;
+        self.chat.error = None;
+        if self.chat.history.is_empty() {
+            self.chat
+                .history
+                .push(ChatMessage::assistant(chat::welcome(self.lang)));
+        }
+        self.start_chat_training(ctx);
+    }
+
+    fn start_chat_training(&mut self, ctx: &egui::Context) {
+        if self.chat.bot.is_some() || self.chat.training.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let repaint = ctx.clone();
+        let spawned = thread::Builder::new()
+            .name("v-autoclicker-chat-train".to_string())
+            .spawn(move || {
+                let result = std::panic::catch_unwind(ChatBot::train)
+                    .map_err(|_| "the training thread panicked".to_string());
+                let _ = sender.send(result);
+                repaint.request_repaint();
+            });
+        match spawned {
+            Ok(_) => self.chat.training = Some(receiver),
+            Err(error) => self.chat.error = Some(format!("{error}")),
+        }
+    }
+
+    fn poll_chat_training(&mut self, ctx: &egui::Context) {
+        let Some(result) = self.chat.training.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        match result {
+            Ok(Ok(bot)) => {
+                self.chat.bot = Some(bot);
+                self.chat.training = None;
+                self.chat.error = None;
+            }
+            Ok(Err(error)) => {
+                self.chat.training = None;
+                self.chat.error = Some(error);
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.chat.training = None;
+                self.chat.error = Some("the training thread stopped".to_string());
+            }
+        }
+    }
+
+    fn send_chat(&mut self, ctx: &egui::Context) {
+        let text = self.chat.input.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(bot) = self.chat.bot.as_ref() else {
+            return;
+        };
+        let response = bot.respond(&text, self.lang);
+
+        self.chat.input.clear();
+        self.chat.history.push(ChatMessage {
+            from_user: true,
+            text,
+            suggestions: Vec::new(),
+        });
+
+        let mut reply = response.reply;
+        let mut suggestions = Vec::new();
+        match &response.action {
+            ChatAction::Apply(change) => {
+                if let Some(updated) = self.apply_chat_change(ctx, change) {
+                    reply = updated;
+                }
+                self.chat.confirm_start = false;
+            }
+            ChatAction::Start => {
+                self.chat.confirm_start = true;
+            }
+            ChatAction::Stop => {
+                let running = self.enabled
+                    || self.starting
+                    || self.start_guard.is_some()
+                    || self.pending_toggle.is_some_and(|(start, _)| !start);
+                if running {
+                    self.request_toggle(false);
+                } else {
+                    reply = chat::not_running(self.lang);
+                }
+            }
+            ChatAction::Unknown {
+                suggestions: ranked,
+            } => suggestions = ranked.clone(),
+            ChatAction::Help | ChatAction::Ask { .. } | ChatAction::None => {}
+        }
+
+        self.chat.history.push(ChatMessage {
+            from_user: false,
+            text: reply,
+            suggestions,
+        });
+    }
+
+    fn apply_chat_change(&mut self, ctx: &egui::Context, change: &ChatChange) -> Option<String> {
+        match change {
+            ChatChange::Cps(value) => self.settings.cps = value.clamp(1.0, 1000.0).round(),
+            ChatChange::HoldMs(value) => self.settings.hold_ms = value.clamp(1.0, 5000.0).round(),
+            ChatChange::Jitter(value) => self.settings.jitter_pct = value.clamp(0.0, 100.0).round(),
+            ChatChange::DelayMs(value) => {
+                self.settings.delay_ms = value.clamp(0.0, MAX_DELAY_MS).round()
+            }
+            ChatChange::Limit(value) => self.settings.limit = (*value).min(MAX_LIMIT),
+            ChatChange::PointInterval(value) => self.settings.point_interval_ms = f64::from(*value),
+            ChatChange::RandomInterval(value) => {
+                self.settings.random_interval_ms = f64::from(*value)
+            }
+            ChatChange::Button(button) => self.settings.button = *button,
+            ChatChange::Mode(mode) => self.settings.mode = *mode,
+            ChatChange::Point(point) => {
+                self.settings.target = Some(*point);
+                self.settings.mode = ClickMode::Point;
+            }
+            ChatChange::Key(key) => {
+                self.settings.key = *key;
+                self.settings.mode = ClickMode::Keys;
+            }
+            ChatChange::MultiClick(value) => self.settings.multi_click = (*value).clamp(1, 3),
+            ChatChange::Faster => {
+                self.settings.cps = (self.settings.cps * 1.25).clamp(1.0, 1000.0).round()
+            }
+            ChatChange::Slower => {
+                self.settings.cps = (self.settings.cps * 0.8).clamp(1.0, 1000.0).round()
+            }
+            ChatChange::Hotkey(text) => {
+                match crate::hotkey::Hotkey::parse(text) {
+                    Ok(hotkey) => {
+                        self.hotkey = hotkey.to_string();
+                        let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
+                        self.save_config();
+                    }
+                    Err(error) => return Some(format!("{error:#}")),
+                }
+                return None;
+            }
+            ChatChange::Language(code) => {
+                if let Some(language) = Language::parse(code) {
+                    self.set_language(language);
+                    // Build the confirmation after switching so it appears in
+                    // the newly selected interface language.
+                    return Some(chat::applied(self.lang, change));
+                }
+                return None;
+            }
+            ChatChange::Theme(id) => {
+                if let Some(theme) = Theme::parse(id) {
+                    self.set_theme(ctx, ThemeChoice::Builtin(theme));
+                } else {
+                    return Some(self.t(Key::ThemeMissing).to_string());
+                }
+                return None;
+            }
+            ChatChange::Profile(name) => {
+                if let Some(profile) = self
+                    .profiles
+                    .iter()
+                    .find(|profile| profile.name.eq_ignore_ascii_case(name))
+                    .map(|profile| profile.name.clone())
+                {
+                    self.select_profile(ActiveProfile::User(profile));
+                    return None;
+                }
+                if let Some(preset) = Preset::parse(name) {
+                    self.select_profile(ActiveProfile::Preset(preset));
+                    return None;
+                }
+                return Some(chat::profile_missing(self.lang, name));
+            }
+            ChatChange::Simple(simple) => {
+                self.set_simple_mode(ctx, *simple);
+                return None;
+            }
+            ChatChange::FollowSystem(follow) => {
+                self.follow_system = *follow;
+                if *follow {
+                    self.normalize_follow_slots();
+                    self.apply_follow_system(ctx);
+                }
+                self.save_config();
+                return None;
+            }
+        }
+
+        if let Err(error) = self.settings.to_settings() {
+            return Some(error);
+        }
+        self.flush_settings();
+        if matches!(change, ChatChange::Faster | ChatChange::Slower) {
+            return Some(chat::applied(
+                self.lang,
+                &ChatChange::Cps(self.settings.cps),
+            ));
+        }
+        None
+    }
+
+    fn draw_chat(&mut self, ctx: &egui::Context) {
+        if !self.chat.open {
+            return;
+        }
+        if !self.chat_experimental {
+            self.chat.open = false;
+            return;
+        }
+
+        let mut closed = false;
+        let mut send = false;
+        let mut clear = false;
+        let mut confirm_start = false;
+        let mut picked: Option<String> = None;
+        let close_label = self.t(Key::ChatClose);
+        let memory = self.t(Key::ChatMemory);
+        let training = self.t(Key::ChatTraining);
+        let placeholder = self.t(Key::ChatPlaceholder);
+        let send_label = self.t(Key::ChatSend);
+        let clear_label = self.t(Key::Clear);
+        let cancel_label = self.t(Key::Cancel);
+        let start_label = self.t(Key::ChatConfirmStart);
+        let title = self.t(Key::ChatTitle);
+        // The dialog frame adds 24 px of margin on each side; keep the modal
+        // inside the narrow Simple window as well as the Advanced one.
+        let width = (ctx.content_rect().width() - 64.0).clamp(280.0, 392.0);
+
+        let modal = egui::Modal::new(egui::Id::new("chat_assistant"))
+            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(theme::dialog())
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(title)
+                            .font(theme::mono_medium(9.0))
+                            .color(theme::dim()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::text_button(ui, close_label, theme::muted(), theme::text())
+                            .clicked()
+                        {
+                            closed = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(memory)
+                        .font(theme::sans(10.0))
+                        .color(theme::dim()),
+                );
+                ui.add_space(10.0);
+
+                if self.chat.training.is_some() {
+                    ui.add_space(28.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(training)
+                                .font(theme::sans_medium(13.0))
+                                .color(theme::text()),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(memory)
+                                .font(theme::sans(10.0))
+                                .color(theme::dim()),
+                        );
+                    });
+                    ui.add_space(28.0);
+                    return;
+                }
+
+                if let Some(error) = &self.chat.error {
+                    ui.label(
+                        RichText::new(self.fill(Key::ChatError, std::slice::from_ref(error)))
+                            .font(theme::sans(10.5))
+                            .color(theme::danger()),
+                    );
+                    ui.add_space(8.0);
+                }
+
+                egui::ScrollArea::vertical()
+                    .id_salt("chat_history")
+                    .max_height(260.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for message in &self.chat.history {
+                            let (author, color) = if message.from_user {
+                                ("YOU", theme::muted())
+                            } else {
+                                ("AI", theme::accent())
+                            };
+                            ui.label(
+                                RichText::new(author)
+                                    .font(theme::mono_medium(8.0))
+                                    .color(color),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&message.text)
+                                        .font(theme::sans(12.0))
+                                        .color(theme::text()),
+                                )
+                                .wrap(),
+                            );
+                            if !message.suggestions.is_empty() {
+                                ui.add_space(2.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    for suggestion in &message.suggestions {
+                                        let label = suggestion.label(self.lang);
+                                        if widgets::text_button(
+                                            ui,
+                                            &label,
+                                            theme::muted(),
+                                            theme::accent(),
+                                        )
+                                        .clicked()
+                                        {
+                                            picked = Some(label);
+                                        }
+                                    }
+                                });
+                            }
+                            ui.add_space(9.0);
+                        }
+                    });
+
+                if self.chat.confirm_start {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if widgets::solid_button(
+                            ui,
+                            start_label,
+                            theme::accent(),
+                            theme::on_accent(),
+                        )
+                        .clicked()
+                        {
+                            confirm_start = true;
+                        }
+                        if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
+                            .clicked()
+                        {
+                            self.chat.confirm_start = false;
+                        }
+                    });
+                }
+
+                ui.add_space(10.0);
+                let response = widgets::text_field(ui, &mut self.chat.input, placeholder);
+                if (response.has_focus() || response.lost_focus())
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                {
+                    send = true;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::solid_button(
+                            ui,
+                            send_label,
+                            theme::accent(),
+                            theme::on_accent(),
+                        )
+                        .clicked()
+                        {
+                            send = true;
+                        }
+                        if widgets::text_button(ui, clear_label, theme::muted(), theme::text())
+                            .clicked()
+                        {
+                            clear = true;
+                        }
+                    });
+                });
+            });
+
+        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+
+        if modal.should_close() {
+            closed = true;
+        }
+        if clear {
+            self.chat.history.clear();
+            self.chat
+                .history
+                .push(ChatMessage::assistant(chat::welcome(self.lang)));
+            self.chat.input.clear();
+            self.chat.confirm_start = false;
+        }
+        if let Some(text) = picked {
+            self.chat.input = text;
+            self.send_chat(ctx);
+        } else if send {
+            self.send_chat(ctx);
+        }
+        if confirm_start {
+            self.chat.confirm_start = false;
+            self.chat.open = false;
+            self.request_start();
+        }
+        if closed {
+            self.chat.open = false;
+            self.chat.confirm_start = false;
+        }
+    }
+
     fn save_current_profile(&mut self) {
         let ActiveProfile::User(name) = self.active_profile.clone() else {
             self.open_save_as();
@@ -3799,6 +4295,7 @@ impl GuiApp {
                 Key::RowAutostart,
                 Key::RowMinimizeTray,
                 Key::RowUpdates,
+                Key::ChatExperimental,
             ],
         );
 
@@ -4047,6 +4544,27 @@ impl GuiApp {
         }
 
         self.draw_update_section(ui);
+
+        theme::rule(ui);
+        section_label(ui, self.t(Key::SectionExperimental));
+        let mut chat_enabled = self.chat_experimental;
+        let chat_changed = compact_choice_row(
+            ui,
+            self.t(Key::ChatExperimental),
+            self.t(Key::HintChatExperimental),
+            |ui| {
+                widgets::checkbox(ui, &mut chat_enabled, self.t(Key::Enabled));
+                chat_enabled != self.chat_experimental
+            },
+        );
+        if chat_changed {
+            self.chat_experimental = chat_enabled;
+            if !chat_enabled {
+                self.chat.open = false;
+                self.chat.confirm_start = false;
+            }
+            self.save_config();
+        }
 
         theme::rule(ui);
         ui.add_space(2.0);
@@ -5525,6 +6043,7 @@ impl egui_software_backend::App for GuiApp {
         self.poll_pipette(ui.ctx());
         self.handle_quick_paste(ui.ctx());
         self.poll_save_errors();
+        self.poll_chat_training(ui.ctx());
 
         self.capture_hotkey(ui.ctx());
         self.drain_events(ui.ctx());
@@ -5619,6 +6138,7 @@ impl egui_software_backend::App for GuiApp {
         self.draw_theme_editor(ui.ctx());
         self.draw_theme_delete(ui.ctx());
         self.draw_file_picker(ui.ctx());
+        self.draw_chat(ui.ctx());
 
         // The debounce needs its own wake-up: the software backend waits for
         // events, so an idle window would otherwise not apply or save the

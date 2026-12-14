@@ -597,6 +597,7 @@ pub enum Icon {
     Export,
     Import,
     Delete,
+    Chat,
 }
 
 /// Small square action button with a painted icon and a tooltip. Used where a
@@ -731,6 +732,39 @@ fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                         pos2(x + 3.0, tray.bottom() - 5.0),
                     ],
                     stroke,
+                );
+            }
+        }
+        Icon::Chat => {
+            let bubble = Rect::from_min_max(
+                pos2(rect.left() + 1.0, rect.top() + 2.0),
+                pos2(rect.right() - 1.0, rect.bottom() - 4.0),
+            );
+            painter.rect_stroke(
+                bubble,
+                CornerRadius::same(4),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    pos2(bubble.left() + 4.0, bubble.bottom()),
+                    pos2(bubble.left() + 3.0, bubble.bottom() + 3.0),
+                ],
+                thin,
+            );
+            painter.line_segment(
+                [
+                    pos2(bubble.left() + 3.0, bubble.bottom() + 3.0),
+                    pos2(bubble.left() + 7.0, bubble.bottom()),
+                ],
+                thin,
+            );
+            for offset in [-4.0_f32, 0.0, 4.0] {
+                painter.circle_filled(
+                    pos2(bubble.center().x + offset, bubble.center().y),
+                    1.0,
+                    color,
                 );
             }
         }

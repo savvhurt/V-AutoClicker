@@ -1,0 +1,567 @@
+//! Deterministic training data generated from the app's own labels.
+//!
+//! Every phrase comes either from the translation table or from a small set of
+//! sentence templates in the six supported languages. There is no network
+//! access and no downloaded corpus.
+
+use std::collections::HashSet;
+
+use crate::i18n::{self, Key, Lang};
+use crate::state::{Button, ClickMode};
+
+use super::intent::{self, Intent};
+
+const LANGS: [Lang; 6] = [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt];
+
+#[derive(Clone, Debug)]
+pub struct Sample {
+    pub text: String,
+    pub intent: Intent,
+}
+
+impl Sample {
+    fn new(text: impl Into<String>, intent: Intent) -> Self {
+        Self {
+            text: text.into(),
+            intent,
+        }
+    }
+}
+
+/// Adds polite and conversational wrapper words in the phrase's language.
+/// This is what lets a word such as “decrease” still be learned when one of
+/// the template sentences is held out: the same word appears inside several
+/// other sentences.
+fn augment(out: &mut Vec<Sample>, local: Vec<Sample>, lang: Lang) {
+    for sample in local {
+        for prefix in prefixes(lang) {
+            out.push(Sample::new(
+                format!("{prefix}{}", sample.text),
+                sample.intent,
+            ));
+        }
+        for suffix in suffixes(lang) {
+            out.push(Sample::new(
+                format!("{}{suffix}", sample.text),
+                sample.intent,
+            ));
+        }
+        out.push(sample);
+    }
+}
+
+fn prefixes(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::En => &["please ", "can you ", "i want to ", "could you "],
+        Lang::Ru => &["пожалуйста ", "можешь ", "я хочу ", "можно "],
+        Lang::De => &["bitte ", "kannst du ", "ich möchte ", "könntest du "],
+        Lang::Fr => &["s'il te plaît ", "peux-tu ", "je veux ", "pourrais-tu "],
+        Lang::Es => &["por favor ", "puedes ", "quiero ", "podrías "],
+        Lang::Pt => &["por favor ", "você pode ", "quero ", "poderia "],
+    }
+}
+
+fn suffixes(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::En => &[" please", " now"],
+        Lang::Ru => &[" пожалуйста", " сейчас"],
+        Lang::De => &[" bitte", " jetzt"],
+        Lang::Fr => &[" s'il te plaît", " maintenant"],
+        Lang::Es => &[" por favor", " ahora"],
+        Lang::Pt => &[" por favor", " agora"],
+    }
+}
+
+pub fn dataset() -> Vec<Sample> {
+    let mut samples = Vec::new();
+    for lang in LANGS {
+        let mut local = Vec::new();
+        for intent in Intent::ALL {
+            match intent {
+                Intent::Speed
+                | Intent::Hold
+                | Intent::Jitter
+                | Intent::Delay
+                | Intent::Limit
+                | Intent::PointInterval
+                | Intent::RandomInterval => {
+                    add_numeric(&mut local, lang, intent);
+                }
+                Intent::Button => add_buttons(&mut local, lang),
+                Intent::Mode => add_modes(&mut local, lang),
+                Intent::Theme => add_themes(&mut local, lang),
+                Intent::Language => add_languages(&mut local, lang),
+                Intent::Profile => add_profiles(&mut local, lang),
+                Intent::Point => add_points(&mut local, lang),
+                Intent::Key => add_keys(&mut local, lang),
+                Intent::Hotkey => add_hotkeys(&mut local, lang),
+                Intent::MultiClick => add_multi(&mut local, lang),
+                Intent::Simple => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Simple,
+                    "simple mode|switch to simple mode|use the simple layout|advanced mode|switch to advanced mode",
+                    "простой режим|переключи на простой режим|расширенный режим|переключи на расширенный режим",
+                    "einfacher modus|wechsle in den einfachen modus|erweiterter modus|wechsle in den erweiterten modus",
+                    "mode simple|passe en mode simple|mode avancé|passe en mode avancé",
+                    "modo simple|cambia al modo simple|modo avanzado|cambia al modo avanzado",
+                    "modo simples|mude para o modo simples|modo avançado|mude para o modo avançado",
+                ),
+                Intent::FollowSystem => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::FollowSystem,
+                    "follow system theme|use the system theme|follow the system|stop following the system",
+                    "следуй системной теме|используй системную тему|следовать системе|не следуй системной теме",
+                    "systemthema folgen|systemthema verwenden|dem system folgen|systemthema nicht folgen",
+                    "suivre le thème du système|utiliser le thème système|suivre le système|ne pas suivre le système",
+                    "seguir el tema del sistema|usar el tema del sistema|seguir al sistema|no seguir el sistema",
+                    "seguir o tema do sistema|usar o tema do sistema|seguir o sistema|não seguir o sistema",
+                ),
+                Intent::Faster => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Faster,
+                    "faster|a bit faster|speed up|increase the speed",
+                    "быстрее|немного быстрее|ускорь|увеличь скорость",
+                    "schneller|etwas schneller|beschleunigen|erhöhe die geschwindigkeit",
+                    "plus vite|un peu plus vite|accélère|augmente la vitesse",
+                    "más rápido|un poco más rápido|aumenta la velocidad|acelera",
+                    "mais rápido|um pouco mais rápido|aumenta a velocidade|acelera",
+                ),
+                Intent::Slower => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Slower,
+                    "slower|a bit slower|slow down|decrease the speed",
+                    "медленнее|немного медленнее|замедли|уменьши скорость",
+                    "langsamer|etwas langsamer|verlangsamen|verringere die geschwindigkeit",
+                    "plus lent|un peu plus lent|ralentis|réduis la vitesse",
+                    "más lento|un poco más lento|baja la velocidad|desacelera",
+                    "mais lento|um pouco mais lento|reduz a velocidade|desacelera",
+                ),
+                Intent::Start => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Start,
+                    "start|start clicking|begin|run|go",
+                    "старт|начни|начни кликать|запусти клики",
+                    "start|starte|klicken starten|los",
+                    "démarre|commence|lance les clics|vas-y",
+                    "inicia|empieza|comienza a hacer clic|vamos",
+                    "iniciar|começar|comece a clicar|vamos",
+                ),
+                Intent::Stop => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Stop,
+                    "stop|stop clicking|pause|halt",
+                    "стоп|останови|останови клики|пауза",
+                    "stopp|stoppe das klicken|anhalten|pause",
+                    "arrête|arrête les clics|pause|stop",
+                    "detener|detén los clics|para|pausa",
+                    "parar|pare os cliques|pausa|pare",
+                ),
+                Intent::Help => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Help,
+                    "help|what can you do|show commands|how does this work",
+                    "помощь|что ты умеешь|покажи команды|как это работает",
+                    "hilfe|was kannst du|zeige befehle|wie funktioniert das",
+                    "aide|que peux-tu faire|montre les commandes|comment ça marche",
+                    "ayuda|qué puedes hacer|muestra comandos|cómo funciona",
+                    "ajuda|o que você pode fazer|mostre comandos|como funciona",
+                ),
+                Intent::Unknown => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Unknown,
+                    "what is the weather|tell me a joke|make me a sandwich|open the pod bay doors",
+                    "какая погода|расскажи шутку|сделай бутерброд|открой двери",
+                    "wie ist das wetter|erzähl einen witz|mach mir ein sandwich|öffne die tür",
+                    "quel temps fait-il|raconte une blague|fais-moi un sandwich|ouvre la porte",
+                    "qué tiempo hace|cuéntame un chiste|hazme un sándwich|abre la puerta",
+                    "como está o tempo|conte uma piada|faça um sanduíche|abra a porta",
+                ),
+            }
+        }
+        augment(&mut samples, local, lang);
+    }
+
+    let mut seen = HashSet::new();
+    samples.retain(|sample| seen.insert(sample.text.to_lowercase()));
+    samples
+}
+
+fn add_numeric(samples: &mut Vec<Sample>, lang: Lang, intent: Intent) {
+    let raw = match intent {
+        Intent::Speed => pick(
+            lang,
+            "set speed to {v}|speed {v}|{v} clicks per second|make it {v} cps",
+            "скорость {v}|установи скорость {v}|{v} кликов в секунду|сделай {v} кликов в секунду",
+            "geschwindigkeit auf {v}|geschwindigkeit {v}|{v} klicks pro sekunde|stelle {v} cps ein",
+            "vitesse {v}|règle la vitesse à {v}|{v} clics par seconde|mets {v} cps",
+            "velocidad {v}|ajusta la velocidad a {v}|{v} clics por segundo|pon {v} cps",
+            "velocidade {v}|define a velocidade para {v}|{v} cliques por segundo|coloque {v} cps",
+        ),
+        Intent::Hold => pick(
+            lang,
+            "hold for {v} ms|hold {v} milliseconds|set hold to {v} ms",
+            "удержание {v} мс|зажми на {v} мс|удерживай {v} миллисекунд",
+            "haltezeit {v} ms|halte {v} ms|{v} millisekunden halten",
+            "maintien {v} ms|maintiens {v} ms|maintenir pendant {v} ms",
+            "mantener {v} ms|mantén {v} ms|mantener durante {v} ms",
+            "segurar {v} ms|mantenha {v} ms|segurar durante {v} ms",
+        ),
+        Intent::Jitter => pick(
+            lang,
+            "jitter {v}|set jitter to {v} percent|jitter {v}%",
+            "джиттер {v}|джиттер {v} процентов|разброс {v}%",
+            "jitter {v}|jitter {v} prozent|streuung {v}%",
+            "variation {v}|variation de {v} pour cent|variation {v}%",
+            "variación {v}|variación del {v} por ciento|variación {v}%",
+            "variação {v}|variação de {v} por cento|variação {v}%",
+        ),
+        Intent::Delay => pick(
+            lang,
+            "delay {v} ms|start after {v} milliseconds|set delay to {v} ms",
+            "задержка {v} мс|начать через {v} мс|установи задержку {v} мс",
+            "verzögerung {v} ms|starte nach {v} ms|verzögerung auf {v} ms",
+            "délai {v} ms|commence après {v} ms|règle le délai à {v} ms",
+            "retraso {v} ms|empezar después de {v} ms|ajusta el retraso a {v} ms",
+            "atraso {v} ms|começar após {v} ms|defina o atraso para {v} ms",
+        ),
+        Intent::Limit => pick(
+            lang,
+            "limit {v} clicks|stop after {v} clicks|set limit to {v}",
+            "лимит {v} кликов|останови после {v} кликов|установи лимит {v}",
+            "limit {v} klicks|stoppe nach {v} klicks|limit auf {v} setzen",
+            "limite {v} clics|arrête après {v} clics|règle la limite à {v}",
+            "límite {v} clics|detener después de {v} clics|ajusta el límite a {v}",
+            "limite {v} cliques|parar após {v} cliques|defina o limite para {v}",
+        ),
+        Intent::PointInterval => pick(
+            lang,
+            "point interval {v} ms|interval between points {v} ms",
+            "интервал точек {v} мс|интервал между точками {v} мс",
+            "punktintervall {v} ms|intervall zwischen punkten {v} ms",
+            "intervalle des points {v} ms|intervalle entre les points {v} ms",
+            "intervalo de puntos {v} ms|intervalo entre puntos {v} ms",
+            "intervalo dos pontos {v} ms|intervalo entre pontos {v} ms",
+        ),
+        Intent::RandomInterval => pick(
+            lang,
+            "random interval {v} ms|randomize every {v} milliseconds",
+            "случайный интервал {v} мс|случайно каждые {v} миллисекунд",
+            "zufälliges intervall {v} ms|zufällig alle {v} millisekunden",
+            "intervalle aléatoire {v} ms|aléatoire toutes les {v} ms",
+            "intervalo aleatorio {v} ms|aleatorio cada {v} ms",
+            "intervalo aleatório {v} ms|aleatório a cada {v} ms",
+        ),
+        _ => unreachable!("only numeric intents are generated here"),
+    };
+
+    let label = match intent {
+        Intent::Speed => Key::RowSpeed,
+        Intent::Hold => Key::RowHold,
+        Intent::Jitter => Key::RowJitter,
+        Intent::Delay => Key::RowDelay,
+        Intent::Limit => Key::RowLimit,
+        Intent::PointInterval => Key::RowInterval,
+        Intent::RandomInterval => Key::RowRandomInterval,
+        _ => unreachable!(),
+    };
+    let label = i18n::tr(lang, label).to_lowercase();
+
+    let values: &[f64] = match intent {
+        Intent::Speed => &[5.0, 12.0, 30.0, 60.0, 250.0],
+        Intent::Hold => &[20.0, 80.0, 250.0, 1000.0],
+        Intent::Jitter => &[5.0, 10.0, 50.0],
+        Intent::Delay => &[0.0, 250.0, 1000.0, 5000.0],
+        Intent::Limit => &[0.0, 10.0, 100.0, 1000.0],
+        Intent::PointInterval => &[50.0, 100.0, 500.0],
+        Intent::RandomInterval => &[200.0, 750.0, 3000.0],
+        _ => unreachable!(),
+    };
+
+    let mut templates = split(raw);
+    // The app's own label is part of the training text, so renaming or
+    // retranslating a row teaches the assistant the new word as well.
+    templates.push(format!("{label} {{v}}"));
+    templates.push(format!("set {label} to {{v}}"));
+
+    for template in templates {
+        for value in values {
+            let text = template.replace("{v}", &format_number(*value));
+            samples.push(Sample::new(text, intent));
+        }
+    }
+}
+
+fn add_buttons(samples: &mut Vec<Sample>, lang: Lang) {
+    for button in [Button::Left, Button::Right, Button::Middle] {
+        let word = intent::button_label(lang, button);
+        let raw = pick(
+            lang,
+            "use the {b} button|{b} mouse button|switch to {b} click",
+            "используй {b} кнопку|{b} кнопка мыши|переключи на {b} кнопку",
+            "benutze die {b} maustaste|{b} maustaste|wechsle zur {b} taste",
+            "utilise le bouton {b}|bouton {b} de la souris|passe au clic {b}",
+            "usa el botón {b}|botón {b} del ratón|cambia al clic {b}",
+            "use o botão {b}|botão {b} do mouse|mude para clique {b}",
+        );
+        for template in split(raw) {
+            samples.push(Sample::new(template.replace("{b}", word), Intent::Button));
+        }
+    }
+    let label = match lang {
+        Lang::En => "button",
+        Lang::Ru => "кнопка",
+        Lang::De => "maustaste",
+        Lang::Fr => "bouton",
+        Lang::Es => "botón",
+        Lang::Pt => "botão",
+    };
+    for button in [Button::Left, Button::Right, Button::Middle] {
+        samples.push(Sample::new(
+            format!("{label} {}", intent::button_label(lang, button)),
+            Intent::Button,
+        ));
+    }
+}
+
+fn add_modes(samples: &mut Vec<Sample>, lang: Lang) {
+    for mode in [
+        ClickMode::Cursor,
+        ClickMode::Point,
+        ClickMode::Sequence,
+        ClickMode::Random,
+        ClickMode::Hold,
+        ClickMode::Keys,
+    ] {
+        let word = intent::mode_label(lang, mode);
+        let raw = pick(
+            lang,
+            "switch to {m} mode|use {m} mode|{m} mode",
+            "переключи на режим {m}|используй режим {m}|режим {m}",
+            "wechsle in den {m}modus|benutze den {m}modus|{m}modus",
+            "passe en mode {m}|utilise le mode {m}|mode {m}",
+            "cambia al modo {m}|usa el modo {m}|modo {m}",
+            "mude para o modo {m}|use o modo {m}|modo {m}",
+        );
+        for template in split(raw) {
+            samples.push(Sample::new(template.replace("{m}", word), Intent::Mode));
+        }
+    }
+}
+
+fn add_themes(samples: &mut Vec<Sample>, lang: Lang) {
+    for (_, key) in intent::THEMES {
+        let name = i18n::tr(lang, key);
+        let raw = pick(
+            lang,
+            "theme {t}|switch to the {t} theme|use {t} theme",
+            "тема {t}|переключи на тему {t}|используй тему {t}",
+            "thema {t}|wechsle zum thema {t}|benutze thema {t}",
+            "thème {t}|passe au thème {t}|utilise le thème {t}",
+            "tema {t}|cambia al tema {t}|usa el tema {t}",
+            "tema {t}|mude para o tema {t}|use o tema {t}",
+        );
+        for template in split(raw) {
+            samples.push(Sample::new(template.replace("{t}", name), Intent::Theme));
+        }
+    }
+}
+
+fn add_languages(samples: &mut Vec<Sample>, lang: Lang) {
+    for code in ["en", "ru", "de", "fr", "es", "pt"] {
+        let name = intent::language_label(code);
+        let raw = pick(
+            lang,
+            "switch language to {l}|use {l}|language {l}",
+            "смени язык на {l}|используй {l}|язык {l}",
+            "sprache auf {l}|benutze {l}|sprache {l}",
+            "langue {l}|passe en {l}|utiliser {l}",
+            "idioma {l}|cambia a {l}|usar {l}",
+            "idioma {l}|mude para {l}|usar {l}",
+        );
+        for template in split(raw) {
+            samples.push(Sample::new(
+                template.replace("{l}", &name),
+                Intent::Language,
+            ));
+        }
+    }
+}
+
+fn add_profiles(samples: &mut Vec<Sample>, lang: Lang) {
+    for name in ["gaming", "work", "home", "default"] {
+        let raw = pick(
+            lang,
+            "switch to profile {p}|profile {p}|load profile {p}",
+            "переключи на профиль {p}|профиль {p}|загрузи профиль {p}",
+            "wechsle zu profil {p}|profil {p}|lade profil {p}",
+            "passe au profil {p}|profil {p}|charger le profil {p}",
+            "cambia al perfil {p}|perfil {p}|cargar perfil {p}",
+            "mude para o perfil {p}|perfil {p}|carregar perfil {p}",
+        );
+        for template in split(raw) {
+            samples.push(Sample::new(template.replace("{p}", name), Intent::Profile));
+        }
+    }
+}
+
+fn add_points(samples: &mut Vec<Sample>, lang: Lang) {
+    let raw = pick(
+        lang,
+        "click at x {x} y {y}|point {x} {y}|coordinates {x}, {y}|move to {x} {y}",
+        "клик в точку x {x} y {y}|точка {x} {y}|координаты {x}, {y}",
+        "klicke bei x {x} y {y}|punkt {x} {y}|koordinaten {x}, {y}",
+        "clique à x {x} y {y}|point {x} {y}|coordonnées {x}, {y}",
+        "clic en x {x} y {y}|punto {x} {y}|coordenadas {x}, {y}",
+        "clique em x {x} y {y}|ponto {x} {y}|coordenadas {x}, {y}",
+    );
+    for template in split(raw) {
+        for (x, y) in [(100, 200), (960, 540), (0, 0)] {
+            let text = template
+                .replace("{x}", &x.to_string())
+                .replace("{y}", &y.to_string());
+            samples.push(Sample::new(text, Intent::Point));
+        }
+    }
+}
+
+fn add_keys(samples: &mut Vec<Sample>, lang: Lang) {
+    let raw = pick(
+        lang,
+        "press {k} key|key {k}|spam the {k} key|keyboard key {k}",
+        "нажми клавишу {k}|клавиша {k}|спамь клавишу {k}|клавиатура {k}",
+        "drücke taste {k}|taste {k}|spamme die taste {k}|tastatur taste {k}",
+        "appuie sur la touche {k}|touche {k}|spam la touche {k}",
+        "pulsa la tecla {k}|tecla {k}|spamea la tecla {k}",
+        "pressione a tecla {k}|tecla {k}|spam a tecla {k}",
+    );
+    for template in split(raw) {
+        for key in ["space", "enter", "f8", "a"] {
+            samples.push(Sample::new(template.replace("{k}", key), Intent::Key));
+        }
+    }
+}
+
+fn add_hotkeys(samples: &mut Vec<Sample>, lang: Lang) {
+    let raw = pick(
+        lang,
+        "set hotkey to {h}|change shortcut to {h}|hotkey {h}",
+        "измени горячую клавишу на {h}|хоткей {h}|горячая клавиша {h}",
+        "tastenkürzel auf {h}|hotkey {h}|kurzbefehl {h}",
+        "raccourci {h}|change le raccourci en {h}|raccourci clavier {h}",
+        "atajo {h}|cambia el atajo a {h}|tecla rápida {h}",
+        "atalho {h}|mude o atalho para {h}|tecla de atalho {h}",
+    );
+    for template in split(raw) {
+        for hotkey in ["ctrl alt c", "f8", "ctrl shift a"] {
+            samples.push(Sample::new(template.replace("{h}", hotkey), Intent::Hotkey));
+        }
+    }
+}
+
+fn add_multi(samples: &mut Vec<Sample>, lang: Lang) {
+    let raw = pick(
+        lang,
+        "double click|triple click|multi click 2 times|click 2 times|click 3 times",
+        "двойной клик|тройной клик|мультиклик 2|мультиклик 3|нажимай 3 раза",
+        "doppelklick|dreifachklick|mehrfachklick 2|klicke 2 mal|klicke 3 mal",
+        "double clic|triple clic|multi-clic 2|clique 2 fois|clique 3 fois",
+        "doble clic|triple clic|multiclic 2|haz clic 2 veces|haz clic 3 veces",
+        "clique duplo|clique triplo|multiclique 2|clique 2 vezes|clique 3 vezes",
+    );
+    for phrase in split(raw) {
+        samples.push(Sample::new(phrase, Intent::MultiClick));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_phrases(
+    samples: &mut Vec<Sample>,
+    lang: Lang,
+    intent: Intent,
+    en: &'static str,
+    ru: &'static str,
+    de: &'static str,
+    fr: &'static str,
+    es: &'static str,
+    pt: &'static str,
+) {
+    for phrase in split(pick(lang, en, ru, de, fr, es, pt)) {
+        samples.push(Sample::new(phrase, intent));
+    }
+}
+
+fn pick(
+    lang: Lang,
+    en: &'static str,
+    ru: &'static str,
+    de: &'static str,
+    fr: &'static str,
+    es: &'static str,
+    pt: &'static str,
+) -> &'static str {
+    match lang {
+        Lang::En => en,
+        Lang::Ru => ru,
+        Lang::De => de,
+        Lang::Fr => fr,
+        Lang::Es => es,
+        Lang::Pt => pt,
+    }
+}
+
+fn split(raw: &'static str) -> Vec<String> {
+    raw.split('|').map(|phrase| phrase.to_string()).collect()
+}
+
+fn format_number(value: f64) -> String {
+    if (value - value.round()).abs() < f64::EPSILON {
+        format!("{}", value.round() as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dataset_covers_every_intent_and_language() {
+        let samples = dataset();
+        assert!(samples.len() > 500, "only {} samples", samples.len());
+        for intent in Intent::ALL {
+            assert!(
+                samples.iter().any(|sample| sample.intent == intent),
+                "no sample for {intent:?}"
+            );
+        }
+        assert!(samples.iter().any(|sample| {
+            sample
+                .text
+                .chars()
+                .any(|ch| ('\u{0400}'..='\u{04ff}').contains(&ch))
+        }));
+        assert!(samples.iter().any(|sample| sample.text.contains('é')));
+    }
+
+    #[test]
+    fn dataset_has_no_duplicate_texts() {
+        let samples = dataset();
+        let mut seen = HashSet::new();
+        for sample in &samples {
+            assert!(
+                seen.insert(sample.text.to_lowercase()),
+                "duplicate {}",
+                sample.text
+            );
+        }
+    }
+}

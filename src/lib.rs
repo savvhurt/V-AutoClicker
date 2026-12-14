@@ -1,6 +1,8 @@
 #[cfg(feature = "gui")]
 pub mod autostart;
 pub mod backend;
+#[cfg(feature = "gui")]
+pub mod chat;
 pub mod cli;
 pub mod daemon;
 #[cfg(feature = "gui")]

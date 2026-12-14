@@ -1894,6 +1894,93 @@ define_strings! {
         "La interfaz perdió el contacto con el daemon y se reconectó.",
         "A interface perdeu o contato com o daemon e se reconectou."
     ],
+    SectionExperimental: [
+        "Experimental",
+        "Экспериментальное",
+        "Experimentell",
+        "Expérimental",
+        "Experimental",
+        "Experimental"
+    ],
+    ChatExperimental: [
+        "Local assistant",
+        "Локальный помощник",
+        "Lokaler Assistent",
+        "Assistant local",
+        "Asistente local",
+        "Assistente local"
+    ],
+    HintChatExperimental: [
+        "A tiny neural network trained on this device. Describe settings in the chat; nothing is sent online.",
+        "Крошечная нейросеть, обученная на этом устройстве. Опишите настройки в чате; ничего не отправляется в сеть.",
+        "Ein winziges, auf diesem Gerät trainiertes neuronales Netz. Einstellungen im Chat beschreiben; nichts wird online gesendet.",
+        "Un minuscule réseau de neurones entraîné sur cet appareil. Décrivez les réglages dans le chat ; rien n'est envoyé en ligne.",
+        "Una pequeña red neuronal entrenada en este dispositivo. Describe los ajustes en el chat; nada se envía en línea.",
+        "Uma pequena rede neural treinada neste dispositivo. Descreva os ajustes no chat; nada é enviado online."
+    ],
+    ChatTitle: [
+        "LOCAL ASSISTANT",
+        "ЛОКАЛЬНЫЙ ПОМОЩНИК",
+        "LOKALER ASSISTENT",
+        "ASSISTANT LOCAL",
+        "ASISTENTE LOCAL",
+        "ASSISTENTE LOCAL"
+    ],
+    ChatOpen: [
+        "Open the local assistant",
+        "Открыть локального помощника",
+        "Lokalen Assistenten öffnen",
+        "Ouvrir l'assistant local",
+        "Abrir el asistente local",
+        "Abrir o assistente local"
+    ],
+    ChatPlaceholder: [
+        "Describe a setting, e.g. speed 12 cps",
+        "Опишите настройку, например: скорость 12 cps",
+        "Einstellung beschreiben, z. B. Geschwindigkeit 12 cps",
+        "Décrivez un réglage, par ex. vitesse 12 cps",
+        "Describe un ajuste, p. ej. velocidad 12 cps",
+        "Descreva um ajuste, ex. velocidade 12 cps"
+    ],
+    ChatSend: ["SEND", "ОТПРАВИТЬ", "SENDEN", "ENVOYER", "ENVIAR", "ENVIAR"],
+    ChatTraining: [
+        "Training the tiny network…",
+        "Обучение крошечной сети…",
+        "Das winzige Netz wird trainiert…",
+        "Entraînement du petit réseau…",
+        "Entrenando la pequeña red…",
+        "Treinando a pequena rede…"
+    ],
+    ChatError: [
+        "The assistant could not start: {}",
+        "Помощник не смог запуститься: {}",
+        "Der Assistent konnte nicht starten: {}",
+        "L'assistant n'a pas pu démarrer : {}",
+        "El asistente no pudo iniciarse: {}",
+        "O assistente não pôde iniciar: {}"
+    ],
+    ChatConfirmStart: [
+        "START NOW",
+        "НАЧАТЬ СЕЙЧАС",
+        "JETZT STARTEN",
+        "DÉMARRER",
+        "INICIAR AHORA",
+        "INICIAR AGORA"
+    ],
+    ChatMemory: [
+        "Trained locally · in memory only",
+        "Обучено локально · только в памяти",
+        "Lokal trainiert · nur im Speicher",
+        "Entraîné localement · en mémoire seulement",
+        "Entrenado localmente · solo en memoria",
+        "Treinado localmente · apenas na memória"
+    ],
+    ChatClose: ["CLOSE", "ЗАКРЫТЬ", "SCHLIESSEN", "FERMER", "CERRAR", "FECHAR"],
+    ChatStop: ["Stop", "Остановка", "Stopp", "Arrêter", "Detener", "Parar"],
+    ChatFaster: ["Faster", "Быстрее", "Schneller", "Plus vite", "Más rápido", "Mais rápido"],
+    ChatSlower: ["Slower", "Медленнее", "Langsamer", "Plus lent", "Más lento", "Mais lento"],
+    ChatHelpTitle: ["Help", "Помощь", "Hilfe", "Aide", "Ayuda", "Ajuda"],
+    ChatUnknownTitle: ["Unknown", "Неизвестно", "Unbekannt", "Inconnu", "Desconocido", "Desconhecido"],
 }
 
 #[cfg(test)]
@@ -1946,7 +2033,10 @@ mod tests {
     #[test]
     fn title_case_keeps_already_mixed_case_text() {
         assert_eq!(title_case("Neues Design"), "Neues Design");
-        assert_eq!(title_case("Als Administrator neu starten"), "Als Administrator neu starten");
+        assert_eq!(
+            title_case("Als Administrator neu starten"),
+            "Als Administrator neu starten"
+        );
         assert_eq!(title_case("System"), "System");
         assert_eq!(title_case("CPS-Modus"), "CPS-Modus");
     }

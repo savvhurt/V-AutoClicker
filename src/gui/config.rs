@@ -336,6 +336,7 @@ pub struct Config {
     pub always_on_top: bool,
     pub minimize_to_tray: bool,
     pub check_updates: bool,
+    pub chat_experimental: bool,
     pub profiles: Vec<Profile>,
     pub active_profile: ActiveProfile,
 }
@@ -358,6 +359,7 @@ impl Default for Config {
             always_on_top: false,
             minimize_to_tray: false,
             check_updates: true,
+            chat_experimental: false,
             profiles: Vec::new(),
             active_profile: ActiveProfile::Preset(Preset::Default),
         }
@@ -480,6 +482,8 @@ struct PersistedSettings {
     #[serde(default = "default_check_updates")]
     check_updates: bool,
     #[serde(default)]
+    chat_experimental: bool,
+    #[serde(default)]
     active_profile: String,
     #[serde(default)]
     profiles: Vec<PersistedProfile>,
@@ -504,6 +508,7 @@ impl PersistedSettings {
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
+            chat_experimental: config.chat_experimental,
             active_profile: config.active_profile.encode(),
             profiles: config.profiles.iter().map(PersistedProfile::new).collect(),
             themes: config
@@ -903,6 +908,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         always_on_top: persisted.always_on_top,
         minimize_to_tray: persisted.minimize_to_tray,
         check_updates: persisted.check_updates,
+        chat_experimental: persisted.chat_experimental,
         profiles,
         active_profile,
     };
@@ -1192,6 +1198,7 @@ mod tests {
             always_on_top: true,
             minimize_to_tray: true,
             check_updates: false,
+            chat_experimental: true,
             profiles: vec![
                 Profile::new(
                     "Gaming",
