@@ -571,6 +571,7 @@ impl GuiApp {
             worker_stop,
             saver: config::Saver::new(),
         };
+        app.normalize_follow_slots();
 
         #[cfg(windows)]
         {
@@ -1444,6 +1445,9 @@ impl GuiApp {
             self.set_theme(ctx, choice);
             return;
         };
+        if self.theme_choice_is_dark(choice) != dark {
+            return;
+        }
         if dark {
             self.dark_theme = choice;
         } else {
@@ -1513,6 +1517,52 @@ impl GuiApp {
         match choice {
             ThemeChoice::Custom(id) => self.theme_thumbs.get(&id),
             ThemeChoice::Builtin(_) => None,
+        }
+    }
+
+    fn theme_choice_is_dark(&self, choice: ThemeChoice) -> bool {
+        self.theme_choice_preview(choice).dark
+    }
+
+    /// Follow-system slots only make sense when each one holds a theme of its
+    /// own kind. Older configs (and hand-edited files) may pair a dark theme
+    /// with the light slot, so reset the odd one out to the matching default.
+    fn normalize_follow_slots(&mut self) {
+        if self.theme_choice_is_dark(self.light_theme) {
+            self.light_theme = ThemeChoice::Builtin(Theme::Paper);
+        }
+        if !self.theme_choice_is_dark(self.dark_theme) {
+            self.dark_theme = ThemeChoice::Builtin(Theme::Graphite);
+        }
+    }
+
+    /// Compact replacement for the old 62 px theme card: the row label names
+    /// the slot and a single pill shows the swatch, the theme name and a
+    /// chevron. `slot` selects which follow-system side the gallery edits;
+    /// `None` edits the main theme.
+    fn draw_theme_choice_row(
+        &mut self,
+        ui: &mut Ui,
+        title: Key,
+        hint: Key,
+        choice: ThemeChoice,
+        slot: Option<bool>,
+    ) {
+        let label = self.theme_label(choice);
+        let preview = self.theme_choice_preview(choice);
+        let thumb = self.theme_choice_thumb(choice);
+        let mut clicked = false;
+        let _ = compact_choice_row(ui, self.t(title), self.t(hint), |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                clicked = theme_choice_pill(ui, &label, preview, thumb).clicked();
+            });
+            false
+        });
+        if clicked {
+            self.gallery_slot = slot;
+            self.theme_gallery = true;
+            self.theme_thumb_failures.clear();
+            self.refresh_theme_thumbs(ui.ctx());
         }
     }
 
@@ -3784,24 +3834,8 @@ impl GuiApp {
             self.set_language(selected);
         }
 
-        let current_label = self.theme_label(self.theme);
         self.refresh_theme_thumbs(ui.ctx());
-        let preview = self.theme_choice_preview(self.theme);
-        let thumb = self.theme_choice_thumb(self.theme);
-        let response = theme_picker_card(
-            ui,
-            self.t(Key::RowTheme),
-            &current_label,
-            preview,
-            thumb,
-            self.t(Key::ThemeChoose),
-        );
-        if response.on_hover_text(self.t(Key::HintTheme)).clicked() {
-            self.gallery_slot = None;
-            self.theme_gallery = true;
-            self.theme_thumb_failures.clear();
-            self.refresh_theme_thumbs(ui.ctx());
-        }
+        self.draw_theme_choice_row(ui, Key::RowTheme, Key::HintTheme, self.theme, None);
 
         let mut follow = self.follow_system;
         let follow_changed = compact_choice_row(
@@ -3816,6 +3850,7 @@ impl GuiApp {
         if follow_changed {
             self.follow_system = follow;
             if follow {
+                self.normalize_follow_slots();
                 self.apply_follow_system(ui.ctx());
             }
             self.save_config();
@@ -3823,38 +3858,20 @@ impl GuiApp {
 
         if self.follow_system {
             self.refresh_theme_thumbs(ui.ctx());
-            for dark in [false, true] {
-                let choice = if dark {
-                    self.dark_theme
-                } else {
-                    self.light_theme
-                };
-                let label = self.theme_label(choice);
-                let title = if dark {
-                    Key::RowDarkTheme
-                } else {
-                    Key::RowLightTheme
-                };
-                let preview = self.theme_choice_preview(choice);
-                let thumb = self.theme_choice_thumb(choice);
-                let response = theme_picker_card(
-                    ui,
-                    self.t(title),
-                    &label,
-                    preview,
-                    thumb,
-                    self.t(Key::ThemeChoose),
-                );
-                if response
-                    .on_hover_text(self.t(Key::HintFollowSystem))
-                    .clicked()
-                {
-                    self.gallery_slot = Some(dark);
-                    self.theme_gallery = true;
-                    self.theme_thumb_failures.clear();
-                    self.refresh_theme_thumbs(ui.ctx());
-                }
-            }
+            self.draw_theme_choice_row(
+                ui,
+                Key::RowLightTheme,
+                Key::HintFollowSystem,
+                self.light_theme,
+                Some(false),
+            );
+            self.draw_theme_choice_row(
+                ui,
+                Key::RowDarkTheme,
+                Key::HintFollowSystem,
+                self.dark_theme,
+                Some(true),
+            );
         }
 
         let mut reduce_motion = self.reduce_motion;
@@ -4121,6 +4138,25 @@ impl GuiApp {
         let mut duplicate: Option<u32> = None;
         let mut delete: Option<(u32, String)> = None;
 
+        // The follow-system slots may only hold a theme that matches the
+        // slot's polarity, so a light slot lists light themes and the dark
+        // slot lists dark ones. `None` keeps the full gallery for the main
+        // theme choice.
+        let slot = self.gallery_slot.or_else(|| {
+            self.follow_system
+                .then(|| self.system_dark.unwrap_or(false))
+        });
+        let builtin_themes: Vec<Theme> = Theme::ALL
+            .iter()
+            .copied()
+            .filter(|theme| slot.is_none_or(|dark| theme::preview(*theme).dark == dark))
+            .collect();
+        let custom_themes: Vec<&CustomTheme> = self
+            .custom_themes
+            .iter()
+            .filter(|theme| slot.is_none_or(|dark| theme::preview_custom(theme).dark == dark))
+            .collect();
+
         let modal = egui::Modal::new(egui::Id::new("theme_gallery"))
             .backdrop_color(Color32::from_black_alpha(120))
             .frame(theme::dialog())
@@ -4133,10 +4169,7 @@ impl GuiApp {
                         .color(theme::dim()),
                 );
                 ui.add_space(4.0);
-                if let Some(dark) = self.gallery_slot.or_else(|| {
-                    self.follow_system
-                        .then(|| self.system_dark.unwrap_or(false))
-                }) {
+                if let Some(dark) = slot {
                     ui.label(
                         RichText::new(self.t(if dark {
                             Key::ThemeSlotDark
@@ -4173,7 +4206,7 @@ impl GuiApp {
                         let card_width =
                             (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
                         let name_budget = (((width - 46.0 - 175.0) / 7.0).max(8.0)) as usize;
-                        for chunk in Theme::ALL.chunks(columns) {
+                        for chunk in builtin_themes.chunks(columns) {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = gap;
                                 for theme in chunk {
@@ -4201,7 +4234,7 @@ impl GuiApp {
                             ui.add_space(gap);
                         }
 
-                        if !self.custom_themes.is_empty() {
+                        if !custom_themes.is_empty() {
                             ui.add_space(2.0);
                             ui.label(
                                 RichText::new(self.t(Key::ThemeMine))
@@ -4209,7 +4242,8 @@ impl GuiApp {
                                     .color(theme::dim()),
                             );
                             ui.add_space(4.0);
-                            for custom in &self.custom_themes {
+                            for custom in &custom_themes {
+                                let custom = *custom;
                                 let choice = ThemeChoice::Custom(custom.id);
                                 let selected = choice == self.theme;
                                 let preview = theme::preview_custom(custom);
@@ -4315,11 +4349,16 @@ impl GuiApp {
         if random {
             let mut pool: Vec<ThemeChoice> = Theme::ALL
                 .iter()
-                .map(|theme| ThemeChoice::Builtin(*theme))
+                .copied()
+                .filter(|theme| slot.is_none_or(|dark| theme::preview(*theme).dark == dark))
+                .map(ThemeChoice::Builtin)
                 .collect();
             pool.extend(
                 self.custom_themes
                     .iter()
+                    .filter(|theme| {
+                        slot.is_none_or(|dark| theme::preview_custom(theme).dark == dark)
+                    })
                     .map(|theme| ThemeChoice::Custom(theme.id)),
             );
             let alternatives: Vec<ThemeChoice> = pool
@@ -6130,33 +6169,32 @@ fn paint_theme_swatch(
     );
 }
 
-/// Wide, clickable theme card shown in the System tab. It carries the same
-/// colours as the gallery cards but leaves room for the theme name and an
-/// action label, so the current look is recognisable without opening a modal.
-fn theme_picker_card(
+/// One-line theme selector: a swatch, the name and a chevron inside a field
+/// sized like the other compact rows. Long custom names are elided instead of
+/// widening the row.
+fn theme_choice_pill(
     ui: &mut Ui,
-    title: &str,
     name: &str,
     preview: theme::Preview,
     thumb: Option<&theme::Thumbnail>,
-    action: &str,
 ) -> egui::Response {
-    const HEIGHT: f32 = 62.0;
-    let width = ui.available_width();
+    const HEIGHT: f32 = 28.0;
+    const SWATCH: f32 = 18.0;
+    let width = ui.available_width().min(190.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = response.hovered();
 
     let fill = if hovered {
-        theme::alpha(theme::accent(), if theme::is_dark() { 20 } else { 12 })
+        theme::alpha(theme::accent(), if theme::is_dark() { 18 } else { 10 })
     } else {
-        theme::inset()
+        theme::field()
     };
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(12), fill);
+    painter.rect_filled(rect, egui::CornerRadius::same(9), fill);
     painter.rect_stroke(
         rect,
-        egui::CornerRadius::same(12),
+        egui::CornerRadius::same(9),
         egui::Stroke::new(
             1.0_f32,
             if hovered {
@@ -6169,54 +6207,26 @@ fn theme_picker_card(
     );
 
     let swatch = egui::Rect::from_min_size(
-        egui::pos2(rect.left() + 10.0, rect.center().y - 21.0),
-        Vec2::splat(42.0),
+        egui::pos2(rect.left() + 5.0, rect.center().y - SWATCH * 0.5),
+        Vec2::splat(SWATCH),
     );
     paint_theme_swatch(&painter, swatch, preview, thumb);
 
-    let action_color = if hovered {
-        theme::accent()
-    } else {
-        theme::accent_ink()
-    };
-    let action_galley =
-        painter.layout_no_wrap(action.to_owned(), theme::sans_medium(10.5), action_color);
-    let action_pos = egui::pos2(
-        rect.right() - 14.0 - action_galley.size().x,
-        rect.center().y - action_galley.size().y * 0.5,
-    );
+    // Painted chevron keeps the hint independent of the bundled fonts.
+    let tip = egui::pos2(rect.right() - 13.0, rect.center().y);
+    let stroke = egui::Stroke::new(1.4_f32, theme::dim());
+    painter.line_segment([tip + egui::vec2(-3.0, -3.5), tip], stroke);
+    painter.line_segment([tip, tip + egui::vec2(-3.0, 3.5)], stroke);
 
-    let text_left = swatch.right() + 12.0;
-    let text_clip = egui::Rect::from_min_max(
-        egui::pos2(text_left, rect.top() + 6.0),
-        egui::pos2(action_pos.x - 10.0, rect.bottom() - 6.0),
-    );
-    let text_painter = painter.with_clip_rect(text_clip);
-    let title_galley =
-        text_painter.layout_no_wrap(title.to_owned(), theme::mono_medium(8.0), theme::dim());
-    text_painter.galley(
-        egui::pos2(text_left, rect.center().y - 14.0),
-        title_galley,
-        theme::dim(),
-    );
+    let text_left = swatch.right() + 8.0;
+    let text_width = (rect.right() - 20.0 - text_left).max(0.0);
+    let budget = ((text_width / 7.2).round() as usize).max(3);
     let name_galley =
-        text_painter.layout_no_wrap(name.to_owned(), theme::sans_medium(13.0), theme::text());
-    text_painter.galley(
-        egui::pos2(text_left, rect.center().y - 1.0),
+        painter.layout_no_wrap(elide(name, budget), theme::sans_medium(11.5), theme::text());
+    painter.galley(
+        egui::pos2(text_left, rect.center().y - name_galley.size().y * 0.5),
         name_galley,
         theme::text(),
-    );
-    painter.galley(action_pos, action_galley, action_color);
-
-    // A slim accent strip makes the active theme read at a glance without
-    // competing with the swatch.
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 12.0, rect.bottom() - 3.0),
-            egui::pos2(rect.right() - 12.0, rect.bottom() - 1.0),
-        ),
-        egui::CornerRadius::same(1),
-        preview.accent,
     );
     response
 }
