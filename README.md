@@ -47,9 +47,12 @@ Native input, six click modes, fifteen themes, one small binary.
   tabbed interface, switchable at any time.
 - **Local assistant (experimental)** - enable it in **System > Experimental**
   (Advanced mode), then describe a setting such as "speed 12 cps" or
-  "theme ocean" in the chat. A tiny neural network trained locally on this
+  "theme ocean" in the chat. A tiny sequence network trained locally on this
   device maps the request to the normal controls; it works in all six
-  languages, needs no network and keeps its weights only in memory.
+  languages, accepts several changes in one message ("speed 20 and theme
+  ocean") and remembers the previous question and setting for short answers
+  ("speed", then "12"). It needs no network and keeps its weights only in
+  memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.

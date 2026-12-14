@@ -166,6 +166,7 @@ struct ChatUi {
     training: Option<Receiver<Result<ChatBot, String>>>,
     error: Option<String>,
     confirm_start: bool,
+    context: chat::Context,
 }
 
 impl ChatUi {
@@ -178,6 +179,7 @@ impl ChatUi {
             training: None,
             error: None,
             confirm_start: false,
+            context: chat::Context::new(),
         }
     }
 }
@@ -3413,7 +3415,7 @@ impl GuiApp {
         let Some(bot) = self.chat.bot.as_ref() else {
             return;
         };
-        let response = bot.respond(&text, self.lang);
+        let response = bot.respond_with(&text, self.lang, &mut self.chat.context);
 
         self.chat.input.clear();
         self.chat.history.push(ChatMessage {
@@ -3428,6 +3430,15 @@ impl GuiApp {
             ChatAction::Apply(change) => {
                 if let Some(updated) = self.apply_chat_change(ctx, change) {
                     reply = updated;
+                }
+                self.chat.confirm_start = false;
+            }
+            ChatAction::ApplyMany(changes) => {
+                let changes = changes.clone();
+                for change in &changes {
+                    if let Some(updated) = self.apply_chat_change(ctx, change) {
+                        reply = updated;
+                    }
                 }
                 self.chat.confirm_start = false;
             }
@@ -3751,6 +3762,7 @@ impl GuiApp {
                 .push(ChatMessage::assistant(chat::welcome(self.lang)));
             self.chat.input.clear();
             self.chat.confirm_start = false;
+            self.chat.context.clear();
         }
         if let Some(text) = picked {
             self.chat.input = text;
@@ -3766,6 +3778,7 @@ impl GuiApp {
         if closed {
             self.chat.open = false;
             self.chat.confirm_start = false;
+            self.chat.context.clear();
         }
     }
 

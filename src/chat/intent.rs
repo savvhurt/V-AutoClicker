@@ -237,13 +237,13 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     if slots.number.is_none() && slower_word(&lower) {
         return Some(Intent::Slower);
     }
-    if slots.theme.is_some() {
+    if slots.theme.is_some() || theme_word(&lower) {
         return Some(Intent::Theme);
     }
-    if slots.language.is_some() {
+    if slots.language.is_some() || language_word(&lower) {
         return Some(Intent::Language);
     }
-    if slots.profile.is_some() {
+    if slots.profile.is_some() || profile_word(&lower) {
         return Some(Intent::Profile);
     }
     if slots.hotkey.is_some() && hotkey_word(&lower) {
@@ -1440,6 +1440,56 @@ fn hold_word(text: &str) -> bool {
     )
 }
 
+fn theme_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "theme",
+            "themes",
+            "design",
+            "тема",
+            "тему",
+            "темы",
+            "thema",
+            "thème",
+            "theme",
+            "tema",
+            "color scheme",
+            "цветовая схема",
+            "farbschema",
+        ],
+    )
+}
+
+fn language_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "language",
+            "languages",
+            "lang",
+            "язык",
+            "языки",
+            "sprache",
+            "sprachen",
+            "langue",
+            "langues",
+            "idioma",
+            "idiomas",
+            "lingua",
+            "língua",
+            "línguas",
+        ],
+    )
+}
+
+fn profile_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &["profile", "profiles", "профиль", "profil", "perfil"],
+    )
+}
+
 fn speed_word(text: &str) -> bool {
     any_phrase(
         text,
@@ -1550,6 +1600,266 @@ fn stop_word(text: &str) -> bool {
             "pausa",
             "parar",
             "pare",
+        ],
+    )
+}
+
+/// True when a phrase names a control, even if it carries no value yet. Used
+/// to decide whether two clauses joined with “and” are separate commands.
+pub fn has_control_hint(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let slots = extract(text);
+    rule_intent(text, &slots).is_some()
+        || slots.button.is_some()
+        || slots.mode.is_some()
+        || slots.theme.is_some()
+        || slots.language.is_some()
+        || slots.profile.is_some()
+        || slots.point.is_some()
+        || slots.multi.is_some()
+        || slots.simple.is_some()
+        || slots.follow.is_some()
+        || theme_word(&lower)
+        || language_word(&lower)
+        || profile_word(&lower)
+        || speed_word(&lower)
+        || hold_word(&lower)
+        || jitter_word(&lower)
+        || delay_word(&lower)
+        || limit_word(&lower)
+        || point_word(&lower)
+        || interval_word(&lower)
+        || random_word(&lower)
+        || start_word(&lower)
+        || stop_word(&lower)
+        || help_word(&lower)
+        || faster_word(&lower)
+        || slower_word(&lower)
+}
+
+/// True when the message is only a value: a number, a unit or both. Such a
+/// message is applied to the previous setting instead of being classified.
+pub fn is_bare_value(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut any = false;
+    for token in tokens(&lower) {
+        any = true;
+        if !value_token(token) {
+            return false;
+        }
+    }
+    any
+}
+
+fn value_token(token: &str) -> bool {
+    let digits = token
+        .find(|ch: char| !ch.is_ascii_digit() && ch != '.')
+        .unwrap_or(token.len());
+    if digits == 0 {
+        return unit_token(token);
+    }
+    token[..digits].parse::<f64>().is_ok() && unit_token(&token[digits..])
+}
+
+fn unit_token(token: &str) -> bool {
+    token.is_empty()
+        || matches!(
+            token,
+            "cps"
+                | "ms"
+                | "msec"
+                | "millisecond"
+                | "milliseconds"
+                | "мс"
+                | "миллисекунд"
+                | "миллисекунды"
+                | "second"
+                | "seconds"
+                | "sec"
+                | "секунд"
+                | "секунды"
+                | "сек"
+                | "sekunde"
+                | "sekunden"
+                | "seconde"
+                | "secondes"
+                | "segundo"
+                | "segundos"
+                | "percent"
+                | "prozent"
+                | "pour"
+                | "cent"
+                | "por"
+                | "ciento"
+                | "cento"
+                | "pcs"
+                | "clicks"
+                | "кликов"
+                | "klicks"
+                | "clics"
+                | "cliques"
+                | "шт"
+                | "stk"
+        )
+}
+
+pub fn is_numeric(intent: Intent) -> bool {
+    matches!(
+        intent,
+        Intent::Speed
+            | Intent::Hold
+            | Intent::Jitter
+            | Intent::Delay
+            | Intent::Limit
+            | Intent::PointInterval
+            | Intent::RandomInterval
+            | Intent::MultiClick
+    )
+}
+
+/// Fills a value into an intent that was already asked about. This is what
+/// makes short answers such as “12” or “right” work after a question.
+pub fn value_for(intent: Intent, text: &str) -> Option<Change> {
+    let lower = text.to_lowercase();
+    let slots = extract(text);
+    match intent {
+        Intent::Hotkey => extract_key(&lower).map(|(text, _)| Change::Hotkey(text)),
+        Intent::Profile => {
+            let name = text
+                .trim()
+                .trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '-' && ch != '_');
+            if name.is_empty() {
+                None
+            } else {
+                Some(Change::Profile(name.chars().take(40).collect()))
+            }
+        }
+        Intent::FollowSystem => yes_no(text).map(Change::FollowSystem),
+        Intent::Point => {
+            let values = point_numbers(&lower);
+            if values.len() >= 2 {
+                Some(Change::Point(Point::new(
+                    values[0].round() as i32,
+                    values[1].round() as i32,
+                )))
+            } else {
+                None
+            }
+        }
+        Intent::Language => slots
+            .language
+            .map(|code| Change::Language(code.to_string()))
+            .or_else(|| {
+                let code = text.trim().to_lowercase();
+                ["en", "ru", "de", "fr", "es", "pt"]
+                    .contains(&code.as_str())
+                    .then_some(Change::Language(code))
+            }),
+        _ => change_for(intent, &slots).ok(),
+    }
+}
+
+pub fn yes_no(text: &str) -> Option<bool> {
+    let lower = text.to_lowercase();
+    if has_word(
+        &lower,
+        &[
+            "yes",
+            "yeah",
+            "sure",
+            "on",
+            "enable",
+            "enabled",
+            "true",
+            "да",
+            "включи",
+            "включить",
+            "ja",
+            "einschalten",
+            "oui",
+            "activer",
+            "sí",
+            "si",
+            "activar",
+            "sim",
+            "ativar",
+        ],
+    ) {
+        Some(true)
+    } else if has_word(
+        &lower,
+        &[
+            "no",
+            "nope",
+            "off",
+            "disable",
+            "disabled",
+            "false",
+            "нет",
+            "выключи",
+            "выключить",
+            "nein",
+            "aus",
+            "deaktivieren",
+            "non",
+            "désactiver",
+            "desactivar",
+            "não",
+            "nao",
+            "desativar",
+        ],
+    ) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub fn is_cancel(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    any_phrase(
+        &lower,
+        &[
+            "cancel",
+            "never mind",
+            "forget it",
+            "stop that",
+            "отмена",
+            "отмени",
+            "забудь",
+            "abbrechen",
+            "vergiss es",
+            "annuler",
+            "oublie",
+            "cancelar",
+            "olvida",
+            "cancela",
+            "esquece",
+        ],
+    )
+}
+
+pub fn is_repeat(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    any_phrase(
+        &lower,
+        &[
+            "again",
+            "repeat",
+            "same again",
+            "do it again",
+            "ещё раз",
+            "еще раз",
+            "повтори",
+            "nochmal",
+            "wiederholen",
+            "encore",
+            "répète",
+            "repete",
+            "otra vez",
+            "repite",
+            "de novo",
+            "repita",
         ],
     )
 }

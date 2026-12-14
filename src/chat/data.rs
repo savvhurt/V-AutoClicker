@@ -34,13 +34,13 @@ impl Sample {
 /// other sentences.
 fn augment(out: &mut Vec<Sample>, local: Vec<Sample>, lang: Lang) {
     for sample in local {
-        for prefix in prefixes(lang) {
+        for prefix in prefixes(lang).iter().take(2) {
             out.push(Sample::new(
                 format!("{prefix}{}", sample.text),
                 sample.intent,
             ));
         }
-        for suffix in suffixes(lang) {
+        if let Some(suffix) = suffixes(lang).first() {
             out.push(Sample::new(
                 format!("{}{suffix}", sample.text),
                 sample.intent,

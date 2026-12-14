@@ -9,12 +9,12 @@ use super::intent::{Change, Intent, button_label, language_label, mode_label, th
 pub fn welcome(lang: Lang) -> String {
     pick(
         lang,
-        "Tiny on-device assistant. Describe a setting, for example: “speed 12 cps”, “theme ocean”, “button right” or “help”.",
-        "Крошечный помощник на устройстве. Опишите настройку, например: «скорость 12 cps», «тема океан», «кнопка правая» или «помощь».",
-        "Winziger Assistent auf dem Gerät. Beschreibe eine Einstellung, zum Beispiel: „Geschwindigkeit 12 cps“, „Thema Ozean“, „rechte Maustaste“ oder „Hilfe“.",
-        "Petit assistant local. Décrivez un réglage, par exemple : « vitesse 12 cps », « thème océan », « bouton droit » ou « aide ».",
-        "Pequeño asistente local. Describe un ajuste, por ejemplo: «velocidad 12 cps», «tema océano», «botón derecho» o «ayuda».",
-        "Pequeno assistente local. Descreva uma configuração, por exemplo: “velocidade 12 cps”, “tema oceano”, “botão direito” ou “ajuda”.",
+        "Tiny on-device assistant. Describe a setting, for example: “speed 12 cps”, “theme ocean”, “button right” or “help”. You can combine settings with “and”.",
+        "Крошечный помощник на устройстве. Опишите настройку, например: «скорость 12 cps», «тема океан», «кнопка правая» или «помощь». Настройки можно объединять через «и».",
+        "Winziger Assistent auf dem Gerät. Beschreibe eine Einstellung, zum Beispiel: „Geschwindigkeit 12 cps“, „Thema Ozean“, „rechte Maustaste“ oder „Hilfe“. Du kannst Einstellungen mit „und“ kombinieren.",
+        "Petit assistant local. Décrivez un réglage, par exemple : « vitesse 12 cps », « thème océan », « bouton droit » ou « aide ». Vous pouvez combiner des réglages avec « et ».",
+        "Pequeño asistente local. Describe un ajuste, por ejemplo: «velocidad 12 cps», «tema océano», «botón derecho» o «ayuda». Puedes combinar ajustes con «y».",
+        "Pequeno assistente local. Descreva uma configuração, por exemplo: “velocidade 12 cps”, “tema oceano”, “botão direito” ou “ajuda”. Você pode combinar configurações com “e”.",
     )
     .to_string()
 }
@@ -471,12 +471,71 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
 pub fn help(lang: Lang) -> String {
     pick(
         lang,
-        "I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode\n• start / stop",
-        "Я могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим\n• старт / стоп",
-        "Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher Modus\n• Start / Stopp",
-        "Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple\n• démarrer / arrêter",
-        "Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple\n• iniciar / detener",
-        "Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• segurar 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples\n• iniciar / parar",
+        "I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode\n• start / stop\n• combine: speed 20 and theme ocean",
+        "Я могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим\n• старт / стоп\n• вместе: скорость 20 и тема океан",
+        "Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher Modus\n• Start / Stopp\n• kombinieren: geschwindigkeit 20 und thema ozean",
+        "Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple\n• démarrer / arrêter\n• combiner : vitesse 20 et thème océan",
+        "Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple\n• iniciar / detener\n• combinar: velocidad 20 y tema océano",
+        "Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• segurar 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples\n• iniciar / parar\n• combinar: velocidade 20 e tema oceano",
+    )
+    .to_string()
+}
+
+pub fn applied_many(lang: Lang, changes: &[Change]) -> String {
+    let details = changes
+        .iter()
+        .map(|change| applied(lang, change))
+        .collect::<Vec<_>>()
+        .join(" ");
+    fill(
+        pick(
+            lang,
+            "Applied {} changes. {}",
+            "Применено изменений: {}. {}",
+            "{} Änderungen übernommen. {}",
+            "{} modifications appliquées. {}",
+            "{} cambios aplicados. {}",
+            "{} alterações aplicadas. {}",
+        ),
+        &[changes.len().to_string(), details],
+    )
+}
+
+pub fn bare(lang: Lang) -> String {
+    pick(
+        lang,
+        "I need a setting name for that value, for example “speed 12 cps”. You can also answer my previous question.",
+        "Нужно название настройки для этого значения, например «скорость 12 cps». Или ответьте на мой прошлый вопрос.",
+        "Ich brauche den Namen der Einstellung, zum Beispiel „Geschwindigkeit 12 cps“. Du kannst auch meine letzte Frage beantworten.",
+        "Il me faut le nom du réglage, par exemple « vitesse 12 cps ». Vous pouvez aussi répondre à ma question précédente.",
+        "Necesito el nombre del ajuste, por ejemplo «velocidad 12 cps». También puedes responder a mi pregunta anterior.",
+        "Preciso do nome da configuração, por exemplo “velocidade 12 cps”. Você também pode responder à minha pergunta anterior.",
+    )
+    .to_string()
+}
+
+pub fn cancelled(lang: Lang) -> String {
+    pick(
+        lang,
+        "Cancelled.",
+        "Отменено.",
+        "Abgebrochen.",
+        "Annulé.",
+        "Cancelado.",
+        "Cancelado.",
+    )
+    .to_string()
+}
+
+pub fn mixed_start(lang: Lang) -> String {
+    pick(
+        lang,
+        "I can change settings or start and stop, but not both in one message. Please send the settings first.",
+        "Я могу менять настройки или запускать и останавливать, но не всё сразу в одном сообщении. Сначала отправьте настройки.",
+        "Ich kann Einstellungen ändern oder starten und stoppen, aber nicht beides in einer Nachricht. Sende zuerst die Einstellungen.",
+        "Je peux modifier des réglages ou démarrer et arrêter, mais pas les deux dans un seul message. Envoyez d'abord les réglages.",
+        "Puedo cambiar ajustes o iniciar y detener, pero no ambas cosas en un solo mensaje. Envía primero los ajustes.",
+        "Posso alterar configurações ou iniciar e parar, mas não as duas coisas numa só mensagem. Envie primeiro as configurações.",
     )
     .to_string()
 }

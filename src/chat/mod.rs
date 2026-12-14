@@ -1,10 +1,11 @@
 //! Ultra-light, fully local assistant for the experimental chat.
 //!
-//! The model is a hashed-feature MLP trained at runtime from labels and
-//! sentence templates that ship with the app. It classifies a request into a
+//! A tiny gated recurrent network is trained at runtime from labels and
+//! sentence templates that ship with the app. It classifies each clause into a
 //! small intent set; a rule-based slot extractor fills in values such as
-//! numbers, themes or keys. Nothing leaves the process and nothing is written
-//! to disk.
+//! numbers, themes or keys. A short dialogue context resolves follow-ups and
+//! lets one message change several settings at once. Nothing leaves the
+//! process and nothing is written to disk.
 
 mod data;
 mod intent;
@@ -19,6 +20,7 @@ use crate::i18n::Lang;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Apply(Change),
+    ApplyMany(Vec<Change>),
     Start,
     Stop,
     Help,
@@ -35,6 +37,27 @@ pub struct Response {
     pub action: Action,
 }
 
+/// Short-lived dialogue state. It never touches disk and is reset when the
+/// chat is cleared or the window closes.
+#[derive(Default)]
+pub struct Context {
+    pending: Option<Intent>,
+    last: Option<Change>,
+    last_intent: Option<Intent>,
+}
+
+impl Context {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.pending = None;
+        self.last = None;
+        self.last_intent = None;
+    }
+}
+
 pub struct ChatBot {
     net: model::Net,
 }
@@ -42,7 +65,7 @@ pub struct ChatBot {
 impl ChatBot {
     /// Trains from the built-in dataset. Called on the first chat open.
     pub fn train() -> Self {
-        Self::from_samples(&data::dataset(), 12)
+        Self::from_samples(&data::dataset(), 10)
     }
 
     fn from_samples(samples: &[data::Sample], epochs: usize) -> Self {
@@ -58,7 +81,108 @@ impl ChatBot {
         self.net.ranked(text, count)
     }
 
+    /// Stateless entry point, kept for tests and one-off callers.
     pub fn respond(&self, text: &str, lang: Lang) -> Response {
+        let mut context = Context::new();
+        self.respond_with(text, lang, &mut context)
+    }
+
+    /// Dialogue-aware entry point. The context holds the pending question and
+    /// the last applied change, so “12”, “right” or “again” work on their own.
+    pub fn respond_with(&self, text: &str, lang: Lang, context: &mut Context) -> Response {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Response {
+                intent: Intent::Unknown,
+                confidence: 1.0,
+                reply: reply::bare(lang),
+                action: Action::None,
+            };
+        }
+
+        if intent::is_cancel(trimmed) {
+            context.pending = None;
+            context.last_intent = None;
+            return Response {
+                intent: Intent::Unknown,
+                confidence: 1.0,
+                reply: reply::cancelled(lang),
+                action: Action::None,
+            };
+        }
+
+        if intent::is_repeat(trimmed) {
+            if let Some(change) = context.last.clone() {
+                let response = applied_response(change.clone(), lang);
+                context.last = Some(change);
+                return response;
+            }
+        }
+
+        if let Some(pending) = context.pending {
+            if let Some(change) = intent::value_for(pending, trimmed) {
+                context.pending = None;
+                context.last = Some(change.clone());
+                context.last_intent = Some(change.kind());
+                return applied_response(change, lang);
+            }
+        }
+
+        if intent::is_bare_value(trimmed) {
+            if let Some(last) = context
+                .last_intent
+                .filter(|intent| intent::is_numeric(*intent))
+            {
+                if let Some(change) = intent::value_for(last, trimmed) {
+                    context.last = Some(change.clone());
+                    context.last_intent = Some(change.kind());
+                    return applied_response(change, lang);
+                }
+            }
+            context.pending = None;
+            return Response {
+                intent: Intent::Unknown,
+                confidence: 1.0,
+                reply: reply::bare(lang),
+                action: Action::None,
+            };
+        }
+
+        let segments = split_commands(trimmed);
+        let mut response = if segments.len() > 1 {
+            self.respond_segments(&segments, lang)
+        } else {
+            self.resolve(trimmed, lang)
+        };
+
+        match &response.action {
+            Action::Apply(change) => {
+                context.pending = None;
+                context.last = Some(change.clone());
+                context.last_intent = Some(change.kind());
+            }
+            Action::ApplyMany(changes) => {
+                context.pending = None;
+                if let Some(change) = changes.last() {
+                    context.last = Some(change.clone());
+                    context.last_intent = Some(change.kind());
+                }
+            }
+            Action::Ask { intent } => context.pending = Some(*intent),
+            Action::None | Action::Unknown { .. } | Action::Help | Action::Start | Action::Stop => {
+                context.pending = None;
+            }
+        }
+
+        // A single recommendation such as “start” after a question no longer
+        // needs to keep the old pending question alive.
+        if response.intent == Intent::Unknown && matches!(response.action, Action::Unknown { .. }) {
+            response.confidence = response.confidence.min(0.9);
+        }
+        response
+    }
+
+    fn resolve(&self, text: &str, lang: Lang) -> Response {
         let slots = intent::extract(text);
         let (predicted, predicted_confidence) = self.predict(text);
         let ruled = intent::rule_intent(text, &slots);
@@ -68,6 +192,12 @@ impl ChatBot {
         };
 
         if !forced && predicted == Intent::Unknown {
+            return unknown_response(lang, self, text, confidence);
+        }
+        // A model prediction only counts when the phrase contains at least one
+        // known control word. Without this guard a single unknown word can be
+        // mapped to a high-confidence action such as “faster”.
+        if !forced && !intent::has_control_hint(text) {
             return unknown_response(lang, self, text, confidence);
         }
         if !forced && confidence < 0.38 {
@@ -110,6 +240,173 @@ impl ChatBot {
             },
         }
     }
+
+    /// Resolves every clause, then either applies the whole set or explains
+    /// what is missing. Nothing is applied when one clause is ambiguous.
+    fn respond_segments(&self, segments: &[String], lang: Lang) -> Response {
+        let responses: Vec<Response> = segments
+            .iter()
+            .map(|segment| self.resolve(segment, lang))
+            .collect();
+
+        if let Some(ask) = responses
+            .iter()
+            .find(|response| matches!(response.action, Action::Ask { .. }))
+        {
+            return ask.clone();
+        }
+
+        if let Some(unknown) = responses
+            .iter()
+            .find(|response| matches!(response.action, Action::Unknown { .. }))
+        {
+            return unknown.clone();
+        }
+
+        let mut changes: Vec<Change> = Vec::new();
+        for response in &responses {
+            if let Action::Apply(change) = &response.action {
+                changes.retain(|existing| existing.kind() != change.kind());
+                changes.push(change.clone());
+            }
+        }
+
+        if changes.len() > 1 {
+            let intent = changes[0].kind();
+            return Response {
+                intent,
+                confidence: 1.0,
+                reply: reply::applied_many(lang, &changes),
+                action: Action::ApplyMany(changes),
+            };
+        }
+
+        if responses
+            .iter()
+            .any(|response| matches!(response.action, Action::Start | Action::Stop | Action::Help))
+            && !changes.is_empty()
+        {
+            return Response {
+                intent: changes[0].kind(),
+                confidence: 1.0,
+                reply: reply::mixed_start(lang),
+                action: Action::None,
+            };
+        }
+
+        if let Some(change) = changes.pop() {
+            return applied_response(change, lang);
+        }
+
+        responses
+            .into_iter()
+            .find(|response| !matches!(response.action, Action::Unknown { .. }))
+            .unwrap_or_else(|| unknown_response(lang, self, "", 0.0))
+    }
+}
+
+fn applied_response(change: Change, lang: Lang) -> Response {
+    Response {
+        intent: change.kind(),
+        confidence: 1.0,
+        reply: reply::applied(lang, &change),
+        action: Action::Apply(change),
+    }
+}
+
+/// Splits a message into independent clauses. Commas only split when the next
+/// clause starts with a word, so “960, 540” and “12,5” stay intact. Connectors
+/// only split when both sides name a control, so “point 100 and 200” stays one
+/// command.
+fn split_commands(text: &str) -> Vec<String> {
+    let mut chunks = Vec::new();
+    for chunk in text.split(';') {
+        chunks.extend(split_commas(chunk));
+    }
+    let mut segments = Vec::new();
+    for chunk in chunks {
+        segments.extend(split_connectors(&chunk));
+    }
+    segments
+        .into_iter()
+        .map(|segment| segment.trim().to_string())
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+fn split_commas(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (index, ch) in text.char_indices() {
+        if ch != ',' {
+            continue;
+        }
+        let rest = &text[index + ch.len_utf8()..];
+        let next = rest.trim_start().chars().next();
+        if next.is_some_and(char::is_alphabetic) {
+            parts.push(text[start..index].to_string());
+            start = index + ch.len_utf8();
+        }
+    }
+    parts.push(text[start..].to_string());
+    parts
+}
+
+const CONNECTORS: &[&str] = &[
+    " and ",
+    " then ",
+    " und ",
+    " и ",
+    " et ",
+    " y ",
+    " e ",
+    " puis ",
+    " dann ",
+    " luego ",
+    " depois ",
+    " затем ",
+];
+
+fn split_connectors(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    // Lowercasing can change byte lengths for a few rare characters. If that
+    // happened, keep the message whole rather than slicing at a stale index.
+    if lower.len() != text.len() {
+        return vec![text.to_string()];
+    }
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut search = 0;
+    loop {
+        let mut found = None;
+        for connector in CONNECTORS {
+            if search >= lower.len() {
+                break;
+            }
+            if let Some(position) = lower[search..].find(connector) {
+                let index = search + position;
+                let after = index + connector.len();
+                let left = &text[start..index];
+                let right = &text[after..];
+                if intent::has_control_hint(left)
+                    && (intent::has_control_hint(right) || !intent::is_bare_value(right))
+                {
+                    found = Some((index, after));
+                    break;
+                }
+            }
+        }
+        match found {
+            Some((index, after)) => {
+                parts.push(text[start..index].to_string());
+                start = after;
+                search = after;
+            }
+            None => break,
+        }
+    }
+    parts.push(text[start..].to_string());
+    parts
 }
 
 fn unknown_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> Response {
@@ -156,6 +453,10 @@ pub fn not_running(lang: Lang) -> String {
     reply::not_running(lang)
 }
 
+pub fn applied_many(lang: Lang, changes: &[Change]) -> String {
+    reply::applied_many(lang, changes)
+}
+
 pub fn applied(lang: Lang, change: &Change) -> String {
     reply::applied(lang, change)
 }
@@ -178,7 +479,7 @@ mod tests {
         rng.shuffle(&mut samples);
         let split = samples.len() * 85 / 100;
         let (training, held_out) = samples.split_at(split);
-        let bot = ChatBot::from_samples(training, 12);
+        let bot = ChatBot::from_samples(training, 10);
         let correct = held_out
             .iter()
             .filter(|sample| bot.predict(&sample.text).0 == sample.intent)
@@ -255,5 +556,259 @@ mod tests {
         let response = bot.respond("speed", Lang::En);
         assert!(matches!(response.action, Action::Ask { .. }));
         assert!(response.reply.contains("12 cps"));
+    }
+
+    #[test]
+    fn pending_value_and_context_follow_ups() {
+        let bot = trained();
+        let mut context = Context::new();
+
+        let response = bot.respond_with("speed", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Ask {
+                intent: Intent::Speed
+            }
+        ));
+
+        let response = bot.respond_with("12 cps", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Cps(value)) if (value - 12.0).abs() < f64::EPSILON
+        ));
+
+        // A bare value now edits the last setting.
+        let response = bot.respond_with("30", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Cps(value)) if (value - 30.0).abs() < f64::EPSILON
+        ));
+
+        // “Again” repeats it.
+        let response = bot.respond_with("again", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Cps(value)) if (value - 30.0).abs() < f64::EPSILON
+        ));
+    }
+
+    #[test]
+    fn pending_answers_fill_buttons_and_themes() {
+        let bot = trained();
+        let mut context = Context::new();
+        let _ = bot.respond_with("button", Lang::En, &mut context);
+        let response = bot.respond_with("right", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Button(crate::state::Button::Right))
+        ));
+
+        let _ = bot.respond_with("theme", Lang::En, &mut context);
+        let response = bot.respond_with("ocean", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Theme(ref theme)) if theme == "ocean"
+        ));
+    }
+
+    #[test]
+    fn one_message_can_change_several_settings() {
+        let bot = trained();
+        let response = bot.respond("speed 20 and theme ocean", Lang::En);
+        let Action::ApplyMany(changes) = &response.action else {
+            panic!("expected several changes, got {:?}", response.action);
+        };
+        assert!(changes.contains(&Change::Cps(20.0)));
+        assert!(changes.contains(&Change::Theme("ocean".into())));
+        assert!(response.reply.contains("20 CPS"));
+        assert!(response.reply.contains("Ocean"));
+    }
+
+    #[test]
+    fn composite_messages_are_transactional() {
+        let bot = trained();
+        let response = bot.respond("speed 20 and nonsense", Lang::En);
+        assert!(
+            !matches!(response.action, Action::Apply(_) | Action::ApplyMany(_)),
+            "an ambiguous clause must not apply anything: {:?}",
+            response.action
+        );
+
+        let response = bot.respond("speed 20 and stop clicking", Lang::En);
+        assert!(
+            !matches!(
+                response.action,
+                Action::Apply(_) | Action::ApplyMany(_) | Action::Stop
+            ),
+            "settings and stop must not be mixed: {:?}",
+            response.action
+        );
+    }
+
+    #[test]
+    fn paraphrases_work_in_all_six_languages() {
+        let bot = trained();
+        let speeds = [
+            (Lang::En, "could you set the speed to 12 cps?", 12.0),
+            (Lang::Ru, "можешь установить скорость 15 cps", 15.0),
+            (
+                Lang::De,
+                "kannst du die geschwindigkeit auf 10 cps stellen",
+                10.0,
+            ),
+            (Lang::Fr, "peux-tu régler la vitesse à 8 cps", 8.0),
+            (Lang::Es, "puedes ajustar la velocidad a 6 cps", 6.0),
+            (Lang::Pt, "você pode definir a velocidade para 4 cps", 4.0),
+        ];
+        for (lang, text, expected) in speeds {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Cps(value)) if (value - expected).abs() < f64::EPSILON
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+
+        let themes = [
+            (Lang::En, "please switch to the ocean theme"),
+            (Lang::Ru, "переключи на тему океан"),
+            (Lang::De, "wechsle zum thema ozean"),
+            (Lang::Fr, "passe au thème océan"),
+            (Lang::Es, "cambia al tema océano"),
+            (Lang::Pt, "mude para o tema oceano"),
+        ];
+        for (lang, text) in themes {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Theme(ref theme)) if theme == "ocean"
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+    }
+
+    #[test]
+    fn compound_commands_work_in_all_six_languages() {
+        let bot = trained();
+        let cases = [
+            (Lang::En, "speed 20 and theme ocean"),
+            (Lang::Ru, "скорость 20 и тема океан"),
+            (Lang::De, "geschwindigkeit 20 und thema ozean"),
+            (Lang::Fr, "vitesse 20 et thème océan"),
+            (Lang::Es, "velocidad 20 y tema océano"),
+            (Lang::Pt, "velocidade 20 e tema oceano"),
+        ];
+        for (lang, text) in cases {
+            let response = bot.respond(text, lang);
+            let Action::ApplyMany(changes) = &response.action else {
+                panic!("{lang:?} {text:?} produced {:?}", response.action);
+            };
+            assert!(changes.contains(&Change::Cps(20.0)), "{lang:?} {text:?}");
+            assert!(
+                changes.contains(&Change::Theme("ocean".into())),
+                "{lang:?} {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dialogue_follow_ups_work_in_all_six_languages() {
+        let bot = trained();
+        let prompts = [
+            (Lang::En, "speed"),
+            (Lang::Ru, "скорость"),
+            (Lang::De, "geschwindigkeit"),
+            (Lang::Fr, "vitesse"),
+            (Lang::Es, "velocidad"),
+            (Lang::Pt, "velocidade"),
+        ];
+        for (lang, prompt) in prompts {
+            let mut context = Context::new();
+            let response = bot.respond_with(prompt, lang, &mut context);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Ask {
+                        intent: Intent::Speed
+                    }
+                ),
+                "{lang:?} {prompt:?} produced {:?}",
+                response.action
+            );
+
+            let response = bot.respond_with("25", lang, &mut context);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Cps(value)) if (value - 25.0).abs() < f64::EPSILON
+                ),
+                "{lang:?} bare 25 produced {:?}",
+                response.action
+            );
+
+            // A number on its own edits the setting used last.
+            let response = bot.respond_with("40", lang, &mut context);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Cps(value)) if (value - 40.0).abs() < f64::EPSILON
+                ),
+                "{lang:?} bare 40 produced {:?}",
+                response.action
+            );
+
+            let response = bot.respond_with("cancel", lang, &mut context);
+            assert!(matches!(response.action, Action::None));
+            let response = bot.respond_with("50", lang, &mut context);
+            assert!(
+                !matches!(response.action, Action::Apply(Change::Cps(_))),
+                "{lang:?} applied after cancel: {:?}",
+                response.action
+            );
+        }
+    }
+
+    #[test]
+    fn prompts_ask_for_missing_details() {
+        let bot = trained();
+        for (lang, prompt) in [
+            (Lang::En, "theme"),
+            (Lang::Ru, "тема"),
+            (Lang::De, "thema"),
+            (Lang::Fr, "thème"),
+            (Lang::Es, "tema"),
+            (Lang::Pt, "tema"),
+        ] {
+            let response = bot.respond(prompt, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Ask {
+                        intent: Intent::Theme
+                    }
+                ),
+                "{lang:?} {prompt:?} produced {:?}",
+                response.action
+            );
+        }
+    }
+
+    #[test]
+    fn bare_values_without_context_do_not_change_settings() {
+        let bot = trained();
+        for text in ["12", "12 cps", "50%"] {
+            let response = bot.respond(text, Lang::En);
+            assert!(
+                !matches!(response.action, Action::Apply(_) | Action::ApplyMany(_)),
+                "{text} produced {:?}",
+                response.action
+            );
+        }
     }
 }
