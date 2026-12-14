@@ -45,6 +45,11 @@ Native input, six click modes, fifteen themes, one small binary.
   current point back with one click.
 - **Simple and Advanced layouts** - a compact Start/Stop panel or the full
   tabbed interface, switchable at any time.
+- **Local assistant (experimental)** - enable it in **System > Experimental**
+  (Advanced mode), then describe a setting such as "speed 12 cps" or
+  "theme ocean" in the chat. A tiny neural network trained locally on this
+  device maps the request to the normal controls; it works in all six
+  languages, needs no network and keeps its weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
