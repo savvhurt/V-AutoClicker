@@ -653,6 +653,35 @@ mod tests {
     }
 
     #[test]
+    fn a_session_timer_releases_a_held_button() {
+        let settings = Settings::default().with_mode(ClickMode::Hold);
+        let shared = Arc::new(SharedState::new(settings, false));
+        let (backend, presses, releases, _moves) = MockBackend::new();
+        let thread_shared = shared.clone();
+        let handle = thread::spawn(move || run(thread_shared, Box::new(backend)));
+
+        shared.stop_after(Some(Duration::from_millis(30)));
+        shared.toggle();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while shared.status().enabled && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        let status = shared.status();
+        assert!(!status.enabled);
+        assert_eq!(status.stop_reason, Some(StopReason::Timer));
+        assert_eq!(presses.load(Ordering::SeqCst), 1);
+
+        while releases.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+
+        shared.quit();
+        handle.join().unwrap();
+    }
+
+    #[test]
     fn multi_click_sends_a_series_and_counts_each_click() {
         let settings = Settings::new(50.0, Button::Left, 1.0, 0.0)
             .unwrap()

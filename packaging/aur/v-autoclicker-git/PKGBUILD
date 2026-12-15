@@ -62,4 +62,5 @@ package() {
     "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSE.txt"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 README_RU.md "$pkgdir/usr/share/doc/$pkgname/README_RU.md"
+  install -Dm644 INSTALLATION.md "$pkgdir/usr/share/doc/$pkgname/INSTALLATION.md"
 }

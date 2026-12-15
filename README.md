@@ -25,8 +25,8 @@
 Native input, six click modes, fifteen themes, one small binary.
 
 [Download](https://github.com/savvhurt/V-AutoClicker/releases/latest) ·
-[CLI](#cli) ·
-[Build from source](#build-from-source)
+[Installation](INSTALLATION.md) ·
+[CLI](#cli)
 
 <img src="docs/gui.png" alt="V-AutoClicker interface" width="420">
 
@@ -53,9 +53,11 @@ Native input, six click modes, fifteen themes, one small binary.
   one message ("speed 20 and theme ocean") and remembers the previous question
   and setting for short answers ("speed", then "12"). Risky changes such as
   hotkeys, language, layout switches and profiles ask for confirmation first;
-  **Why?** shows the intent, confidence and parsed changes, and typing "undo"
-  in the chat restores the previous state. It needs no network and keeps its
-  weights only in memory.
+  click **Apply** or answer "yes"/"no" in the chat. It can also answer
+  read-only questions about the current speed, status, profile, settings and
+  click count. **Why?** shows the intent, confidence and parsed changes, and
+  typing "undo" in the chat restores the previous state. It needs no network
+  and keeps its weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
@@ -88,69 +90,15 @@ Grab the latest archive from the
 | Windows 10/11 x86_64 | `v-autoclicker-windows-x86_64.zip` |
 | Linux x86_64 | `v-autoclicker-linux-x86_64.tar.gz` |
 
-Both archives contain the binary, this README, `README_RU.md` and
-`FONT-LICENSE.txt`.
+Both archives contain the binary, this README, `README_RU.md`,
+`INSTALLATION.md` and `FONT-LICENSE.txt`. See
+[INSTALLATION.md](INSTALLATION.md) for step-by-step setup.
 
 ## Linux
 
-### Quick install
-
-```bash
-tar -xzf v-autoclicker-linux-x86_64.tar.gz
-mkdir -p ~/.local/bin
-install -m 755 v-autoclicker-linux-x86_64/v-autoclicker ~/.local/bin/
-```
-
-Make sure `~/.local/bin` is in `PATH`, then run:
-
-```bash
-v-autoclicker
-```
-
-### AUR
-
-Arch and CachyOS users can install from the AUR:
-
-```bash
-yay -S v-autoclicker-bin   # latest stable prebuilt release
-# or
-yay -S v-autoclicker-git   # built from the current main branch
-```
-
-Both packages provide `v-autoclicker`, conflict with each other, and install
-the executable as `/usr/bin/v-autoclicker`, a desktop entry, the scalable icon,
-the `uinput` udev rule and a modules-load entry. The `-git` package tracks new
-commits between releases; `-bin` stays on the latest stable tag. Keep system
-installs updated with your AUR helper rather than replacing the packaged binary
-through the in-app updater.
-
-### Allow access to `/dev/uinput`
-
-```bash
-test -w /dev/uinput && echo "uinput: writable"
-```
-
-If the check fails, load the module and add a udev rule:
-
-```bash
-sudo modprobe uinput
-```
-
-Create `/etc/udev/rules.d/99-uinput.rules`:
-
-```udev
-KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess"
-```
-
-Then reload the rules and log in again:
-
-```bash
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
-
-On CachyOS/niri access is usually configured through ACL; after a kernel update
-you may need `sudo modprobe uinput` again.
+See [INSTALLATION.md](INSTALLATION.md#linux-generic-archive) for the archive,
+`/dev/uinput` setup, updates and removal, plus distribution-specific notes for
+Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 
 ### Autostart and hotkey
 
@@ -204,14 +152,12 @@ segment or pass `--hold-button` on the command line.
 
 ## Windows
 
-### Quick start
+### Install
 
-1. Download and extract `v-autoclicker-windows-x86_64.zip`.
-2. Run `v-autoclicker.exe`. The GUI opens.
-3. Press the power button, or use the default hotkey **Ctrl+Alt+C**.
-
-No installer, drivers or administrator rights are needed. SmartScreen may warn
-about an unsigned binary.
+Download and extract `v-autoclicker-windows-x86_64.zip`, then run
+`v-autoclicker.exe`. No installer, drivers or administrator rights are needed.
+See [INSTALLATION.md](INSTALLATION.md#windows) for SmartScreen, the optional
+`PATH` entry, updates and removal.
 
 ### Hotkeys, tray and autostart
 
@@ -241,6 +187,8 @@ v-autoclicker toggle          # start the daemon if needed and toggle clicking
 v-autoclicker on              # start clicking
 v-autoclicker off             # stop clicking
 v-autoclicker status          # state, measured CPS and hotkeys
+v-autoclicker status --json   # same state as JSON for scripts
+v-autoclicker profiles        # presets and custom profiles from gui.toml
 v-autoclicker quit            # stop the daemon
 v-autoclicker daemon --detach # background daemon
 ```
@@ -252,10 +200,23 @@ v-autoclicker run --cps 50 --button left --hold-ms 10
 v-autoclicker on --cps 100 --button right --limit 200 --delay-ms 1500
 v-autoclicker on --cps 20 --multi-click 2 --x 640 --y 360
 v-autoclicker on --button left --hold-button
+v-autoclicker on --duration-secs 30
+```
+
+Profiles stored by the GUI can be used directly. `--profile` replaces every
+click flag for that command, and the daemon stops the session on its own after
+the requested duration, even if the terminal is closed:
+
+```bash
+v-autoclicker profiles
+v-autoclicker profiles --json
+v-autoclicker on --profile gaming
+v-autoclicker run --profile default --duration-secs 10
 ```
 
 | Option | Default | Description |
 |---|---:|---|
+| `--profile NAME` | - | Load all click settings from `gui.toml`; conflicts with the click flags below |
 | `--cps N` | `50` | Clicks per second, `0.2-1000` |
 | `--button left\|right\|middle` | `left` | Mouse button |
 | `--hold-ms MS` | `10` | Button hold time, `0.1-5000` |
@@ -265,12 +226,15 @@ v-autoclicker on --button left --hold-button
 | `--multi-click N` | `1` | Clicks per pulse: `1`, `2` or `3` |
 | `--x X`, `--y Y` | - | Fixed point; both are required together |
 | `--hold-button` | - | Hold the selected button down until toggled off |
-| `--duration-secs SECS` | - | `run` only: stop after N seconds |
+| `--duration-secs SECS` | - | `on` and `run`: stop after N seconds |
 | `--hotkey COMBO` | `ctrl+alt+c` | Windows only, applied live |
 | `--hold-hotkey COMBO` | - | Windows hold-to-click key |
 | `--detach` | - | `daemon` only: continue in the background |
+| `--json` | - | `status` and `profiles` only: machine-readable output |
 
-Sequence and random mode intervals are configured in the GUI.
+Sequence and random mode intervals are configured in the GUI. `status --json`
+prints `{"running":false}` and exits successfully when the daemon is not
+running, so scripts can probe it safely.
 
 ## GUI and themes
 
@@ -415,52 +379,9 @@ Development builds (`cargo run`) can check for updates but cannot install them.
 
 ## Build from source
 
-Requires Rust 1.92+ for the GUI (the CLI builds on older versions).
-
-```bash
-git clone https://github.com/savvhurt/V-AutoClicker.git
-cd V-AutoClicker
-cargo build --release --features gui
-```
-
-CLI only:
-
-```bash
-cargo build --release
-```
-
-The binary is at `target/release/v-autoclicker` (`v-autoclicker.exe` on Windows).
-
-### Linux build dependencies
-
-| Distribution | Command |
-|---|---|
-| Arch / CachyOS | `sudo pacman -S --needed base-devel pkgconf` |
-| Debian / Ubuntu | `sudo apt install build-essential pkg-config` |
-| Fedora | `sudo dnf install gcc make pkgconf-pkg-config` |
-| openSUSE | `sudo zypper install -t pattern devel_basis` |
-
-### Windows build dependencies
-
-Install [Rust](https://rustup.rs) with the MSVC toolchain and
-[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-with **Desktop development with C++**.
-
-```powershell
-rustup default stable-msvc
-cargo build --release --features gui
-```
-
-### Cross-compiling for Windows from Linux
-
-```bash
-rustup target add x86_64-pc-windows-msvc
-cargo install cargo-xwin
-cargo xwin build --release --features gui --target x86_64-pc-windows-msvc
-```
-
-The result is
-`target/x86_64-pc-windows-msvc/release/v-autoclicker.exe`.
+See [INSTALLATION.md](INSTALLATION.md#build-from-source-all-platforms) for
+requirements, per-distribution build dependencies, the CLI-only build and
+cross-compiling for Windows.
 
 ## How it works
 

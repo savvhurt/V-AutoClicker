@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use crate::backend;
-use crate::cli::{DaemonArgs, RunArgs};
+use crate::cli::{DaemonArgs, RunArgs, duration_from_secs};
 use crate::ipc;
 use crate::platform;
 use crate::scheduler;
@@ -13,14 +13,7 @@ use crate::state::{Settings, SharedState};
 
 pub fn run_foreground(args: RunArgs) -> Result<()> {
     let settings = args.click.to_settings()?;
-    if let Some(seconds) = args.duration_secs {
-        if !seconds.is_finite() || seconds <= 0.0 {
-            bail!("--duration-secs must be a positive number");
-        }
-        if Duration::try_from_secs_f64(seconds).is_err() {
-            bail!("--duration-secs is too large");
-        }
-    }
+    let duration = args.duration_secs.map(duration_from_secs).transpose()?;
 
     let _timer = platform::timer_resolution();
     let backend = backend::create()?;
@@ -28,10 +21,10 @@ pub fn run_foreground(args: RunArgs) -> Result<()> {
 
     install_ctrlc(shared.clone(), true)?;
 
-    if let Some(seconds) = args.duration_secs {
+    if let Some(duration) = duration {
         let shared = shared.clone();
         thread::spawn(move || {
-            thread::sleep(Duration::from_secs_f64(seconds));
+            thread::sleep(duration);
             shared.quit();
         });
     }

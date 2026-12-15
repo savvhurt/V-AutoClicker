@@ -10,7 +10,7 @@
 use super::data::Sample;
 use super::intent::Intent;
 
-pub const CLASSES: usize = 24;
+pub const CLASSES: usize = 25;
 pub const VOCAB: usize = 1024;
 pub const EMBED: usize = 16;
 pub const HIDDEN: usize = 20;

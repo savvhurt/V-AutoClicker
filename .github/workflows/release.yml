@@ -55,6 +55,7 @@ jobs:
           Copy-Item target/release/v-autoclicker.exe dist/
           Copy-Item README.md dist/
           Copy-Item README_RU.md dist/
+          Copy-Item INSTALLATION.md dist/
           Copy-Item assets/fonts/LICENSE.txt dist/FONT-LICENSE.txt
           Compress-Archive -Path dist/* -DestinationPath v-autoclicker-windows-x86_64.zip
           # Raw executable for the in-app updater.
@@ -105,6 +106,7 @@ jobs:
           cp target/release/v-autoclicker dist/v-autoclicker-linux-x86_64/
           cp README.md dist/v-autoclicker-linux-x86_64/
           cp README_RU.md dist/v-autoclicker-linux-x86_64/
+          cp INSTALLATION.md dist/v-autoclicker-linux-x86_64/
           cp assets/fonts/LICENSE.txt dist/v-autoclicker-linux-x86_64/FONT-LICENSE.txt
           chmod +x dist/v-autoclicker-linux-x86_64/v-autoclicker
           tar -C dist -czf v-autoclicker-linux-x86_64.tar.gz v-autoclicker-linux-x86_64

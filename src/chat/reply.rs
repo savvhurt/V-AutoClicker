@@ -3,6 +3,7 @@
 //! substituted into it.
 
 use crate::i18n::Lang;
+use crate::state::{Button, ClickMode};
 
 use super::intent::{Change, Intent, button_label, language_label, mode_label, theme_label};
 
@@ -454,6 +455,7 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
         | Intent::Slower
         | Intent::Start
         | Intent::Stop
+        | Intent::Query
         | Intent::Help
         | Intent::Unknown => pick(
             lang,
@@ -573,6 +575,155 @@ pub fn cancelled(lang: Lang) -> String {
     .to_string()
 }
 
+// Read-only answers. They describe the current state and never mutate it.
+
+pub fn answer_speed(lang: Lang, cps: f64) -> String {
+    fill(
+        pick(
+            lang,
+            "Current speed: {} CPS.",
+            "Текущая скорость: {} CPS.",
+            "Aktuelle Geschwindigkeit: {} CPS.",
+            "Vitesse actuelle : {} CPS.",
+            "Velocidad actual: {} CPS.",
+            "Velocidade atual: {} CPS.",
+        ),
+        &[number(cps)],
+    )
+}
+
+pub fn answer_clicks(lang: Lang, session: u64, limit: u64) -> String {
+    let session = number(session as f64);
+    if limit == 0 {
+        fill(
+            pick(
+                lang,
+                "This session: {} clicks.",
+                "В этой сессии: {} кликов.",
+                "In dieser Sitzung: {} Klicks.",
+                "Cette session : {} clics.",
+                "Esta sesión: {} clics.",
+                "Nesta sessão: {} cliques.",
+            ),
+            &[session],
+        )
+    } else {
+        fill(
+            pick(
+                lang,
+                "This session: {} of {} clicks.",
+                "В этой сессии: {} из {} кликов.",
+                "In dieser Sitzung: {} von {} Klicks.",
+                "Cette session : {} sur {} clics.",
+                "Esta sesión: {} de {} clics.",
+                "Nesta sessão: {} de {} cliques.",
+            ),
+            &[session, number(limit as f64)],
+        )
+    }
+}
+
+pub fn answer_status(lang: Lang, running: bool, starting: bool, cps: f64, session: u64) -> String {
+    if starting {
+        fill(
+            pick(
+                lang,
+                "Starting at {} CPS after the delay.",
+                "Запускаюсь на {} CPS после задержки.",
+                "Startet nach der Verzögerung mit {} CPS.",
+                "Démarrage à {} CPS après le délai.",
+                "Iniciando a {} CPS después del retraso.",
+                "Iniciando a {} CPS após o atraso.",
+            ),
+            &[number(cps)],
+        )
+    } else if running {
+        fill(
+            pick(
+                lang,
+                "Clicking is running at {} CPS ({} clicks this session).",
+                "Клики идут на {} CPS ({} кликов в этой сессии).",
+                "Das Klicken läuft mit {} CPS ({} Klicks in dieser Sitzung).",
+                "Les clics sont en cours à {} CPS ({} clics cette session).",
+                "Los clics están activos a {} CPS ({} clics esta sesión).",
+                "Os cliques estão ativos a {} CPS ({} cliques nesta sessão).",
+            ),
+            &[number(cps), number(session as f64)],
+        )
+    } else {
+        pick(
+            lang,
+            "Clicking is stopped.",
+            "Клики остановлены.",
+            "Das Klicken ist gestoppt.",
+            "Les clics sont arrêtés.",
+            "Los clics están detenidos.",
+            "Os cliques estão parados.",
+        )
+        .to_string()
+    }
+}
+
+pub fn answer_profile(lang: Lang, name: &str) -> String {
+    fill(
+        pick(
+            lang,
+            "Active profile: {}.",
+            "Активный профиль: {}.",
+            "Aktives Profil: {}.",
+            "Profil actif : {}.",
+            "Perfil activo: {}.",
+            "Perfil ativo: {}.",
+        ),
+        &[name.to_string()],
+    )
+}
+
+pub fn answer_settings(
+    lang: Lang,
+    cps: f64,
+    hold_ms: f64,
+    limit: u64,
+    mode: ClickMode,
+    button: Button,
+) -> String {
+    fill(
+        pick(
+            lang,
+            "Speed {} CPS, hold {} ms, limit {}, mode {}, button {}.",
+            "Скорость {} CPS, удержание {} мс, лимит {}, режим {}, кнопка {}.",
+            "Geschwindigkeit {} CPS, Haltezeit {} ms, Limit {}, Modus {}, Taste {}.",
+            "Vitesse {} CPS, maintien {} ms, limite {}, mode {}, bouton {}.",
+            "Velocidad {} CPS, mantenimiento {} ms, límite {}, modo {}, botón {}.",
+            "Velocidade {} CPS, duração {} ms, limite {}, modo {}, botão {}.",
+        ),
+        &[
+            number(cps),
+            number(hold_ms),
+            limit_text(lang, limit),
+            mode_label(lang, mode).to_string(),
+            button_label(lang, button).to_string(),
+        ],
+    )
+}
+
+fn limit_text(lang: Lang, limit: u64) -> String {
+    if limit == 0 {
+        pick(
+            lang,
+            "no limit",
+            "без лимита",
+            "kein Limit",
+            "sans limite",
+            "sin límite",
+            "sem limite",
+        )
+        .to_string()
+    } else {
+        number(limit as f64)
+    }
+}
+
 pub fn mixed_start(lang: Lang) -> String {
     pick(
         lang,
@@ -622,12 +773,25 @@ pub fn clarify(lang: Lang, intents: &[Intent]) -> String {
 pub fn start(lang: Lang) -> String {
     pick(
         lang,
-        "Ready to start. Confirm below; the pointer guard still applies.",
-        "Готов начать. Подтвердите ниже; защита курсора всё ещё действует.",
-        "Bereit zum Start. Bestätige unten; der Cursor-Schutz gilt weiterhin.",
-        "Prêt à démarrer. Confirmez ci-dessous ; la protection du curseur reste active.",
-        "Listo para iniciar. Confirma abajo; la protección del cursor sigue activa.",
-        "Pronto para iniciar. Confirme abaixo; a proteção do cursor continua válida.",
+        "Ready to start. Press Start below or reply “yes”; the pointer guard still applies.",
+        "Готов начать. Нажмите «Старт» ниже или ответьте «да»; защита курсора всё ещё действует.",
+        "Bereit zum Start. Drücke unten auf Start oder antworte „ja“; der Cursor-Schutz gilt weiterhin.",
+        "Prêt à démarrer. Cliquez sur Démarrer ci-dessous ou répondez « oui » ; la protection du curseur reste active.",
+        "Listo para iniciar. Pulsa Iniciar abajo o responde «sí»; la protección del cursor sigue activa.",
+        "Pronto para iniciar. Clique em Iniciar abaixo ou responda “sim”; a proteção do cursor continua válida.",
+    )
+    .to_string()
+}
+
+pub fn starting(lang: Lang) -> String {
+    pick(
+        lang,
+        "Starting.",
+        "Запускаю.",
+        "Startet.",
+        "Démarrage.",
+        "Iniciando.",
+        "Iniciando.",
     )
     .to_string()
 }

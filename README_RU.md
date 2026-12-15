@@ -25,8 +25,8 @@
 Нативный ввод, шесть режимов кликов, пятнадцать тем, один небольшой бинарник.
 
 [Скачать](https://github.com/savvhurt/V-AutoClicker/releases/latest) ·
-[CLI](#cli) ·
-[Сборка из исходников](#сборка-из-исходников)
+[Установка](INSTALLATION.md) ·
+[CLI](#cli)
 
 <img src="docs/gui.png" alt="Интерфейс V-AutoClicker" width="420">
 
@@ -54,10 +54,12 @@
   настройки; работают все шесть языков, слова-паразиты и небольшие опечатки не
   мешают, а несколько изменений можно указать в одном сообщении («скорость 20
   и тема ocean»). Рискованные изменения — горячие клавиши, язык, смена
-  интерфейса и профили — сначала запрашивают подтверждение; **Почему?**
-  показывает намерение, уверенность и разобранные изменения, а команда
-  «отмени последнее» в чате возвращает прежнее состояние. Сеть не нужна, а веса
-  хранятся только в памяти.
+  интерфейса и профили — сначала запрашивают подтверждение; нажмите
+  **Применить** или ответьте «да»/«нет» в чате. Помощник также отвечает на
+  вопросы о текущей скорости, статусе, профиле, настройках и числе кликов.
+  **Почему?** показывает намерение, уверенность и разобранные изменения, а
+  команда «отмени последнее» в чате возвращает прежнее состояние. Сеть не
+  нужна, а веса хранятся только в памяти.
 - **Пипетка** для захвата координат; одиночные, двойные и тройные клики.
 - **Профили кликов** с переносимым экспортом и импортом `.toml` и переключением
   в один клик на вкладке «Система».
@@ -90,69 +92,15 @@
 | Windows 10/11 x86_64 | `v-autoclicker-windows-x86_64.zip` |
 | Linux x86_64 | `v-autoclicker-linux-x86_64.tar.gz` |
 
-Оба архива содержат бинарник, этот README, `README_RU.md` и
-`FONT-LICENSE.txt`.
+Оба архива содержат бинарник, этот README, `README_RU.md`,
+`INSTALLATION.md` и `FONT-LICENSE.txt`. Пошаговая установка описана в
+[INSTALLATION.md](INSTALLATION.md).
 
 ## Linux
 
-### Быстрая установка
-
-```bash
-tar -xzf v-autoclicker-linux-x86_64.tar.gz
-mkdir -p ~/.local/bin
-install -m 755 v-autoclicker-linux-x86_64/v-autoclicker ~/.local/bin/
-```
-
-Убедитесь, что `~/.local/bin` есть в `PATH`, затем запустите:
-
-```bash
-v-autoclicker
-```
-
-### AUR
-
-Для Arch и CachyOS пакеты доступны в AUR:
-
-```bash
-yay -S v-autoclicker-bin   # последний стабильный готовый бинарник
-# или
-yay -S v-autoclicker-git   # сборка из текущей ветки main
-```
-
-Оба пакета предоставляют `v-autoclicker`, конфликтуют друг с другом и
-устанавливают `/usr/bin/v-autoclicker`, ярлык приложения, масштабируемую
-иконку, правило udev для `uinput` и запись для загрузки модуля. Пакет `-git`
-следит за новыми коммитами между релизами, `-bin` остаётся на последнем
-стабильном теге. Встроенное обновление для системных установок отключено —
-обновляйте пакет через AUR.
-
-### Доступ к `/dev/uinput`
-
-```bash
-test -w /dev/uinput && echo "uinput: writable"
-```
-
-Если проверка не прошла, загрузите модуль и добавьте правило udev:
-
-```bash
-sudo modprobe uinput
-```
-
-Создайте `/etc/udev/rules.d/99-uinput.rules`:
-
-```udev
-KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess"
-```
-
-Затем перезагрузите правила и войдите в систему заново:
-
-```bash
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-```
-
-В CachyOS/niri доступ обычно настраивается через ACL; после обновления ядра
-может понадобиться снова выполнить `sudo modprobe uinput`.
+Смотрите [INSTALLATION.md](INSTALLATION.md#linux-generic-archive): архив,
+настройка `/dev/uinput`, обновление и удаление, а также заметки для
+Debian/Ubuntu, Fedora/RHEL/openSUSE и Arch/CachyOS.
 
 ### Автозапуск и горячая клавиша
 
@@ -208,15 +156,12 @@ V-AutoClicker. **Вставить** читает `x, y` из буфера обм
 
 ## Windows
 
-### Быстрый старт
+### Установка
 
-1. Скачайте и распакуйте `v-autoclicker-windows-x86_64.zip`.
-2. Запустите `v-autoclicker.exe`. Откроется GUI.
-3. Нажмите кнопку питания или используйте горячую клавишу по умолчанию
-   **Ctrl+Alt+C**.
-
-Установщик, драйверы и права администратора не нужны. SmartScreen может
-предупредить о неподписанном бинарнике.
+Скачайте и распакуйте `v-autoclicker-windows-x86_64.zip`, затем запустите
+`v-autoclicker.exe`. Установщик, драйверы и права администратора не нужны.
+Про SmartScreen, добавление в `PATH`, обновление и удаление см.
+[INSTALLATION.md](INSTALLATION.md#windows).
 
 ### Горячие клавиши, трей и автозапуск
 
@@ -249,6 +194,8 @@ v-autoclicker toggle          # запустить демон при необх�
 v-autoclicker on              # начать кликать
 v-autoclicker off             # остановить клики
 v-autoclicker status          # состояние, измеренный CPS и горячие клавиши
+v-autoclicker status --json   # то же состояние в JSON для скриптов
+v-autoclicker profiles        # пресеты и свои профили из gui.toml
 v-autoclicker quit            # остановить демон
 v-autoclicker daemon --detach # фоновый демон
 ```
@@ -260,10 +207,23 @@ v-autoclicker run --cps 50 --button left --hold-ms 10
 v-autoclicker on --cps 100 --button right --limit 200 --delay-ms 1500
 v-autoclicker on --cps 20 --multi-click 2 --x 640 --y 360
 v-autoclicker on --button left --hold-button
+v-autoclicker on --duration-secs 30
+```
+
+Профили, сохранённые в GUI, можно использовать напрямую. `--profile` заменяет
+все флаги кликов для этой команды, а по `--duration-secs` демон сам
+останавливает сессию, даже если терминал закрыт:
+
+```bash
+v-autoclicker profiles
+v-autoclicker profiles --json
+v-autoclicker on --profile gaming
+v-autoclicker run --profile default --duration-secs 10
 ```
 
 | Параметр | По умолчанию | Описание |
 |---|---:|---|
+| `--profile NAME` | - | Взять все настройки кликов из `gui.toml`; несовместим с флагами ниже |
 | `--cps N` | `50` | Кликов в секунду, `0.2-1000` |
 | `--button left\|right\|middle` | `left` | Кнопка мыши |
 | `--hold-ms MS` | `10` | Время удержания кнопки, `0.1-5000` |
@@ -273,12 +233,15 @@ v-autoclicker on --button left --hold-button
 | `--multi-click N` | `1` | Кликов за импульс: `1`, `2` или `3` |
 | `--x X`, `--y Y` | - | Фиксированная точка; задаются только вместе |
 | `--hold-button` | - | Держать выбранную кнопку до выключения режима |
-| `--duration-secs SECS` | - | Только для `run`: остановиться через N секунд |
+| `--duration-secs SECS` | - | `on` и `run`: остановиться через N секунд |
 | `--hotkey COMBO` | `ctrl+alt+c` | Только Windows, применяется сразу |
 | `--hold-hotkey COMBO` | - | Клавиша клика по удержанию в Windows |
 | `--detach` | - | Только для `daemon`: продолжить в фоне |
+| `--json` | - | Только `status` и `profiles`: вывод для скриптов |
 
 Интервалы режимов последовательности и случайного режима настраиваются в GUI.
+Если демон не запущен, `status --json` печатает `{"running":false}` и
+завершается успешно, поэтому его можно безопасно вызывать из скриптов.
 
 ## GUI и темы
 
@@ -432,53 +395,9 @@ key = "space"
 
 ## Сборка из исходников
 
-Для GUI требуется Rust 1.92+ (CLI собирается и на более старых версиях).
-
-```bash
-git clone https://github.com/savvhurt/V-AutoClicker.git
-cd V-AutoClicker
-cargo build --release --features gui
-```
-
-Только CLI:
-
-```bash
-cargo build --release
-```
-
-Бинарник находится в `target/release/v-autoclicker` (`v-autoclicker.exe` в
-Windows).
-
-### Зависимости для сборки в Linux
-
-| Дистрибутив | Команда |
-|---|---|
-| Arch / CachyOS | `sudo pacman -S --needed base-devel pkgconf` |
-| Debian / Ubuntu | `sudo apt install build-essential pkg-config` |
-| Fedora | `sudo dnf install gcc make pkgconf-pkg-config` |
-| openSUSE | `sudo zypper install -t pattern devel_basis` |
-
-### Зависимости для сборки в Windows
-
-Установите [Rust](https://rustup.rs) с инструментарием MSVC и
-[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-с компонентом **Desktop development with C++**.
-
-```powershell
-rustup default stable-msvc
-cargo build --release --features gui
-```
-
-### Кросс-компиляция для Windows из Linux
-
-```bash
-rustup target add x86_64-pc-windows-msvc
-cargo install cargo-xwin
-cargo xwin build --release --features gui --target x86_64-pc-windows-msvc
-```
-
-Результат —
-`target/x86_64-pc-windows-msvc/release/v-autoclicker.exe`.
+Требования, зависимости для каждого дистрибутива, сборка только CLI и
+кросс-компиляция для Windows описаны в
+[INSTALLATION.md](INSTALLATION.md#build-from-source-all-platforms).
 
 ## Как это работает
 

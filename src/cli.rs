@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -28,13 +30,48 @@ pub enum Command {
     /// Disable clicking
     Off,
     /// Print daemon state and measured click rate
-    Status,
+    Status(StatusArgs),
+    /// List click profiles from gui.toml
+    Profiles(ProfilesArgs),
     /// Stop the daemon and release the mouse button
     Quit,
 }
 
+#[derive(Args, Debug)]
+pub struct StatusArgs {
+    /// Print the status as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ProfilesArgs {
+    /// Print the list as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
 #[derive(Args, Debug, Clone)]
 pub struct ClickArgs {
+    /// Load every click setting from a profile in gui.toml
+    #[arg(
+        long,
+        value_name = "NAME",
+        conflicts_with_all = [
+            "cps",
+            "button",
+            "hold_ms",
+            "jitter_pct",
+            "limit",
+            "delay_ms",
+            "multi_click",
+            "x",
+            "y",
+            "hold_button"
+        ]
+    )]
+    pub profile: Option<String>,
+
     /// Target clicks per second (0.2 - 1000)
     #[arg(long, default_value_t = 50.0, value_name = "N")]
     pub cps: f64,
@@ -90,6 +127,10 @@ pub struct RunArgs {
 pub struct OnArgs {
     #[command(flatten)]
     pub click: ClickArgs,
+
+    /// Stop automatically after SECS seconds
+    #[arg(long, value_name = "SECS")]
+    pub duration_secs: Option<f64>,
 }
 
 #[derive(Args, Debug)]
@@ -124,8 +165,27 @@ impl From<ButtonArg> for Button {
     }
 }
 
+pub fn duration_from_secs(seconds: f64) -> Result<Duration> {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        anyhow::bail!("duration must be a positive number");
+    }
+    Duration::try_from_secs_f64(seconds).map_err(|_| anyhow::anyhow!("duration is too large"))
+}
+
 impl ClickArgs {
     pub fn to_settings(&self) -> Result<Settings> {
+        if let Some(name) = &self.profile {
+            #[cfg(feature = "gui")]
+            {
+                return crate::gui::cli_profile_settings(name);
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                let _ = name;
+                anyhow::bail!("--profile requires a build with the gui feature");
+            }
+        }
+
         let target = match (self.x, self.y) {
             (Some(x), Some(y)) => Some(Point::new(x, y)),
             (None, None) => None,
@@ -151,5 +211,85 @@ impl ClickArgs {
     pub fn to_wire_command(&self) -> Result<String> {
         let settings = self.to_settings()?;
         Ok(settings.to_wire_command("ON"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_accepts_a_duration_and_a_profile() {
+        let cli = Cli::try_parse_from([
+            "v-autoclicker",
+            "on",
+            "--duration-secs",
+            "30",
+            "--profile",
+            "gaming",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Command::On(args) => {
+                assert_eq!(args.duration_secs, Some(30.0));
+                assert_eq!(args.click.profile.as_deref(), Some("gaming"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn run_accepts_a_profile_too() {
+        let cli = Cli::try_parse_from(["v-autoclicker", "run", "--profile", "default"]).unwrap();
+        match cli.command {
+            Command::Run(args) => assert_eq!(args.click.profile.as_deref(), Some("default")),
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_profile_cannot_be_mixed_with_click_flags() {
+        for flags in [
+            vec!["--cps", "12"],
+            vec!["--button", "right"],
+            vec!["--hold-ms", "20"],
+            vec!["--jitter-pct", "5"],
+            vec!["--limit", "10"],
+            vec!["--delay-ms", "100"],
+            vec!["--multi-click", "2"],
+            vec!["--x", "10", "--y", "20"],
+            vec!["--hold-button"],
+        ] {
+            let mut args = vec!["v-autoclicker", "on", "--profile", "gaming"];
+            args.extend_from_slice(&flags);
+            assert!(
+                Cli::try_parse_from(args).is_err(),
+                "--profile must conflict with {flags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_and_profiles_accept_the_json_flag() {
+        let cli = Cli::try_parse_from(["v-autoclicker", "status", "--json"]).unwrap();
+        assert!(matches!(cli.command, Command::Status(args) if args.json));
+
+        let cli = Cli::try_parse_from(["v-autoclicker", "profiles", "--json"]).unwrap();
+        assert!(matches!(cli.command, Command::Profiles(args) if args.json));
+    }
+
+    #[test]
+    fn duration_validation_rejects_non_positive_values() {
+        for value in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                duration_from_secs(value).is_err(),
+                "{value} must be rejected"
+            );
+        }
+        assert_eq!(
+            duration_from_secs(1.5).unwrap(),
+            Duration::from_millis(1500)
+        );
     }
 }

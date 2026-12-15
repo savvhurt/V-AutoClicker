@@ -1006,6 +1006,94 @@ pub fn config_path() -> Result<PathBuf> {
     Ok(directory.join("v-autoclicker").join("gui.toml"))
 }
 
+/// One entry printed by `v-autoclicker profiles`.
+pub struct CliProfileInfo {
+    pub name: String,
+    pub preset: bool,
+    pub active: bool,
+}
+
+/// Profiles are stored in `gui.toml`, so the CLI reads the same file as the
+/// window instead of keeping a second configuration format.
+pub fn cli_profile_list() -> Result<Vec<CliProfileInfo>> {
+    let loaded = load();
+    let config = loaded.config;
+    let mut profiles = Vec::with_capacity(Preset::ALL.len() + config.profiles.len());
+
+    for preset in Preset::ALL {
+        profiles.push(CliProfileInfo {
+            name: preset.id().to_string(),
+            preset: true,
+            active: matches!(&config.active_profile, ActiveProfile::Preset(active) if *active == preset),
+        });
+    }
+    for profile in &config.profiles {
+        profiles.push(CliProfileInfo {
+            name: profile.name.clone(),
+            preset: false,
+            active: matches!(
+                &config.active_profile,
+                ActiveProfile::User(active) if active.eq_ignore_ascii_case(&profile.name)
+            ),
+        });
+    }
+
+    Ok(profiles)
+}
+
+/// Resolves a profile name for `on`/`run --profile`. The `default` preset is
+/// always available, and `user:` can target a custom profile whose name
+/// collides with a preset.
+pub fn cli_profile_settings(name: &str) -> Result<Settings> {
+    let raw = name.trim();
+    if raw.is_empty() {
+        anyhow::bail!("the profile name is empty");
+    }
+
+    if let Some(user) = raw.strip_prefix("user:") {
+        let loaded = load();
+        return find_cli_profile(&loaded.config.profiles, user);
+    }
+    if let Some(preset) = raw.strip_prefix("preset:") {
+        return Preset::parse(preset)
+            .map(Preset::settings)
+            .ok_or_else(|| anyhow::anyhow!("unknown preset `{preset}`"));
+    }
+    if let Some(preset) = Preset::parse(raw) {
+        return Ok(preset.settings());
+    }
+
+    let loaded = load();
+    match find_cli_profile(&loaded.config.profiles, raw) {
+        Ok(settings) => Ok(settings),
+        Err(_) => {
+            let mut available: Vec<String> = Preset::ALL
+                .iter()
+                .map(|preset| preset.id().to_string())
+                .collect();
+            available.extend(
+                loaded
+                    .config
+                    .profiles
+                    .iter()
+                    .map(|profile| profile.name.clone()),
+            );
+            anyhow::bail!(
+                "unknown profile `{raw}`; available profiles: {}",
+                available.join(", ")
+            )
+        }
+    }
+}
+
+fn find_cli_profile(profiles: &[Profile], name: &str) -> Result<Settings> {
+    profiles
+        .iter()
+        .find(|profile| profile.name.eq_ignore_ascii_case(name.trim()))
+        .map(|profile| profile.settings)
+        .ok_or_else(|| anyhow::anyhow!("unknown user profile `{name}`"))
+}
+
 #[cfg(test)]
 pub fn parse(text: &str) -> Result<Settings> {
     let persisted: PersistedSettings =
@@ -1571,6 +1659,22 @@ mod tests {
         assert_eq!(loaded.config.custom_themes[0].name, "Good");
         assert_eq!(loaded.config.theme, ThemeChoice::Builtin(Theme::Paper));
         assert!(loaded.warning.unwrap().contains("skipped"));
+    }
+
+    #[test]
+    fn cli_profiles_match_names_case_insensitively() {
+        let profiles = vec![Profile {
+            name: "Gaming".to_string(),
+            settings: Settings::new(120.0, Button::Right, 20.0, 5.0).unwrap(),
+        }];
+        let matched = find_cli_profile(&profiles, "  gaming  ").unwrap();
+        assert_eq!(matched.cps, 120.0);
+        assert_eq!(matched.button, Button::Right);
+        assert!(find_cli_profile(&profiles, "missing").is_err());
+
+        let preset = cli_profile_settings("DEFAULT").unwrap();
+        assert_eq!(preset.cps, Settings::default().cps);
+        assert!(cli_profile_settings("preset:nope").is_err());
     }
 
     #[test]

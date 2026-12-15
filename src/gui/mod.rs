@@ -1,5 +1,5 @@
 mod app;
-mod config;
+pub(crate) mod config;
 mod profiles;
 mod theme;
 #[cfg(windows)]
@@ -8,3 +8,4 @@ mod widgets;
 mod worker;
 
 pub use app::run;
+pub use config::{CliProfileInfo, cli_profile_list, cli_profile_settings};

@@ -12,8 +12,11 @@ mod intent;
 mod model;
 mod reply;
 
-pub use intent::{Change, Intent, Slots};
-pub use reply::{profile_missing, stopping};
+pub use intent::{Change, Intent, QueryKind, Slots, confirmation};
+pub use reply::{
+    answer_clicks, answer_profile, answer_settings, answer_speed, answer_status, profile_missing,
+    starting, stopping,
+};
 
 use crate::i18n::Lang;
 
@@ -31,6 +34,8 @@ pub enum Action {
     Cancel,
     Start,
     Stop,
+    /// A read-only question; the GUI fills in the reply from its own state.
+    Answer(QueryKind),
     Help,
     Unknown {
         suggestions: Vec<Intent>,
@@ -214,6 +219,7 @@ impl ChatBot {
             | Action::None
             | Action::Unknown { .. }
             | Action::Help
+            | Action::Answer(_)
             | Action::Start
             | Action::Stop => {
                 context.pending = None;
@@ -271,6 +277,12 @@ impl ChatBot {
                 confidence,
                 reply: reply::help(lang),
                 action: Action::Help,
+            },
+            Intent::Query => Response {
+                intent,
+                confidence,
+                reply: String::new(),
+                action: Action::Answer(intent::query_kind(text).unwrap_or(QueryKind::Settings)),
             },
             Intent::Unknown => unknown_response(lang, self, text, confidence),
             _ => match intent::change_for(intent, &slots) {
@@ -493,7 +505,7 @@ fn unknown_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> R
         .ranked(text, 4)
         .into_iter()
         .map(|(intent, _)| intent)
-        .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help))
+        .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help | Intent::Query))
         .take(3)
         .collect::<Vec<_>>();
     Response {
@@ -509,7 +521,7 @@ fn clarify_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> R
         .ranked(text, 4)
         .into_iter()
         .map(|(intent, _)| intent)
-        .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help))
+        .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help | Intent::Query))
         .take(3)
         .collect::<Vec<_>>();
     Response {
@@ -977,6 +989,144 @@ mod tests {
                 !matches!(response.action, Action::Apply(_) | Action::ApplyMany(_)),
                 "{text} produced {:?}",
                 response.action
+            );
+        }
+    }
+
+    #[test]
+    fn fractional_speeds_keep_the_low_range() {
+        let bot = trained();
+        for (lang, text, expected) in [
+            (Lang::En, "speed 0.2 cps", 0.2),
+            (Lang::En, "speed 0,5 cps", 0.5),
+            (Lang::Ru, "скорость 0,4", 0.4),
+            (Lang::De, "geschwindigkeit 0,3", 0.3),
+            (Lang::Fr, "vitesse 0,6", 0.6),
+            (Lang::Es, "velocidad 0,8", 0.8),
+            (Lang::Pt, "velocidade 0,25", 0.25),
+        ] {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::Cps(value)) if (value - expected).abs() < 1e-9
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+    }
+
+    #[test]
+    fn confirmations_are_short_and_explicit() {
+        for text in [
+            "yes",
+            "ok",
+            "apply",
+            "go ahead",
+            "да",
+            "применить",
+            "ja",
+            "anwenden",
+            "oui",
+            "confirmer",
+            "sí",
+            "aplicar",
+            "sim",
+            "confirmar",
+        ] {
+            assert_eq!(confirmation(text), Some(true), "{text:?}");
+        }
+        for text in [
+            "no",
+            "cancel",
+            "abort",
+            "нет",
+            "отмена",
+            "nein",
+            "abbrechen",
+            "non",
+            "annuler",
+            "não",
+            "cancelar",
+        ] {
+            assert_eq!(confirmation(text), Some(false), "{text:?}");
+        }
+
+        assert_eq!(confirmation(""), None);
+        assert_eq!(confirmation("speed"), None);
+        assert_eq!(confirmation("yes but make it faster too"), None);
+        assert_eq!(
+            confirmation("this is a much longer sentence that is not a confirmation"),
+            None
+        );
+    }
+
+    #[test]
+    fn read_only_questions_return_answers() {
+        let bot = trained();
+        for (lang, text, kind) in [
+            (Lang::En, "what is the current speed", QueryKind::Speed),
+            (Lang::En, "show my settings", QueryKind::Settings),
+            (Lang::En, "is it running", QueryKind::Status),
+            (Lang::En, "how many clicks have you made", QueryKind::Clicks),
+            (Lang::Ru, "какой профиль активен", QueryKind::Profile),
+            (Lang::Ru, "работает ли кликание", QueryKind::Status),
+            (Lang::De, "läuft das klicken", QueryKind::Status),
+            (
+                Lang::Fr,
+                "combien de clics ont été faits",
+                QueryKind::Clicks,
+            ),
+            (Lang::Es, "muestra mis ajustes", QueryKind::Settings),
+            (Lang::Pt, "qual é a velocidade atual", QueryKind::Speed),
+        ] {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(response.action, Action::Answer(answer) if answer == kind),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+            assert!(!response.reply.contains("Apply"), "{text:?}");
+        }
+
+        // A bare setting word is still a change request, not a question.
+        assert!(matches!(
+            bot.respond("speed 12", Lang::En).action,
+            Action::Apply(Change::Cps(_))
+        ));
+    }
+
+    #[test]
+    fn answers_cover_all_six_languages() {
+        for lang in [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt] {
+            assert!(answer_speed(lang, 12.5).contains("12.5"), "{lang:?}");
+            assert!(!answer_clicks(lang, 0, 0).is_empty(), "{lang:?}");
+            assert!(!answer_clicks(lang, 5, 10).is_empty(), "{lang:?}");
+            assert!(
+                !answer_status(lang, true, false, 12.5, 7).is_empty(),
+                "{lang:?}"
+            );
+            assert!(
+                !answer_status(lang, false, false, 12.5, 7).is_empty(),
+                "{lang:?}"
+            );
+            assert!(
+                !answer_status(lang, false, true, 12.5, 7).is_empty(),
+                "{lang:?}"
+            );
+            assert!(!answer_profile(lang, "Gaming").is_empty(), "{lang:?}");
+            assert!(
+                !answer_settings(
+                    lang,
+                    12.5,
+                    7.0,
+                    10,
+                    crate::state::ClickMode::Cursor,
+                    crate::state::Button::Left
+                )
+                .is_empty(),
+                "{lang:?}"
             );
         }
     }

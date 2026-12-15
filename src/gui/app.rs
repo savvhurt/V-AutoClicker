@@ -3465,6 +3465,41 @@ impl GuiApp {
         if text.is_empty() {
             return;
         }
+        // While a plan or the start prompt is waiting, a short “yes” or “no”
+        // answers it directly instead of going through the classifier.
+        if self.chat.pending_plan.is_some() || self.chat.confirm_start {
+            if let Some(confirm) = chat::confirmation(&text) {
+                self.chat.input.clear();
+                self.chat.history.push(ChatMessage {
+                    from_user: true,
+                    text,
+                    suggestions: Vec::new(),
+                    details: None,
+                    show_details: false,
+                });
+                self.chat.confirm_start = false;
+                if confirm {
+                    let reply = match self.chat.pending_plan.take() {
+                        Some(changes) => {
+                            self.record_undo();
+                            self.apply_chat_plan(ctx, &changes)
+                        }
+                        None => {
+                            self.chat.open = false;
+                            self.request_start();
+                            chat::starting(self.lang)
+                        }
+                    };
+                    self.chat.history.push(ChatMessage::assistant(reply));
+                } else {
+                    self.chat.pending_plan = None;
+                    self.chat
+                        .history
+                        .push(ChatMessage::assistant(chat::cancelled(self.lang)));
+                }
+                return;
+            }
+        }
         let response = {
             let Some(bot) = self.chat.bot.as_ref() else {
                 return;
@@ -3534,6 +3569,10 @@ impl GuiApp {
             ChatAction::Unknown {
                 suggestions: ranked,
             } => suggestions = ranked.clone(),
+            ChatAction::Answer(kind) => {
+                reply = self.answer_query(*kind);
+                self.chat.confirm_start = false;
+            }
             ChatAction::Help | ChatAction::Ask { .. } | ChatAction::None => {}
         }
 
@@ -3632,9 +3671,38 @@ impl GuiApp {
         chat::undo_done(self.lang)
     }
 
+    /// Read-only answers are built from the GUI draft, so they match what the
+    /// user sees even before the daemon acknowledges a change.
+    fn answer_query(&self, kind: chat::QueryKind) -> String {
+        match kind {
+            chat::QueryKind::Speed => chat::answer_speed(self.lang, self.settings.cps),
+            chat::QueryKind::Clicks => {
+                chat::answer_clicks(self.lang, self.session_clicks, self.settings.limit)
+            }
+            chat::QueryKind::Status => chat::answer_status(
+                self.lang,
+                self.enabled,
+                self.starting || self.start_guard.is_some(),
+                self.settings.cps,
+                self.session_clicks,
+            ),
+            chat::QueryKind::Profile => {
+                chat::answer_profile(self.lang, &self.profile_label(&self.active_profile))
+            }
+            chat::QueryKind::Settings => chat::answer_settings(
+                self.lang,
+                self.settings.cps,
+                self.settings.hold_ms,
+                self.settings.limit,
+                self.settings.mode,
+                self.settings.button,
+            ),
+        }
+    }
+
     fn apply_chat_change(&mut self, ctx: &egui::Context, change: &ChatChange) -> Option<String> {
         match change {
-            ChatChange::Cps(value) => self.settings.cps = value.clamp(1.0, 1000.0).round(),
+            ChatChange::Cps(value) => self.settings.cps = value.clamp(0.2, 1000.0),
             ChatChange::HoldMs(value) => self.settings.hold_ms = value.clamp(1.0, 5000.0).round(),
             ChatChange::Jitter(value) => self.settings.jitter_pct = value.clamp(0.0, 100.0).round(),
             ChatChange::DelayMs(value) => {
@@ -3656,12 +3724,8 @@ impl GuiApp {
                 self.settings.mode = ClickMode::Keys;
             }
             ChatChange::MultiClick(value) => self.settings.multi_click = (*value).clamp(1, 3),
-            ChatChange::Faster => {
-                self.settings.cps = (self.settings.cps * 1.25).clamp(1.0, 1000.0).round()
-            }
-            ChatChange::Slower => {
-                self.settings.cps = (self.settings.cps * 0.8).clamp(1.0, 1000.0).round()
-            }
+            ChatChange::Faster => self.settings.cps = (self.settings.cps * 1.25).clamp(0.2, 1000.0),
+            ChatChange::Slower => self.settings.cps = (self.settings.cps * 0.8).clamp(0.2, 1000.0),
             ChatChange::Hotkey(text) => {
                 match crate::hotkey::Hotkey::parse(text) {
                     Ok(hotkey) => {

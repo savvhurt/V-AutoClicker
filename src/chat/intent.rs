@@ -35,12 +35,14 @@ pub enum Intent {
     Slower,
     Start,
     Stop,
+    /// A read-only question about the current state.
+    Query,
     Help,
     Unknown,
 }
 
 impl Intent {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Speed,
         Self::Hold,
         Self::Jitter,
@@ -63,6 +65,7 @@ impl Intent {
         Self::Slower,
         Self::Start,
         Self::Stop,
+        Self::Query,
         Self::Help,
         Self::Unknown,
     ];
@@ -80,7 +83,8 @@ impl Intent {
 
     /// Translation key used for the short suggestion labels in the chat.
     pub fn label_key(self) -> Option<Key> {
-        Some(match self {
+        let key = match self {
+            Self::Query => return None,
             Self::Speed => Key::RowSpeed,
             Self::Hold => Key::RowHold,
             Self::Jitter => Key::RowJitter,
@@ -105,7 +109,8 @@ impl Intent {
             Self::Unknown => Key::ChatUnknownTitle,
             Self::Faster => Key::ChatFaster,
             Self::Slower => Key::ChatSlower,
-        })
+        };
+        Some(key)
     }
 
     pub fn label(self, lang: Lang) -> String {
@@ -122,6 +127,17 @@ pub enum Unit {
     Seconds,
     Percent,
     Count,
+}
+
+/// Read-only questions answered from the current GUI state. They never change
+/// a setting and never need a confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum QueryKind {
+    Speed,
+    Settings,
+    Status,
+    Profile,
+    Clicks,
 }
 
 #[derive(Default)]
@@ -228,6 +244,11 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     if slots.simple.is_some() {
         return Some(Intent::Simple);
     }
+    // Read-only questions are recognized before the setting rules, so
+    // “what is the current speed” does not become a Speed change.
+    if slots.number.is_none() && query_kind(&lower).is_some() {
+        return Some(Intent::Query);
+    }
     if help_word(&lower) && slots.number.is_none() {
         return Some(Intent::Help);
     }
@@ -307,7 +328,7 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
     match intent {
         Intent::Speed => {
             let value = slots.number.ok_or(Intent::Speed)?;
-            Ok(Change::Cps(value.clamp(1.0, 1000.0).round()))
+            Ok(Change::Cps(value.clamp(0.2, 1000.0)))
         }
         Intent::Hold => {
             let value = milliseconds(slots).ok_or(Intent::Hold)?;
@@ -368,7 +389,9 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
         )),
         Intent::Faster => Ok(Change::Faster),
         Intent::Slower => Ok(Change::Slower),
-        Intent::Start | Intent::Stop | Intent::Help | Intent::Unknown => Err(intent),
+        Intent::Start | Intent::Stop | Intent::Query | Intent::Help | Intent::Unknown => {
+            Err(intent)
+        }
     }
 }
 
@@ -421,6 +444,236 @@ fn any_phrase(text: &str, phrases: &[&str]) -> bool {
             has_word(text, &[*phrase])
         }
     })
+}
+
+/// Classifies a read-only question. Returns `None` for ordinary commands, so
+/// “speed” stays a prompt while “what is the current speed” is a question.
+pub fn query_kind(text: &str) -> Option<QueryKind> {
+    let lower = text.to_lowercase();
+
+    if any_phrase(
+        &lower,
+        &[
+            "what speed",
+            "current speed",
+            "current cps",
+            "click speed",
+            "what is the speed",
+            "какая скорость",
+            "текущая скорость",
+            "сколько кликов в секунду",
+            "welche geschwindigkeit",
+            "aktuelle geschwindigkeit",
+            "wie schnell",
+            "quelle vitesse",
+            "vitesse actuelle",
+            "qué velocidad",
+            "que velocidad",
+            "velocidad actual",
+            "qual velocidade",
+            "velocidade atual",
+        ],
+    ) {
+        return Some(QueryKind::Speed);
+    }
+
+    if any_phrase(
+        &lower,
+        &[
+            "how many clicks",
+            "click count",
+            "clicks made",
+            "сколько кликов",
+            "счётчик кликов",
+            "счетчик кликов",
+            "wie viele klicks",
+            "klickzähler",
+            "klickzaehler",
+            "combien de clics",
+            "compteur de clics",
+            "cuántos clics",
+            "cuantos clics",
+            "contador de clics",
+            "quantos cliques",
+            "contador de cliques",
+        ],
+    ) {
+        return Some(QueryKind::Clicks);
+    }
+
+    if any_phrase(
+        &lower,
+        &[
+            "which profile",
+            "active profile",
+            "current profile",
+            "какой профиль",
+            "активный профиль",
+            "текущий профиль",
+            "welches profil",
+            "aktives profil",
+            "quel profil",
+            "profil actif",
+            "qué perfil",
+            "que perfil",
+            "perfil activo",
+            "qual perfil",
+            "perfil ativo",
+        ],
+    ) {
+        return Some(QueryKind::Profile);
+    }
+
+    if any_phrase(
+        &lower,
+        &[
+            "is it running",
+            "is clicking running",
+            "are you clicking",
+            "does it work",
+            "current status",
+            "clicking status",
+            "status",
+            "работает ли",
+            "идёт кликание",
+            "идет кликание",
+            "кликает ли",
+            "текущий статус",
+            "статус",
+            "läuft es",
+            "laeuft es",
+            "läuft das",
+            "klickt es",
+            "aktueller status",
+            "est-ce en marche",
+            "ça marche",
+            "ca marche",
+            "est-ce que ça clique",
+            "statut",
+            "está funcionando",
+            "esta funcionando",
+            "sigue haciendo clic",
+            "estado actual",
+            "estado",
+            "está a funcionar",
+            "esta a funcionar",
+            "continua a clicar",
+            "estado atual",
+        ],
+    ) {
+        return Some(QueryKind::Status);
+    }
+
+    if any_phrase(
+        &lower,
+        &[
+            "current settings",
+            "show my settings",
+            "show settings",
+            "my settings",
+            "settings summary",
+            "какие настройки",
+            "покажи настройки",
+            "мои настройки",
+            "текущие настройки",
+            "meine einstellungen",
+            "aktuelle einstellungen",
+            "zeige einstellungen",
+            "mes paramètres",
+            "paramètres actuels",
+            "montre les paramètres",
+            "mis ajustes",
+            "ajustes actuales",
+            "muestra los ajustes",
+            "minhas configurações",
+            "configurações atuais",
+            "mostre as configurações",
+        ],
+    ) {
+        return Some(QueryKind::Settings);
+    }
+
+    None
+}
+
+/// Recognizes a short whole-message confirmation such as “yes” or “cancel”.
+/// The GUI only consults this while a plan or the start prompt is waiting.
+pub fn confirmation(text: &str) -> Option<bool> {
+    let lower = text.trim().to_lowercase();
+    if lower.is_empty() || tokens(&lower).len() > 4 {
+        return None;
+    }
+    if any_phrase(
+        &lower,
+        &[
+            "yes",
+            "yeah",
+            "yep",
+            "ok",
+            "okay",
+            "sure",
+            "apply",
+            "confirm",
+            "accept",
+            "proceed",
+            "go ahead",
+            "do it",
+            "да",
+            "ок",
+            "окей",
+            "применить",
+            "подтвердить",
+            "подтверждаю",
+            "давай",
+            "продолжай",
+            "ja",
+            "anwenden",
+            "bestätigen",
+            "übernehmen",
+            "oui",
+            "appliquer",
+            "confirmer",
+            "valider",
+            "sí",
+            "si",
+            "aplicar",
+            "confirmar",
+            "aceptar",
+            "sim",
+            "aceitar",
+        ],
+    ) {
+        return Some(true);
+    }
+    if any_phrase(
+        &lower,
+        &[
+            "no",
+            "nope",
+            "cancel",
+            "abort",
+            "reject",
+            "discard",
+            "нет",
+            "отмена",
+            "отменить",
+            "не надо",
+            "nein",
+            "abbrechen",
+            "verwerfen",
+            "non",
+            "annuler",
+            "rejeter",
+            "cancelar",
+            "anular",
+            "não",
+            "nao",
+            "descartar",
+        ],
+    ) {
+        return Some(false);
+    }
+    None
 }
 
 fn tokens(text: &str) -> Vec<&str> {

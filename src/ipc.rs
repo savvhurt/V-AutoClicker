@@ -200,6 +200,7 @@ fn process(line: &str, shared: &SharedState) -> String {
         "HOLD_HOTKEY" => handle_hold_hotkey(parts, shared),
         "HOTKEY_PAUSE" => handle_hotkey_pause(shared),
         "HOTKEY_RESUME" => handle_hotkey_resume(shared),
+        "STOP_AFTER" => handle_stop_after(parts, shared),
         "OFF" => {
             shared.off();
             "OK\n".to_string()
@@ -293,6 +294,29 @@ fn handle_hold_hotkey(parts: std::str::SplitWhitespace<'_>, shared: &SharedState
         shared.set_hold_hotkey_requested(canonical);
         "OK\n".to_string()
     }
+}
+
+fn handle_stop_after(mut parts: std::str::SplitWhitespace<'_>, shared: &SharedState) -> String {
+    let Some(raw) = parts.next() else {
+        return "ERR STOP_AFTER requires a number of seconds\n".to_string();
+    };
+    let seconds = match raw.parse::<f64>() {
+        Ok(seconds) => seconds,
+        Err(_) => return "ERR invalid duration\n".to_string(),
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return "ERR duration must be a positive number\n".to_string();
+    }
+    let duration = if seconds == 0.0 {
+        None
+    } else {
+        match Duration::try_from_secs_f64(seconds) {
+            Ok(duration) => Some(duration),
+            Err(_) => return "ERR duration is too large\n".to_string(),
+        }
+    };
+    shared.stop_after(duration);
+    "OK\n".to_string()
 }
 
 #[cfg(windows)]
@@ -770,5 +794,32 @@ mod tests {
         // `process` deliberately does not quit; the connection handler does it
         // after sending the acknowledgement.
         assert!(!shared.is_quit());
+    }
+
+    #[test]
+    fn stop_after_arms_and_cancels_the_daemon_timer() {
+        let shared = SharedState::new(Settings::default(), false);
+
+        assert_eq!(process("STOP_AFTER 30", &shared), "OK\n");
+        assert_eq!(process("ON 50 left 5 0", &shared), "OK\n");
+        let status = shared.status();
+        assert!(status.enabled);
+        assert!(status.deadline_left_ms > 29_000);
+
+        assert_eq!(process("STOP_AFTER 0", &shared), "OK\n");
+        assert_eq!(shared.status().deadline_left_ms, 0);
+
+        assert_eq!(
+            process("STOP_AFTER -1", &shared),
+            "ERR duration must be a positive number\n"
+        );
+        assert_eq!(
+            process("STOP_AFTER", &shared),
+            "ERR STOP_AFTER requires a number of seconds\n"
+        );
+        assert_eq!(
+            process("STOP_AFTER soon", &shared),
+            "ERR invalid duration\n"
+        );
     }
 }

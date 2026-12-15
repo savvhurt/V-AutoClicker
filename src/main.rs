@@ -6,7 +6,8 @@
 use anyhow::Result;
 use clap::Parser;
 
-use v_autoclicker::cli::{Cli, Command};
+use v_autoclicker::cli::{Cli, Command, duration_from_secs};
+use v_autoclicker::state::Status;
 use v_autoclicker::{daemon, ipc};
 
 fn main() {
@@ -96,9 +97,28 @@ fn run() -> Result<()> {
 
         Command::On(args) => {
             let command = args.click.to_wire_command()?;
+            let duration = args.duration_secs.map(duration_from_secs).transpose()?;
+            if let Some(duration) = duration {
+                let seconds = format!("{:.3}", duration.as_secs_f64());
+                let response = ipc::send_or_spawn(&format!("STOP_AFTER {seconds}"))?;
+                ipc::ensure_ok(&response)?;
+            }
             let response = ipc::send_or_spawn(&command)?;
-            ipc::ensure_ok(&response)?;
-            println!("v-autoclicker: on");
+            if let Err(error) = ipc::ensure_ok(&response) {
+                // Do not leave an armed timer behind when the session could
+                // not start.
+                if duration.is_some() {
+                    let _ = ipc::send("STOP_AFTER 0");
+                }
+                return Err(error);
+            }
+            match duration {
+                Some(duration) => println!(
+                    "v-autoclicker: on (stops after {:.3}s)",
+                    duration.as_secs_f64()
+                ),
+                None => println!("v-autoclicker: on"),
+            }
             Ok(())
         }
 
@@ -113,16 +133,55 @@ fn run() -> Result<()> {
             Ok(())
         }
 
-        Command::Status => {
+        Command::Status(args) => {
             match ipc::send("STATUS") {
                 Ok(response) => {
                     ipc::ensure_ok(&response)?;
-                    let body = response.strip_prefix("OK\n").unwrap_or(&response);
-                    print!("{body}");
+                    if args.json {
+                        println!("{}", Status::from_wire(&response)?.to_json());
+                    } else {
+                        let body = response.strip_prefix("OK\n").unwrap_or(&response);
+                        print!("{body}");
+                    }
                 }
+                Err(_) if args.json => println!("{{\"running\":false}}"),
                 Err(_) => println!("v-autoclicker: not running"),
             }
             Ok(())
+        }
+
+        Command::Profiles(args) => {
+            #[cfg(feature = "gui")]
+            {
+                let profiles = v_autoclicker::gui::cli_profile_list()?;
+                if args.json {
+                    let list = profiles
+                        .iter()
+                        .map(|profile| {
+                            serde_json::json!({
+                                "name": &profile.name,
+                                "preset": profile.preset,
+                                "active": profile.active,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    println!("{}", serde_json::to_string_pretty(&list)?);
+                } else {
+                    for profile in profiles {
+                        let marker = if profile.active { "*" } else { " " };
+                        let kind = if profile.preset { "preset" } else { "user" };
+                        println!("{marker} {:<24} {kind}", profile.name);
+                    }
+                }
+                Ok(())
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                let _ = args;
+                Err(anyhow::anyhow!(
+                    "profiles require a build with the gui feature"
+                ))
+            }
         }
 
         Command::Quit => {

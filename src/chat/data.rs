@@ -173,6 +173,17 @@ pub fn dataset() -> Vec<Sample> {
                     "ayuda|qué puedes hacer|muestra comandos|cómo funciona",
                     "ajuda|o que você pode fazer|mostre comandos|como funciona",
                 ),
+                Intent::Query => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Query,
+                    "what is the current speed|show my settings|which profile is active|is it running|how many clicks have you made",
+                    "какая текущая скорость|покажи мои настройки|какой профиль активен|работает ли кликание|сколько кликов сделано",
+                    "wie ist die aktuelle geschwindigkeit|zeige meine einstellungen|welches profil ist aktiv|läuft das klicken|wie viele klicks wurden gemacht",
+                    "quelle est la vitesse actuelle|montre mes paramètres|quel profil est actif|est-ce que ça clique|combien de clics ont été faits",
+                    "cuál es la velocidad actual|muestra mis ajustes|qué perfil está activo|está funcionando|cuántos clics se hicieron",
+                    "qual é a velocidade atual|mostre minhas configurações|qual perfil está ativo|está a funcionar|quantos cliques foram feitos",
+                ),
                 Intent::Unknown => add_phrases(
                     &mut local,
                     lang,

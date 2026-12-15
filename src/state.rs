@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 pub const MAX_LIMIT: u64 = 1_000_000_000;
 pub const MAX_DELAY_MS: f64 = 10_000.0;
 pub const MAX_MULTI_CLICK: u8 = 3;
@@ -267,6 +267,7 @@ pub enum StopReason {
     Hold,
     Quit,
     Error,
+    Timer,
 }
 
 impl StopReason {
@@ -277,6 +278,7 @@ impl StopReason {
             Self::Hold => "hold",
             Self::Quit => "quit",
             Self::Error => "error",
+            Self::Timer => "timer",
         }
     }
 
@@ -287,6 +289,7 @@ impl StopReason {
             "hold" => Some(Self::Hold),
             "quit" => Some(Self::Quit),
             "error" => Some(Self::Error),
+            "timer" => Some(Self::Timer),
             _ => None,
         }
     }
@@ -552,6 +555,33 @@ fn format_number(value: f64) -> String {
     format_decimal(value, 3)
 }
 
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            character if character < ' ' => {
+                out.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => out.push(character),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_optional(value: &Option<String>) -> String {
+    value
+        .as_deref()
+        .map(json_string)
+        .unwrap_or_else(|| "null".to_string())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Snapshot {
     pub enabled: bool,
@@ -570,6 +600,7 @@ pub struct Status {
     pub session_clicks: u64,
     pub starting: bool,
     pub delay_left_ms: u64,
+    pub deadline_left_ms: u64,
     pub stop_reason: Option<StopReason>,
     pub hotkey: String,
     pub hotkey_active: String,
@@ -606,6 +637,7 @@ impl Status {
             .unwrap_or("none")
             .replace(['\n', '\r'], " ");
         let stop_reason = self.stop_reason.map(StopReason::as_str).unwrap_or("none");
+        let deadline_left_ms = self.deadline_left_ms;
         let target = self
             .settings
             .target
@@ -624,7 +656,7 @@ impl Status {
         };
 
         format!(
-            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
+            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
             self.protocol,
             self.enabled,
             format_number(self.settings.cps),
@@ -645,6 +677,7 @@ impl Status {
             self.session_clicks,
             self.starting,
             self.delay_left_ms,
+            deadline_left_ms,
             stop_reason,
             hotkey,
             hotkey_active,
@@ -654,6 +687,71 @@ impl Status {
             self.hotkey_paused,
             hotkey_error,
             error
+        )
+    }
+
+    /// Machine-readable form used by `v-autoclicker status --json`.
+    pub fn to_json(&self) -> String {
+        let target = self
+            .settings
+            .target
+            .map(|point| format!("[{},{}]", point.x, point.y))
+            .unwrap_or_else(|| "null".to_string());
+        let points = self
+            .settings
+            .points
+            .iter()
+            .flatten()
+            .map(|point| format!("[{},{}]", point.x, point.y))
+            .collect::<Vec<_>>()
+            .join(",");
+        let stop_reason = self
+            .stop_reason
+            .map(|reason| json_string(reason.as_str()))
+            .unwrap_or_else(|| "null".to_string());
+
+        format!(
+            concat!(
+                "{{\"running\":true,\"protocol\":{},\"enabled\":{},\"cps\":{},",
+                "\"actual_cps\":{},\"button\":\"{}\",\"hold_ms\":{},\"jitter_pct\":{},",
+                "\"limit\":{},\"delay_ms\":{},\"multi_click\":{},\"mode\":\"{}\",",
+                "\"key\":{},\"target\":{},\"points\":[{}],\"point_interval_ms\":{},",
+                "\"random_interval_ms\":{},\"clicks\":{},\"session_clicks\":{},",
+                "\"starting\":{},\"delay_left_ms\":{},\"deadline_left_ms\":{},",
+                "\"stop_reason\":{},\"hotkey\":{},\"hotkey_active\":{},",
+                "\"hold_hotkey\":{},\"hold_hotkey_active\":{},\"hold_active\":{},",
+                "\"hotkey_paused\":{},\"hotkey_error\":{},\"last_error\":{}}}"
+            ),
+            self.protocol,
+            self.enabled,
+            format_number(self.settings.cps),
+            format_number(self.actual_cps),
+            self.settings.button,
+            format_number(self.settings.hold_ms()),
+            format_number(self.settings.jitter_pct),
+            self.settings.limit,
+            format_number(self.settings.delay_ms()),
+            self.settings.multi_click,
+            self.settings.mode,
+            json_string(&self.settings.key.to_string()),
+            target,
+            points,
+            format_number(self.settings.point_interval_ms()),
+            format_number(self.settings.random_interval_ms()),
+            self.clicks,
+            self.session_clicks,
+            self.starting,
+            self.delay_left_ms,
+            self.deadline_left_ms,
+            stop_reason,
+            json_string(&self.hotkey),
+            json_string(&self.hotkey_active),
+            json_string(&self.hold_hotkey),
+            json_string(&self.hold_hotkey_active),
+            self.hold_active,
+            self.hotkey_paused,
+            json_optional(&self.hotkey_error),
+            json_optional(&self.last_error),
         )
     }
 
@@ -689,6 +787,7 @@ impl Status {
         let mut session_clicks = None;
         let mut starting = None;
         let mut delay_left_ms = None;
+        let mut deadline_left_ms = None;
         let mut stop_reason = None;
         let mut hotkey = None;
         let mut hotkey_active = None;
@@ -754,6 +853,7 @@ impl Status {
                 "session_clicks" => session_clicks = Some(value.parse::<u64>()?),
                 "starting" => starting = Some(value.parse::<bool>()?),
                 "delay_left_ms" => delay_left_ms = Some(value.parse::<u64>()?),
+                "deadline_left_ms" => deadline_left_ms = Some(value.parse::<u64>()?),
                 "stop_reason" => {
                     stop_reason = if value.eq_ignore_ascii_case("none") {
                         None
@@ -832,6 +932,7 @@ impl Status {
             session_clicks: session_clicks.unwrap_or(0),
             starting: starting.unwrap_or(false),
             delay_left_ms: delay_left_ms.unwrap_or(0),
+            deadline_left_ms: deadline_left_ms.unwrap_or(0),
             stop_reason,
             hotkey: hotkey.unwrap_or_default(),
             hotkey_active: hotkey_active.unwrap_or_default(),
@@ -854,6 +955,8 @@ struct Inner {
     session_clicks: u64,
     click_times: VecDeque<Instant>,
     delay_until: Option<Instant>,
+    deadline: Option<Instant>,
+    pending_duration: Option<Duration>,
     stop_reason: Option<StopReason>,
     hold_active: bool,
     hotkey: String,
@@ -890,6 +993,8 @@ impl SharedState {
                 session_clicks: 0,
                 click_times: VecDeque::new(),
                 delay_until,
+                deadline: None,
+                pending_duration: None,
                 stop_reason: None,
                 hold_active: false,
                 hotkey: crate::hotkey::DEFAULT.to_string(),
@@ -973,13 +1078,49 @@ impl SharedState {
         self.changed.notify_all();
     }
 
+    /// Arm a one-shot session timer. The duration applies to the current
+    /// session when one is running and is remembered for the next session
+    /// otherwise. `None` cancels it.
+    pub fn stop_after(&self, duration: Option<Duration>) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            match duration.filter(|duration| !duration.is_zero()) {
+                Some(duration) => {
+                    inner.pending_duration = Some(duration);
+                    if inner.enabled {
+                        inner.deadline = Some(Instant::now() + duration);
+                    }
+                }
+                None => {
+                    inner.pending_duration = None;
+                    inner.deadline = None;
+                }
+            }
+        }
+        self.changed.notify_all();
+    }
+
     fn stop_locked(inner: &mut Inner, reason: StopReason) {
         inner.enabled = false;
         inner.delay_until = None;
+        inner.deadline = None;
+        inner.pending_duration = None;
         inner.stop_reason = Some(reason);
         inner.hold_active = false;
         inner.version = inner.version.wrapping_add(1);
         inner.click_times.clear();
+    }
+
+    /// Stops an expired session and reports whether the deadline was reached.
+    fn deadline_reached_locked(inner: &mut Inner) -> bool {
+        let Some(deadline) = inner.deadline else {
+            return false;
+        };
+        if Instant::now() < deadline {
+            return false;
+        }
+        Self::stop_locked(inner, StopReason::Timer);
+        true
     }
 
     fn begin_session_locked(inner: &mut Inner) {
@@ -992,6 +1133,10 @@ impl SharedState {
         } else {
             Some(Instant::now() + inner.settings.delay)
         };
+        inner.deadline = inner
+            .pending_duration
+            .take()
+            .map(|duration| Instant::now() + duration);
         inner.stop_reason = None;
         inner.hold_active = false;
         inner.last_error = None;
@@ -1060,17 +1205,33 @@ impl SharedState {
     }
 
     pub fn should_stop(&self, version: u64) -> bool {
-        Self::stopped_locked(&self.inner.lock().unwrap(), version)
+        let mut inner = self.inner.lock().unwrap();
+        if Self::deadline_reached_locked(&mut inner) {
+            return true;
+        }
+        Self::stopped_locked(&inner, version)
     }
 
     /// Block until the session stops or `timeout` elapses. Returns `true` when
     /// the session is no longer the one identified by `version`.
     pub fn wait_for_stop(&self, version: u64, timeout: Duration) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
+        if Self::deadline_reached_locked(&mut inner) {
+            return true;
+        }
         if Self::stopped_locked(&inner, version) {
             return true;
         }
-        let (inner, _) = self.changed.wait_timeout(inner, timeout).unwrap();
+        let timeout = inner
+            .deadline
+            .map(|deadline| {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(timeout)
+            })
+            .unwrap_or(timeout);
+        let (mut inner, _) = self.changed.wait_timeout(inner, timeout).unwrap();
+        Self::deadline_reached_locked(&mut inner);
         Self::stopped_locked(&inner, version)
     }
 
@@ -1083,6 +1244,9 @@ impl SharedState {
     pub fn wait_for_start(&self, version: u64) -> bool {
         let mut inner = self.inner.lock().unwrap();
         loop {
+            if Self::deadline_reached_locked(&mut inner) {
+                return false;
+            }
             if !inner.enabled || inner.quit || inner.version != version {
                 return false;
             }
@@ -1097,7 +1261,10 @@ impl SharedState {
                 return true;
             }
 
-            let wait = (until - now).min(Duration::from_millis(50));
+            let mut wait = (until - now).min(Duration::from_millis(50));
+            if let Some(deadline) = inner.deadline {
+                wait = wait.min(deadline.saturating_duration_since(now));
+            }
             let (guard, _) = self.changed.wait_timeout(inner, wait).unwrap();
             inner = guard;
         }
@@ -1234,6 +1401,10 @@ impl SharedState {
             .delay_until
             .map(|until| until.saturating_duration_since(now).as_millis() as u64)
             .unwrap_or(0);
+        let deadline_left_ms = inner
+            .deadline
+            .map(|deadline| deadline.saturating_duration_since(now).as_millis() as u64)
+            .unwrap_or(0);
 
         Status {
             protocol: PROTOCOL,
@@ -1248,6 +1419,7 @@ impl SharedState {
             session_clicks: inner.session_clicks,
             starting,
             delay_left_ms,
+            deadline_left_ms,
             stop_reason: inner.stop_reason,
             hotkey: inner.hotkey.clone(),
             hotkey_active: inner.hotkey_active.clone(),
@@ -1502,6 +1674,7 @@ mod tests {
             session_clicks: 17,
             starting: true,
             delay_left_ms: 123,
+            deadline_left_ms: 456,
             stop_reason: Some(StopReason::Limit),
             hotkey: "ctrl+alt+c".to_string(),
             hotkey_active: "ctrl+shift+f8".to_string(),
@@ -1542,6 +1715,7 @@ mod tests {
             session_clicks: 17,
             starting: true,
             delay_left_ms: 123,
+            deadline_left_ms: 456,
             stop_reason: Some(StopReason::Limit),
             hotkey: "ctrl+alt+c".to_string(),
             hotkey_active: "ctrl+shift+f8".to_string(),
@@ -1582,6 +1756,7 @@ mod tests {
             session_clicks: 17,
             starting: false,
             delay_left_ms: 0,
+            deadline_left_ms: 0,
             stop_reason: None,
             hotkey: "ctrl+alt+c".to_string(),
             hotkey_active: "ctrl+shift+f8".to_string(),
@@ -1614,6 +1789,7 @@ mod tests {
             session_clicks: 0,
             starting: false,
             delay_left_ms: 0,
+            deadline_left_ms: 0,
             stop_reason: None,
             hotkey: "ctrl+alt+c".to_string(),
             hotkey_active: String::new(),
@@ -1749,5 +1925,82 @@ mod tests {
         let status = shared.status();
         assert!(!status.starting);
         assert_eq!(status.delay_left_ms, 0);
+    }
+
+    #[test]
+    fn stop_after_ends_the_session_with_a_timer_reason() {
+        let shared = SharedState::new(Settings::default(), false);
+        shared.stop_after(Some(Duration::from_millis(20)));
+        shared.toggle();
+
+        let version = shared.snapshot().version;
+        assert!(shared.status().deadline_left_ms > 0);
+        assert!(shared.wait_for_stop(version, Duration::from_secs(2)));
+
+        let status = shared.status();
+        assert!(!status.enabled);
+        assert_eq!(status.stop_reason, Some(StopReason::Timer));
+        assert_eq!(status.deadline_left_ms, 0);
+    }
+
+    #[test]
+    fn stop_after_is_one_shot_and_can_be_cancelled() {
+        let shared = SharedState::new(Settings::default(), false);
+        shared.stop_after(Some(Duration::from_secs(5)));
+        shared.stop_after(None);
+        shared.toggle();
+
+        let status = shared.status();
+        assert!(status.enabled);
+        assert_eq!(status.deadline_left_ms, 0);
+
+        // An expired timer does not arm itself again for the next session.
+        shared.stop_after(Some(Duration::from_millis(10)));
+        let version = shared.snapshot().version;
+        assert!(shared.wait_for_stop(version, Duration::from_secs(2)));
+        shared.toggle();
+        assert_eq!(shared.status().deadline_left_ms, 0);
+        assert!(shared.status().enabled);
+    }
+
+    #[test]
+    fn status_json_is_valid_and_machine_readable() {
+        let status = Status {
+            protocol: PROTOCOL,
+            enabled: true,
+            settings: Settings::new(12.5, Button::Right, 7.0, 3.0).unwrap(),
+            actual_cps: 12.0,
+            clicks: 42,
+            session_clicks: 17,
+            starting: false,
+            delay_left_ms: 0,
+            deadline_left_ms: 456,
+            stop_reason: Some(StopReason::Timer),
+            hotkey: "f8".to_string(),
+            hotkey_active: "f8".to_string(),
+            hold_hotkey: String::new(),
+            hold_hotkey_active: String::new(),
+            hold_active: false,
+            hotkey_paused: false,
+            hotkey_error: None,
+            last_error: Some("quote \" and backslash \\".to_string()),
+        };
+
+        let json = status.to_json();
+        assert!(json.starts_with("{\"running\":true,"), "{json}");
+        assert!(json.contains("\"cps\":12.5"), "{json}");
+        assert!(json.contains("\"deadline_left_ms\":456"), "{json}");
+        assert!(json.contains("\"stop_reason\":\"timer\""), "{json}");
+        assert!(
+            json.contains("\"last_error\":\"quote \\\" and backslash \\\\\""),
+            "{json}"
+        );
+        assert!(json.ends_with('}'), "{json}");
+    }
+
+    #[test]
+    fn timer_stop_reason_round_trips_on_the_wire() {
+        assert_eq!(StopReason::from_wire("timer"), Some(StopReason::Timer));
+        assert_eq!(StopReason::Timer.as_str(), "timer");
     }
 }
