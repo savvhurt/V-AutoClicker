@@ -30,11 +30,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HICON, HWND_MESSAGE, IDI_APPLICATION,
-    IsWindow, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassW, SW_HIDE, SW_RESTORE, SetForegroundWindow, ShowWindow, TPM_LEFTALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WM_APP,
-    WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
-    WNDCLASS_STYLES, WNDCLASSW, WS_OVERLAPPED,
+    IsWindow, LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_RESTORE, SetForegroundWindow,
+    ShowWindow, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage,
+    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASS_STYLES, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::PCWSTR;
 
@@ -48,6 +48,36 @@ const TRAY_CALLBACK: u32 = WM_APP + 1;
 const CLOSE_SUBCLASS_ID: usize = 1;
 const MENU_SHOW: usize = 1;
 const MENU_EXIT: usize = 2;
+const MENU_TOGGLE: usize = 3;
+const MENU_PROFILE_BASE: usize = 100;
+
+/// One entry of the tray profile submenu. The key is the encoded
+/// [`crate::gui::profiles::ActiveProfile`] so the GUI can resolve it without
+/// the tray thread knowing about profile types. Sending the key instead of a
+/// menu index keeps a click valid if a profile is renamed while the menu is
+/// open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileItem {
+    pub key: String,
+    pub label: String,
+}
+
+/// Session state mirrored to the tray menu. Updated by the GUI thread.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub online: bool,
+    pub running: bool,
+    pub profiles: Vec<ProfileItem>,
+    pub active: String,
+}
+
+/// A quick action requested from the tray. The GUI drains these on its own
+/// thread so the worker and the draft settings stay single-owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Toggle,
+    Profile(String),
+}
 
 struct TrayState {
     id: u64,
@@ -65,6 +95,8 @@ thread_local! {
 }
 
 static STATE: Mutex<Option<TrayState>> = Mutex::new(None);
+static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+static ACTIONS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Whether `WM_CLOSE` on the GUI window should hide it instead of exiting.
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
@@ -139,12 +171,32 @@ fn clear_state(id: u64) {
     let mut state = STATE.lock().unwrap();
     if state.as_ref().is_some_and(|state| state.id == id) {
         *state = None;
+        *SNAPSHOT.lock().unwrap() = None;
     }
 }
 
 pub fn set_language(lang: Lang) {
     if let Some(state) = STATE.lock().unwrap().as_mut() {
         state.lang = lang;
+    }
+}
+
+/// Refresh the session state shown by the tray menu.
+pub fn set_snapshot(snapshot: Snapshot) {
+    *SNAPSHOT.lock().unwrap() = Some(snapshot);
+}
+
+/// Take the quick actions queued by the tray menu. Called once per GUI frame.
+pub fn take_actions() -> Vec<Action> {
+    std::mem::take(&mut *ACTIONS.lock().unwrap())
+}
+
+fn push_action(action: Action) {
+    ACTIONS.lock().unwrap().push(action);
+    // The window may be hidden: wake the GUI so it applies the action now
+    // instead of on the next unrelated repaint.
+    if let Some(state) = STATE.lock().unwrap().as_ref() {
+        state.ctx.request_repaint();
     }
 }
 
@@ -376,15 +428,65 @@ fn runtime_lang() -> Lang {
         .unwrap_or(Lang::En)
 }
 
+fn snapshot() -> Snapshot {
+    SNAPSHOT.lock().unwrap().clone().unwrap_or_default()
+}
+
 fn show_menu(hwnd: HWND) {
     let lang = runtime_lang();
+    let snapshot = snapshot();
     let show = wide(crate::i18n::tr(lang, Key::TrayShow));
     let exit = wide(crate::i18n::tr(lang, Key::TrayExit));
+    let toggle_key = if snapshot.running {
+        Key::TrayStop
+    } else {
+        Key::TrayStart
+    };
+    let toggle = wide(crate::i18n::tr(lang, toggle_key));
+    let profiles_title = wide(crate::i18n::tr(lang, Key::TrayProfiles));
 
     unsafe {
         let Ok(menu) = CreatePopupMenu() else {
             return;
         };
+
+        // Starting needs a live daemon; stopping is always offered while a
+        // session runs, even if the last status update went stale.
+        let toggle_flags = if snapshot.online || snapshot.running {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        let _ = AppendMenuW(menu, toggle_flags, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
+
+        if let Ok(profiles) = CreatePopupMenu() {
+            for (index, item) in snapshot.profiles.iter().enumerate() {
+                let label = wide(&item.label);
+                let flags = if item.key == snapshot.active {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                };
+                let _ = AppendMenuW(
+                    profiles,
+                    flags,
+                    MENU_PROFILE_BASE + index,
+                    PCWSTR(label.as_ptr()),
+                );
+            }
+            let profiles_flags = if snapshot.profiles.is_empty() {
+                MF_POPUP | MF_GRAYED
+            } else {
+                MF_POPUP
+            };
+            let _ = AppendMenuW(
+                menu,
+                profiles_flags,
+                profiles.0 as usize,
+                PCWSTR(profiles_title.as_ptr()),
+            );
+        }
+
         let _ = AppendMenuW(menu, MF_STRING, MENU_SHOW, PCWSTR(show.as_ptr()));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT, PCWSTR(exit.as_ptr()));
@@ -405,7 +507,16 @@ fn show_menu(hwnd: HWND) {
         );
         let _ = DestroyMenu(menu);
 
-        match command.0 as usize {
+        let command = command.0 as usize;
+        if command >= MENU_PROFILE_BASE {
+            if let Some(item) = snapshot.profiles.get(command - MENU_PROFILE_BASE) {
+                push_action(Action::Profile(item.key.clone()));
+            }
+            return;
+        }
+
+        match command {
+            MENU_TOGGLE => push_action(Action::Toggle),
             MENU_SHOW => show_window(),
             MENU_EXIT => exit_window(),
             _ => {}

@@ -227,7 +227,6 @@ define_strings! {
         "Cuán opacos se ven los paneles translúcidos.",
         "Quão opacos ficam os painéis translúcidos."
     ],
-    ThemeChoose: ["Choose…", "Выбрать…", "Auswählen…", "Choisir…", "Elegir…", "Escolher…"],
     ThemeGalleryTitle: ["Appearance", "Оформление", "Darstellung", "Apparence", "Apariencia", "Aparência"],
     ThemeGalleryHint: [
         "Pick a built-in theme or create your own.",
@@ -281,7 +280,6 @@ define_strings! {
         "Tarjetas translúcidas sobre el fondo.",
         "Cartões translúcidos sobre o fundo."
     ],
-    ThemeBackgroundLabel: ["Background", "Фон", "Hintergrund", "Arrière-plan", "Fondo", "Fundo"],
     ThemeBgNone: ["Plain", "Обычный", "Einfach", "Simple", "Normal", "Simples"],
     ThemeBgColor: ["Color", "Цвет", "Farbe", "Couleur", "Color", "Cor"],
     ThemeBgImage: ["Image", "Картинка", "Bild", "Image", "Imagen", "Imagem"],
@@ -296,7 +294,6 @@ define_strings! {
         "PNG, JPEG o WebP.",
         "PNG, JPEG ou WebP."
     ],
-    ThemeFitLabel: ["Fit", "Заполнение", "Anpassen", "Cadrage", "Ajuste", "Ajuste"],
     ThemeFitCover: ["Fill", "Заполнить", "Füllen", "Remplir", "Rellenar", "Preencher"],
     ThemeFitContain: ["Fit in", "Вписать", "Einpassen", "Ajuster", "Ajustar", "Ajustar"],
     ThemeFitCenter: ["Centre", "По центру", "Zentrieren", "Centrer", "Centrar", "Centralizar"],
@@ -1133,6 +1130,9 @@ define_strings! {
         "Ocultar la ventana en el área de notificación al cerrarla. Minimizar sigue usando la barra de tareas.",
         "Ocultar a janela na área de notificação ao fechar. Minimizar continua usando a barra de tarefas."
     ],
+    TrayStart: ["Start", "Старт", "Starten", "Démarrer", "Iniciar", "Iniciar"],
+    TrayStop: ["Stop", "Стоп", "Stoppen", "Arrêter", "Detener", "Parar"],
+    TrayProfiles: ["Profiles", "Профили", "Profile", "Profils", "Perfiles", "Perfis"],
     TrayShow: ["Show", "Показать", "Anzeigen", "Afficher", "Mostrar", "Mostrar"],
     TrayExit: ["Exit", "Выход", "Beenden", "Quitter", "Salir", "Sair"],
     TrayFailed: [

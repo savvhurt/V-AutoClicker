@@ -245,12 +245,28 @@ impl ThemeChoice {
 /// are always part of the pool. The seed is passed in so tests can be
 /// deterministic.
 pub fn random_theme_choice(current: ThemeChoice, custom: &[CustomTheme], seed: u64) -> ThemeChoice {
-    let mut pool: Vec<ThemeChoice> = Theme::ALL
+    let pool: Vec<ThemeChoice> = Theme::ALL
         .iter()
         .copied()
         .map(ThemeChoice::Builtin)
+        .chain(custom.iter().map(|theme| ThemeChoice::Custom(theme.id)))
         .collect();
-    pool.extend(custom.iter().map(|theme| ThemeChoice::Custom(theme.id)));
+    pick_random_theme(current, pool, seed).unwrap_or(current)
+}
+
+/// Picks an entry from `pool`, avoiding `current` when the pool has an
+/// alternative. Shared by the startup shuffle and the Random button in the
+/// theme gallery, which passes a filtered pool. Returns `None` for an empty
+/// pool so the gallery can leave the theme untouched.
+pub fn pick_random_theme(
+    current: ThemeChoice,
+    pool: impl IntoIterator<Item = ThemeChoice>,
+    seed: u64,
+) -> Option<ThemeChoice> {
+    let pool: Vec<ThemeChoice> = pool.into_iter().collect();
+    if pool.is_empty() {
+        return None;
+    }
 
     let alternatives: Vec<ThemeChoice> = pool
         .iter()
@@ -262,15 +278,12 @@ pub fn random_theme_choice(current: ThemeChoice, custom: &[CustomTheme], seed: u
     } else {
         &alternatives
     };
-    if choices.is_empty() {
-        return current;
-    }
 
     let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
     state ^= state << 13;
     state ^= state >> 7;
     state ^= state << 17;
-    choices[(state % choices.len() as u64) as usize]
+    Some(choices[(state % choices.len() as u64) as usize])
 }
 
 /// Where a custom theme paints its backdrop.
@@ -1299,6 +1312,17 @@ mod tests {
         let first = random_theme_choice(current, &[], 42);
         let second = random_theme_choice(current, &[], 42);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn gallery_randomizer_handles_filtered_pools() {
+        let current = ThemeChoice::Builtin(Theme::Paper);
+        assert_eq!(pick_random_theme(current, [], 1), None);
+        assert_eq!(
+            pick_random_theme(current, [current], 1),
+            Some(current),
+            "a one-theme filter keeps that theme"
+        );
     }
 
     #[test]

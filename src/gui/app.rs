@@ -1869,6 +1869,88 @@ impl GuiApp {
         } else {
             self.tray = None;
         }
+
+        if self.tray.is_some() {
+            super::tray::set_snapshot(self.tray_snapshot());
+        }
+    }
+
+    /// Mirror the parts of the session the tray menu shows: whether clicking
+    /// is active and which profile is selected.
+    #[cfg(windows)]
+    fn tray_snapshot(&self) -> super::tray::Snapshot {
+        let mut profiles = Vec::with_capacity(Preset::ALL.len() + self.profiles.len());
+        for preset in Preset::ALL {
+            let active = ActiveProfile::Preset(preset);
+            profiles.push(super::tray::ProfileItem {
+                key: active.encode(),
+                label: self.t(preset.label_key()).to_string(),
+            });
+        }
+        for profile in &self.profiles {
+            profiles.push(super::tray::ProfileItem {
+                key: ActiveProfile::User(profile.name.clone()).encode(),
+                label: profile.name.clone(),
+            });
+        }
+
+        super::tray::Snapshot {
+            online: self.online,
+            running: self.enabled
+                || self.starting
+                || self.start_guard.is_some()
+                || self.pending_toggle.is_some_and(|(start, _)| start),
+            profiles,
+            active: self.active_profile.encode(),
+        }
+    }
+
+    /// Apply the quick actions picked in the tray menu. They run on the GUI
+    /// thread so they use the same paths as the window controls.
+    #[cfg(windows)]
+    fn poll_tray(&mut self, ctx: &egui::Context) {
+        let actions = super::tray::take_actions();
+        if actions.is_empty() {
+            return;
+        }
+        for action in actions {
+            match action {
+                super::tray::Action::Toggle => {
+                    let active = self.enabled
+                        || self.starting
+                        || self.start_guard.is_some()
+                        || self.pending_toggle.is_some_and(|(start, _)| start);
+                    if active {
+                        self.request_toggle(false);
+                    } else {
+                        self.request_start();
+                    }
+                }
+                super::tray::Action::Profile(key) => {
+                    if let Some(active) = self.tray_profile(&key) {
+                        self.select_profile(active);
+                    }
+                }
+            }
+        }
+
+        // The action changed visible state (profile, notice or session), so
+        // make sure the window repaints even when it was hidden in the tray.
+        ctx.request_repaint();
+    }
+
+    #[cfg(windows)]
+    fn tray_profile(&self, key: &str) -> Option<ActiveProfile> {
+        let (kind, value) = key.split_once(':')?;
+        match kind {
+            "preset" => Preset::parse(value).map(ActiveProfile::Preset),
+            "user" => self
+                .profiles
+                .iter()
+                .find(|profile| profile.name.eq_ignore_ascii_case(value))
+                .map(|profile| ActiveProfile::User(profile.name.clone())),
+            _ => None,
+        }
     }
 
     #[cfg(windows)]
@@ -4999,30 +5081,20 @@ impl GuiApp {
             close = true;
         }
         if random {
-            let mut pool: Vec<ThemeChoice> = Theme::ALL
+            let pool = Theme::ALL
                 .iter()
                 .copied()
                 .filter(|theme| self.theme_filter.matches(theme::preview(*theme).dark))
                 .map(ThemeChoice::Builtin)
-                .collect();
-            pool.extend(
-                self.custom_themes
-                    .iter()
-                    .filter(|theme| self.theme_filter.matches(theme::preview_custom(theme).dark))
-                    .map(|theme| ThemeChoice::Custom(theme.id)),
-            );
-            let alternatives: Vec<ThemeChoice> = pool
-                .iter()
-                .copied()
-                .filter(|choice| *choice != self.theme)
-                .collect();
-            let choices = if alternatives.is_empty() {
-                pool
-            } else {
-                alternatives
-            };
-            if !choices.is_empty() {
-                let choice = choices[(random_seed() % choices.len() as u64) as usize];
+                .chain(
+                    self.custom_themes
+                        .iter()
+                        .filter(|theme| {
+                            self.theme_filter.matches(theme::preview_custom(theme).dark)
+                        })
+                        .map(|theme| ThemeChoice::Custom(theme.id)),
+                );
+            if let Some(choice) = config::pick_random_theme(self.theme, pool, random_seed()) {
                 self.select_gallery_theme(ctx, choice);
             }
             close = true;
@@ -6153,6 +6225,8 @@ impl egui_software_backend::App for GuiApp {
         self.apply_auto_scale(ui.ctx());
         #[cfg(windows)]
         self.sync_tray(ui.ctx());
+        #[cfg(windows)]
+        self.poll_tray(ui.ctx());
         #[cfg(windows)]
         if self.start_hidden {
             // If the tray icon could not be created, never leave the app

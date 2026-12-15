@@ -61,7 +61,8 @@ Native input, six click modes, fifteen themes, one small binary.
   switching in the System tab.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
 - **Hold-to-click** on Windows with a second hotkey.
-- **Autostart** on both platforms, plus optional **minimize to tray** on Windows.
+- **Autostart** on both platforms, plus optional **minimize to tray** on Windows
+  with Start/Stop and profile switching from the tray menu.
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
@@ -69,6 +70,9 @@ Native input, six click modes, fifteen themes, one small binary.
   their own accent, glass and background image; six interface languages and
   automatic DPI scaling.
 - **One binary**: no arguments opens the GUI, subcommands stay on the CLI.
+- **Small footprint**: the release binary is about 12 MB, the GUI uses about
+  23 MB of RAM, and the CLI daemon about 7 MB. X11 starts in milliseconds and
+  idle polling never busy-loops.
 - Settings live in `gui.toml` and are saved automatically.
 
 Clicks are injected by the OS: `SendInput` on Windows, `/dev/uinput` on Linux
@@ -108,15 +112,17 @@ v-autoclicker
 Arch and CachyOS users can install from the AUR:
 
 ```bash
-yay -S v-autoclicker-bin   # prebuilt release binary
+yay -S v-autoclicker-bin   # latest stable prebuilt release
 # or
-yay -S v-autoclicker       # built from the release source tag
+yay -S v-autoclicker-git   # built from the current main branch
 ```
 
-Both packages install the executable as `/usr/bin/v-autoclicker`, a desktop
-entry, the scalable icon, the `uinput` udev rule and a modules-load entry. Keep
-system installs updated with your AUR helper rather than replacing the packaged
-binary through the in-app updater.
+Both packages provide `v-autoclicker`, conflict with each other, and install
+the executable as `/usr/bin/v-autoclicker`, a desktop entry, the scalable icon,
+the `uinput` udev rule and a modules-load entry. The `-git` package tracks new
+commits between releases; `-bin` stays on the latest stable tag. Keep system
+installs updated with your AUR helper rather than replacing the packaged binary
+through the in-app updater.
 
 ### Allow access to `/dev/uinput`
 
@@ -212,8 +218,10 @@ about an unsigned binary.
 - The global hotkey is recorded on the **Hotkeys** tab and applied live.
 - A second key can start clicking while held (**hold-to-click**).
 - **Minimize to tray** hides the window when it is closed instead of quitting;
-  the minimize button still uses the taskbar. **Exit** in the tray menu always
-  stops the daemon.
+  the minimize button still uses the taskbar.
+- The tray menu works without opening the window: **Start**/**Stop** controls
+  the current session, **Profiles** switches presets and custom profiles, and
+  **Show** restores the window. **Exit** always stops the daemon.
 - **Start at login** writes the per-user value `V-AutoClicker` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
@@ -320,6 +328,10 @@ never changes how the window looks or how the shortcut works.
 The **System** tab also has **Random theme on startup**, which picks a different
 theme from the built-in and custom themes each time the app starts. The theme
 gallery has **All / Light / Dark** filters to narrow the cards.
+
+<p align="center">
+  <img src="docs/gui-themes.png" alt="Theme gallery with All, Light and Dark filters" width="420">
+</p>
 
 Profiles are stored inside `gui.toml`. An exported file is portable and looks
 like this:
