@@ -575,6 +575,36 @@ pub fn cancelled(lang: Lang) -> String {
     .to_string()
 }
 
+/// Appended when a requested value was outside a setting's allowed range.
+pub fn clamped(lang: Lang) -> &'static str {
+    pick(
+        lang,
+        "Adjusted to the allowed range.",
+        "Скорректировано до допустимого диапазона.",
+        "Auf den erlaubten Bereich angepasst.",
+        "Ajusté à la plage autorisée.",
+        "Ajustado al rango permitido.",
+        "Ajustado ao intervalo permitido.",
+    )
+}
+
+/// Clickable example commands for an empty chat, in the interface language.
+pub fn quick_commands(lang: Lang) -> [&'static str; 4] {
+    match lang {
+        Lang::En => ["speed 20 cps", "theme ocean", "limit 100", "help"],
+        Lang::Ru => ["скорость 20 cps", "тема океан", "лимит 100", "помощь"],
+        Lang::De => [
+            "geschwindigkeit 20 cps",
+            "thema ozean",
+            "limit 100",
+            "hilfe",
+        ],
+        Lang::Fr => ["vitesse 20 cps", "thème océan", "limite 100", "aide"],
+        Lang::Es => ["velocidad 20 cps", "tema océano", "límite 100", "ayuda"],
+        Lang::Pt => ["velocidade 20 cps", "tema oceano", "limite 100", "ajuda"],
+    }
+}
+
 // Read-only answers. They describe the current state and never mutate it.
 
 pub fn answer_speed(lang: Lang, cps: f64) -> String {
@@ -846,21 +876,7 @@ fn number(value: f64) -> String {
 }
 
 fn fill(template: &str, args: &[String]) -> String {
-    let mut result = String::new();
-    let mut rest = template;
-    for argument in args {
-        let Some(start) = rest.find('{') else {
-            break;
-        };
-        let Some(end) = rest[start..].find('}') else {
-            break;
-        };
-        result.push_str(&rest[..start]);
-        result.push_str(argument);
-        rest = &rest[start + end + 1..];
-    }
-    result.push_str(rest);
-    result
+    crate::i18n::fill_placeholders(template, args)
 }
 
 fn pick(

@@ -78,9 +78,63 @@ impl Context {
     pub fn remember(&mut self, changes: &[Change]) {
         self.pending = None;
         if let Some(change) = changes.last() {
+            self.last_intent = Some(context_intent(change));
             self.last = Some(change.clone());
-            self.last_intent = Some(change.kind());
         }
+    }
+}
+
+/// A bare value after “faster” or “slower” edits the speed, so those changes
+/// remember the numeric speed intent even though they are relative commands.
+fn context_intent(change: &Change) -> Intent {
+    match change {
+        Change::Faster | Change::Slower => Intent::Speed,
+        _ => change.kind(),
+    }
+}
+
+/// Stores or clears the dialogue context according to the final action. Must
+/// run after [`maybe_plan`] so a planned change never updates `last` early.
+fn remember_response(context: &mut Context, response: &Response) {
+    match &response.action {
+        Action::Apply(change) => {
+            context.pending = None;
+            context.last_intent = Some(context_intent(change));
+            context.last = Some(change.clone());
+        }
+        Action::ApplyMany(changes) => {
+            context.pending = None;
+            if let Some(change) = changes.last() {
+                context.last_intent = Some(context_intent(change));
+                context.last = Some(change.clone());
+            }
+        }
+        Action::Ask { intent } => context.pending = Some(*intent),
+        Action::Plan { .. }
+        | Action::Undo
+        | Action::Cancel
+        | Action::None
+        | Action::Unknown { .. }
+        | Action::Help
+        | Action::Answer(_)
+        | Action::Start
+        | Action::Stop => {
+            context.pending = None;
+        }
+    }
+}
+
+fn finish(response: Response, context: &mut Context) -> Response {
+    remember_response(context, &response);
+    response
+}
+
+fn bare_response(lang: Lang) -> Response {
+    Response {
+        intent: Intent::Unknown,
+        confidence: 1.0,
+        reply: reply::bare(lang),
+        action: Action::None,
     }
 }
 
@@ -118,12 +172,7 @@ impl ChatBot {
     pub fn respond_with(&self, text: &str, lang: Lang, context: &mut Context) -> Response {
         let raw = text.trim();
         if raw.is_empty() {
-            return Response {
-                intent: Intent::Unknown,
-                confidence: 1.0,
-                reply: reply::bare(lang),
-                action: Action::None,
-            };
+            return bare_response(lang);
         }
 
         let normalized = intent::normalize_input(raw);
@@ -156,18 +205,16 @@ impl ChatBot {
 
         if intent::is_repeat(trimmed) {
             if let Some(change) = context.last.clone() {
-                let response = applied_response(change.clone(), lang);
-                context.last = Some(change);
-                return response;
+                // Repeating a risky change still needs a fresh confirmation.
+                return apply_gated(change, lang, context);
             }
         }
 
         if let Some(pending) = context.pending {
             if let Some(change) = intent::value_for(pending, trimmed) {
-                context.pending = None;
-                context.last = Some(change.clone());
-                context.last_intent = Some(change.kind());
-                return applied_response(change, lang);
+                // Answering a pending question goes through the same
+                // confirmation gate as naming the change directly.
+                return apply_gated(change, lang, context);
             }
         }
 
@@ -177,61 +224,29 @@ impl ChatBot {
                 .filter(|intent| intent::is_numeric(*intent))
             {
                 if let Some(change) = intent::value_for(last, trimmed) {
-                    context.last = Some(change.clone());
-                    context.last_intent = Some(change.kind());
-                    return applied_response(change, lang);
+                    return apply_gated(change, lang, context);
                 }
             }
             context.pending = None;
-            return Response {
-                intent: Intent::Unknown,
-                confidence: 1.0,
-                reply: reply::bare(lang),
-                action: Action::None,
-            };
+            return bare_response(lang);
         }
 
         let segments = split_commands(trimmed);
-        let mut response = if segments.len() > 1 {
+        let response = if segments.len() > 1 {
             self.respond_segments(&segments, lang)
         } else {
             self.resolve(trimmed, lang)
         };
-        response = maybe_plan(response, lang);
-
-        match &response.action {
-            Action::Apply(change) => {
-                context.pending = None;
-                context.last = Some(change.clone());
-                context.last_intent = Some(change.kind());
-            }
-            Action::ApplyMany(changes) => {
-                context.pending = None;
-                if let Some(change) = changes.last() {
-                    context.last = Some(change.clone());
-                    context.last_intent = Some(change.kind());
-                }
-            }
-            Action::Ask { intent } => context.pending = Some(*intent),
-            Action::Plan { .. }
-            | Action::Undo
-            | Action::Cancel
-            | Action::None
-            | Action::Unknown { .. }
-            | Action::Help
-            | Action::Answer(_)
-            | Action::Start
-            | Action::Stop => {
-                context.pending = None;
-            }
-        }
+        let response = maybe_plan(response, lang);
 
         // A single recommendation such as “start” after a question no longer
         // needs to keep the old pending question alive.
         if response.intent == Intent::Unknown && matches!(response.action, Action::Unknown { .. }) {
+            let mut response = response;
             response.confidence = response.confidence.min(0.9);
+            return finish(response, context);
         }
-        response
+        finish(response, context)
     }
 
     fn resolve(&self, text: &str, lang: Lang) -> Response {
@@ -286,12 +301,19 @@ impl ChatBot {
             },
             Intent::Unknown => unknown_response(lang, self, text, confidence),
             _ => match intent::change_for(intent, &slots) {
-                Ok(change) => Response {
-                    intent,
-                    confidence,
-                    reply: reply::applied(lang, &change),
-                    action: Action::Apply(change),
-                },
+                Ok(change) => {
+                    let mut reply = reply::applied(lang, &change);
+                    if intent::clamped(intent, &slots) {
+                        reply.push(' ');
+                        reply.push_str(reply::clamped(lang));
+                    }
+                    Response {
+                        intent,
+                        confidence,
+                        reply,
+                        action: Action::Apply(change),
+                    }
+                }
                 Err(needed) => Response {
                     intent: needed,
                     confidence,
@@ -364,6 +386,12 @@ impl ChatBot {
             .find(|response| !matches!(response.action, Action::Unknown { .. }))
             .unwrap_or_else(|| unknown_response(lang, self, "", 0.0))
     }
+}
+
+/// Applies a change through the confirmation gate and updates the dialogue
+/// context according to the final action.
+fn apply_gated(change: Change, lang: Lang, context: &mut Context) -> Response {
+    finish(maybe_plan(applied_response(change, lang), lang), context)
 }
 
 fn applied_response(change: Change, lang: Lang) -> Response {
@@ -500,14 +528,17 @@ fn split_connectors(text: &str) -> Vec<String> {
     parts
 }
 
-fn unknown_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> Response {
-    let suggestions = bot
-        .ranked(text, 4)
+fn ranked_suggestions(bot: &ChatBot, text: &str) -> Vec<Intent> {
+    bot.ranked(text, 4)
         .into_iter()
         .map(|(intent, _)| intent)
         .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help | Intent::Query))
         .take(3)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn unknown_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> Response {
+    let suggestions = ranked_suggestions(bot, text);
     Response {
         intent: Intent::Unknown,
         confidence,
@@ -517,13 +548,7 @@ fn unknown_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> R
 }
 
 fn clarify_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> Response {
-    let suggestions = bot
-        .ranked(text, 4)
-        .into_iter()
-        .map(|(intent, _)| intent)
-        .filter(|intent| !matches!(intent, Intent::Unknown | Intent::Help | Intent::Query))
-        .take(3)
-        .collect::<Vec<_>>();
+    let suggestions = ranked_suggestions(bot, text);
     Response {
         intent: Intent::Unknown,
         confidence,
@@ -534,6 +559,11 @@ fn clarify_response(lang: Lang, bot: &ChatBot, text: &str, confidence: f32) -> R
 
 pub fn welcome(lang: Lang) -> String {
     reply::welcome(lang)
+}
+
+/// Example commands offered as clickable chips in an empty conversation.
+pub fn quick_commands(lang: Lang) -> [&'static str; 4] {
+    reply::quick_commands(lang)
 }
 
 pub fn help(lang: Lang) -> String {
@@ -1014,6 +1044,104 @@ mod tests {
                 "{lang:?} {text:?} produced {:?}",
                 response.action
             );
+        }
+    }
+
+    #[test]
+    fn pending_answers_and_repeats_keep_the_confirmation_gate() {
+        let bot = trained();
+        let mut context = Context::new();
+        let response = bot.respond_with("language", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Ask {
+                intent: Intent::Language
+            }
+        ));
+        let response = bot.respond_with("german", Lang::En, &mut context);
+        assert!(
+            matches!(response.action, Action::Plan { ref changes } if changes == &[Change::Language("de".into())]),
+            "answering a pending language must ask first: {:?}",
+            response.action
+        );
+        assert!(context.last.is_none());
+
+        // Confirming the plan stores the change; repeating it asks again.
+        context.remember(&[Change::Hotkey("ctrl+alt+c".into())]);
+        let response = bot.respond_with("again", Lang::En, &mut context);
+        assert!(
+            matches!(response.action, Action::Plan { ref changes } if changes == &[Change::Hotkey("ctrl+alt+c".into())]),
+            "repeating a risky change must ask first: {:?}",
+            response.action
+        );
+    }
+
+    #[test]
+    fn relative_changes_keep_numeric_context_and_clamping_is_explained() {
+        let bot = trained();
+        let mut context = Context::new();
+        let response = bot.respond_with("faster", Lang::En, &mut context);
+        assert!(matches!(response.action, Action::Apply(Change::Faster)));
+        let response = bot.respond_with("30", Lang::En, &mut context);
+        assert!(
+            matches!(response.action, Action::Apply(Change::Cps(value)) if (value - 30.0).abs() < f64::EPSILON),
+            "a bare value after faster must edit speed: {:?}",
+            response.action
+        );
+
+        let response = bot.respond_with("speed 5000", Lang::En, &mut context);
+        assert!(matches!(
+            response.action,
+            Action::Apply(Change::Cps(value)) if (value - 1000.0).abs() < f64::EPSILON
+        ));
+        assert!(
+            response.reply.contains("allowed range"),
+            "clamping should be mentioned: {}",
+            response.reply
+        );
+        let response = bot.respond("скорость 5000", Lang::Ru);
+        assert!(
+            response.reply.contains("диапазона"),
+            "localized clamping note missing: {}",
+            response.reply
+        );
+    }
+
+    #[test]
+    fn polite_long_phrases_keep_the_command() {
+        let bot = trained();
+        let response = bot.respond(
+            "Please could you set the speed to 25 clicks per second for me",
+            Lang::En,
+        );
+        assert!(
+            matches!(
+                response.action,
+                Action::Apply(Change::Cps(value)) if (value - 25.0).abs() < f64::EPSILON
+            ),
+            "long polite phrase failed: {:?}",
+            response.action
+        );
+        let response = bot.respond("Ich möchte bitte das Thema auf Ozean umstellen", Lang::De);
+        assert!(
+            matches!(response.action, Action::Apply(Change::Theme(_))),
+            "long German phrase failed: {:?}",
+            response.action
+        );
+    }
+
+    #[test]
+    fn quick_commands_are_understood_in_every_language() {
+        let bot = trained();
+        for lang in [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt] {
+            for command in quick_commands(lang) {
+                let response = bot.respond(command, lang);
+                assert!(
+                    !matches!(response.action, Action::Unknown { .. } | Action::None),
+                    "{lang:?} {command:?} produced {:?}",
+                    response.action
+                );
+            }
         }
     }
 

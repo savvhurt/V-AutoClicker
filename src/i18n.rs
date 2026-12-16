@@ -129,6 +129,26 @@ pub fn title_case(text: &str) -> String {
     result
 }
 
+/// Fills `{}`/`{:.1}` placeholders in a translated template in order.
+/// Extra arguments are ignored and missing ones leave the placeholder intact.
+pub fn fill_placeholders(template: &str, args: &[String]) -> String {
+    let mut result = String::with_capacity(template.len());
+    let mut rest = template;
+    for argument in args {
+        let Some(start) = rest.find('{') else {
+            break;
+        };
+        let Some(end) = rest[start..].find('}') else {
+            break;
+        };
+        result.push_str(&rest[..start]);
+        result.push_str(argument);
+        rest = &rest[start + end + 1..];
+    }
+    result.push_str(rest);
+    result
+}
+
 macro_rules! define_strings {
     ($( $variant:ident : [$en:literal, $ru:literal, $de:literal, $fr:literal, $es:literal, $pt:literal] ),* $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]

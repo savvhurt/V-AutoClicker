@@ -395,6 +395,40 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
     }
 }
 
+/// True when the requested value lies outside the setting's allowed range and
+/// was clamped by [`change_for`].
+pub fn clamped(intent: Intent, slots: &Slots) -> bool {
+    match intent {
+        Intent::Speed => slots
+            .number
+            .is_some_and(|value| !(0.2..=1000.0).contains(&value)),
+        Intent::Hold => {
+            milliseconds(slots).is_some_and(|value| !(1.0..=MAX_HOLD_MS).contains(&value))
+        }
+        Intent::Jitter => slots
+            .number
+            .is_some_and(|value| !(0.0..=100.0).contains(&value)),
+        Intent::Delay => {
+            milliseconds(slots).is_some_and(|value| !(0.0..=MAX_DELAY_MS).contains(&value))
+        }
+        Intent::Limit => slots
+            .number
+            .is_some_and(|value| value < 0.0 || value.round() > MAX_LIMIT as f64),
+        Intent::PointInterval => milliseconds(slots)
+            .is_some_and(|value| !(1.0..=MAX_POINT_INTERVAL_MS as f64).contains(&value)),
+        Intent::RandomInterval => milliseconds(slots).is_some_and(|value| {
+            !(MIN_RANDOM_INTERVAL_MS as f64..=MAX_RANDOM_INTERVAL_MS_LOCAL).contains(&value)
+        }),
+        Intent::MultiClick => {
+            slots.multi.is_none()
+                && slots
+                    .number
+                    .is_some_and(|value| !(1.0..=MAX_MULTI_CLICK as f64).contains(&value.round()))
+        }
+        _ => false,
+    }
+}
+
 fn milliseconds(slots: &Slots) -> Option<f64> {
     let value = slots.number?;
     Some(if matches!(slots.unit, Some(Unit::Seconds)) {
@@ -1782,7 +1816,7 @@ fn speed_word(text: &str) -> bool {
 }
 
 fn limit_word(text: &str) -> bool {
-    any_phrase(text, &["limit", "лимит", "limite"])
+    any_phrase(text, &["limit", "лимит", "limite", "límite"])
 }
 
 fn click_word(text: &str) -> bool {
@@ -2009,6 +2043,7 @@ pub fn value_for(intent: Intent, text: &str) -> Option<Change> {
                 Some(Change::Profile(name.chars().take(40).collect()))
             }
         }
+        Intent::Simple => yes_no(text).map(Change::Simple),
         Intent::RandomTheme => yes_no(text).map(Change::RandomTheme),
         Intent::Point => {
             let values = point_numbers(&lower);
@@ -2373,6 +2408,35 @@ mod tests {
             change_for(Intent::Language, &slots),
             Ok(Change::Language("en".into()))
         );
+    }
+
+    #[test]
+    fn short_answers_fill_yes_no_questions() {
+        assert_eq!(value_for(Intent::Simple, "yes"), Some(Change::Simple(true)));
+        assert_eq!(
+            value_for(Intent::Simple, "нет"),
+            Some(Change::Simple(false))
+        );
+        assert_eq!(
+            value_for(Intent::RandomTheme, "sí"),
+            Some(Change::RandomTheme(true))
+        );
+        assert_eq!(
+            value_for(Intent::RandomTheme, "off"),
+            Some(Change::RandomTheme(false))
+        );
+    }
+
+    #[test]
+    fn out_of_range_values_are_reported_for_clamping() {
+        let slots = extract("speed 5000");
+        assert!(clamped(Intent::Speed, &slots));
+        let slots = extract("speed 500");
+        assert!(!clamped(Intent::Speed, &slots));
+        let slots = extract("limit -3");
+        assert!(clamped(Intent::Limit, &slots));
+        let slots = extract("delay 2 s");
+        assert!(!clamped(Intent::Delay, &slots));
     }
 
     #[test]
