@@ -1115,8 +1115,7 @@ impl GuiApp {
     }
 
     fn draw_update_section(&mut self, ui: &mut Ui) {
-        theme::rule(ui);
-        ui.add_space(2.0);
+        section_label(ui, self.t(Key::RowUpdates));
 
         let version = format!("v{}", update::CURRENT_VERSION);
         let mut check_clicked = false;
@@ -1175,44 +1174,52 @@ impl GuiApp {
             }
         }
 
-        // One dense header row: title and version on the left, the state and
-        // the re-check action on the right. Only an available update adds the
-        // action row below the startup checkbox.
+        // Version and update state share one row: the label starts the row,
+        // while the version, the state and the action stay right-aligned with
+        // the other controls in the tab.
         ui.horizontal(|ui| {
+            row_surface(ui, ROW_HEIGHT);
             ui.spacing_mut().item_spacing.x = 0.0;
-            let _ = row_label(ui, self.t(Key::RowUpdates), self.t(Key::HintUpdates), 20.0);
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(&version)
-                    .font(theme::mono(9.5))
-                    .color(theme::dim()),
+            let _ = row_label(
+                ui,
+                self.t(Key::RowVersion),
+                self.t(Key::HintUpdates),
+                ROW_HEIGHT,
             );
+            ui.add_space(8.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), ROW_HEIGHT),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if show_check
+                        && widgets::text_button(
+                            ui,
+                            self.t(Key::UpdateCheck),
+                            theme::muted(),
+                            theme::accent(),
+                        )
+                        .clicked()
+                    {
+                        check_clicked = true;
+                    }
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if show_check
-                    && widgets::text_button(
-                        ui,
-                        self.t(Key::UpdateCheck),
-                        theme::muted(),
-                        theme::accent(),
-                    )
-                    .clicked()
-                {
-                    check_clicked = true;
-                }
-
-                if let Some((text, color)) = &status {
-                    ui.add(
-                        egui::Label::new(RichText::new(text).font(theme::sans(10.0)).color(*color))
+                    if let Some((text, color)) = &status {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).font(theme::sans(10.0)).color(*color),
+                            )
                             .truncate(),
-                    )
-                    .on_hover_text(text);
-                }
-                // Keep the status clear of the version even when the row is
-                // tight; otherwise the two labels touch at 460 px.
-                ui.add_space(10.0);
-            });
+                        )
+                        .on_hover_text(text);
+                    }
+                    ui.label(
+                        RichText::new(&version)
+                            .font(theme::mono(9.5))
+                            .color(theme::dim()),
+                    );
+                },
+            );
         });
 
         if let Some(message) = failure {
@@ -1227,19 +1234,20 @@ impl GuiApp {
             );
         }
 
-        ui.add_space(2.0);
         let mut enabled = self.check_updates;
-        let mut startup_changed = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let response = widgets::checkbox(ui, &mut enabled, self.t(Key::UpdateCheckOnStart));
-            let _ = response.on_hover_text(self.t(Key::UpdateCheckOnStartHint));
-            startup_changed = enabled != self.check_updates;
-        });
+        let startup_changed = compact_choice_row(
+            ui,
+            self.t(Key::UpdateCheckOnStart),
+            self.t(Key::UpdateCheckOnStartHint),
+            |ui| {
+                widgets::checkbox(ui, &mut enabled, self.t(Key::Enabled));
+                enabled != self.check_updates
+            },
+        );
 
-        // Only an available update adds a third row. Keeping these actions
-        // here avoids squeezing them against a long startup-checkbox label in
-        // languages such as Russian.
+        // Only an available update adds the action row. Keeping it below the
+        // startup toggle avoids squeezing two buttons against a long label in
+        // languages such as Russian or French.
         if show_install {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4256,14 +4264,22 @@ impl GuiApp {
                         // summary to the full block used to clip the last digit
                         // of the CPS/hold values when the profile was modified.
                         let text_width = (summary_width - modified_width).max(0.0);
-                        ui.add_sized(
+                        // Keep the summary flush with the row labels: a sized
+                        // label would centre itself in the reserved width and
+                        // leave a visible indent under the profile selector.
+                        ui.allocate_ui_with_layout(
                             Vec2::new(text_width, widgets::ICON_BUTTON_SIZE),
-                            egui::Label::new(
-                                RichText::new(summary)
-                                    .font(theme::sans(10.5))
-                                    .color(theme::muted()),
-                            )
-                            .truncate(),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(summary)
+                                            .font(theme::sans(10.5))
+                                            .color(theme::muted()),
+                                    )
+                                    .truncate(),
+                                );
+                            },
                         );
                         if modified {
                             ui.add_space(6.0);
@@ -4591,7 +4607,8 @@ impl GuiApp {
                 Key::RowAlwaysOnTop,
                 Key::RowAutostart,
                 Key::RowMinimizeTray,
-                Key::RowUpdates,
+                Key::RowVersion,
+                Key::UpdateCheckOnStart,
                 Key::ChatExperimental,
             ],
         );
@@ -4690,7 +4707,6 @@ impl GuiApp {
             }
         }
 
-        theme::rule(ui);
         section_label(ui, self.t(Key::SectionBehavior));
 
         if always_on_top_supported() {
@@ -4785,25 +4801,32 @@ impl GuiApp {
             }
 
             if !self.elevated {
-                theme::rule(ui);
                 ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.t(Key::ElevationWarn))
-                            .font(theme::sans(10.0))
-                            .color(theme::warning()),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(3.0);
-                if widgets::text_button(
-                    ui,
-                    self.t(Key::ElevationRestart),
-                    theme::accent(),
-                    theme::accent(),
-                )
-                .clicked()
-                {
+                let mut restart = false;
+                // A warning frame matches the strips used by the other tabs
+                // instead of a loose red paragraph with a floating link.
+                theme::notice_frame(theme::warning()).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(self.t(Key::ElevationWarn))
+                                .font(theme::sans(10.0))
+                                .color(theme::warning()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(2.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        restart = widgets::text_button(
+                            ui,
+                            self.t(Key::ElevationRestart),
+                            theme::accent(),
+                            theme::accent(),
+                        )
+                        .clicked();
+                    });
+                });
+                if restart {
                     match crate::platform::restart_elevated() {
                         Ok(()) => {
                             self.notice = Some(self.t(Key::ElevationRestarting).to_string());
@@ -4820,7 +4843,6 @@ impl GuiApp {
 
         self.draw_update_section(ui);
 
-        theme::rule(ui);
         section_label(ui, self.t(Key::SectionExperimental));
         let mut chat_enabled = self.chat_experimental;
         let chat_changed = compact_choice_row(
@@ -4841,18 +4863,21 @@ impl GuiApp {
             self.save_config();
         }
 
-        theme::rule(ui);
-        ui.add_space(2.0);
-        if widgets::text_button(
+        ui.add_space(4.0);
+        row_divider(ui);
+        ui.add_space(8.0);
+        let reset = widgets::text_button(
             ui,
             self.t(Key::DefaultsButton),
             theme::muted(),
             theme::danger(),
-        )
-        .clicked()
-        {
+        );
+        // The confirmation modal spells out exactly what is reset; the tooltip
+        // keeps the entry discoverable without adding another section.
+        if reset.on_hover_text(self.t(Key::DefaultsText)).clicked() {
             self.confirm_defaults = true;
         }
+        ui.add_space(2.0);
     }
 
     fn refresh_theme_thumbs(&mut self, ctx: &egui::Context) {
@@ -6546,15 +6571,19 @@ fn row_label(ui: &mut Ui, title: &str, hint: &str, height: f32) -> egui::Respons
     row_label_bare(ui, title, height).on_hover_text(hint)
 }
 
-/// Small muted heading that groups related settings.
+/// Muted heading that starts a group in the System tab. The divider above it
+/// gives every section the same rhythm, so the headings no longer float at
+/// different distances from the previous row.
 fn section_label(ui: &mut Ui, title: &str) {
-    ui.add_space(2.0);
+    ui.add_space(4.0);
+    row_divider(ui);
+    ui.add_space(4.0);
     ui.label(
         RichText::new(i18n::title_case(title))
             .font(theme::sans_medium(10.0))
             .color(theme::dim()),
     );
-    ui.add_space(2.0);
+    ui.add_space(3.0);
 }
 
 /// Row title without its own tooltip. Rows that own the hover surface use this

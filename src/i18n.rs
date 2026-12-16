@@ -189,7 +189,7 @@ define_strings! {
         "El tema personalizado seleccionado ya no existe.",
         "O tema personalizado selecionado não existe mais."
     ],
-    RowRandomTheme: ["Random theme on startup", "Случайная тема при запуске", "Zufälliges Design beim Start", "Thème aléatoire au démarrage", "Tema aleatorio al iniciar", "Tema aleatório ao iniciar"],
+    RowRandomTheme: ["Random theme", "Случайная тема", "Zufälliges Design", "Thème aléatoire", "Tema aleatorio", "Tema aleatório"],
     HintRandomTheme: [
         "Pick a different theme each time the app starts.",
         "Выбирать другую тему при каждом запуске приложения.",
@@ -1572,6 +1572,7 @@ define_strings! {
         "Inicia a aplicação a partir do executável atual. Reative após mover o binário."
     ],
     RowUpdates: ["Updates", "Обновления", "Updates", "Mises à jour", "Actualizaciones", "Atualizações"],
+    RowVersion: ["Version", "Версия", "Version", "Version", "Versión", "Versão"],
     HintUpdates: [
         "Check GitHub for a newer release",
         "Проверить на GitHub новую версию",
@@ -1685,12 +1686,12 @@ define_strings! {
         "INSTALAR E REINICIAR"
     ],
     UpdateCheckOnStart: [
-        "Check update at startup",
-        "Проверять обновление при запуске",
-        "Update beim Start prüfen",
-        "Vérifier les mises à jour au démarrage",
-        "Buscar actualización al iniciar",
-        "Verificar atualização ao iniciar"
+        "Check on start",
+        "Проверка при старте",
+        "Beim Start prüfen",
+        "Vérifier au démarrage",
+        "Buscar al iniciar",
+        "Verificar ao iniciar"
     ],
     UpdateCheckOnStartHint: [
         "Look for a new release when the window opens",
@@ -1911,7 +1912,7 @@ define_strings! {
     ],
     ChatExperimental: [
         "Local assistant",
-        "Локальный помощник",
+        "Помощник",
         "Lokaler Assistent",
         "Assistant local",
         "Asistente local",
