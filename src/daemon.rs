@@ -90,7 +90,7 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
                 println!("v-autoclicker: daemon is running");
                 return Ok(());
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(10));
         }
 
         bail!(
@@ -155,6 +155,17 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     }
 
     shared.wait_for_quit();
+
+    // The IPC thread blocks in `accept`, so the quit flag alone would leave it
+    // asleep until the next command arrives. A short self-connection wakes it;
+    // retry briefly in case it is still finishing the previous request.
+    for _ in 0..20 {
+        if server_thread.is_finished() {
+            break;
+        }
+        let _ = ipc::connect();
+        thread::sleep(Duration::from_millis(5));
+    }
 
     if let Err(error) = scheduler_thread.join() {
         eprintln!("v-autoclicker: clicker thread panicked: {error:?}");

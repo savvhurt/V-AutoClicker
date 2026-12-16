@@ -17,8 +17,11 @@ const RANDOM_HOLD: Duration = Duration::from_millis(10);
 /// corners and resize borders live.
 const RANDOM_MARGIN: i32 = 8;
 
+/// Linux condvar timeouts already use high-resolution timers, so a long busy
+/// wait only burns CPU: at 1000 CPS a 200 us margin cost ~0.3 ms per click.
+/// 50 us still covers an early wake-up without spinning on the common path.
 #[cfg(target_os = "linux")]
-const SPIN_MARGIN: Duration = Duration::from_micros(200);
+const SPIN_MARGIN: Duration = Duration::from_micros(50);
 
 #[cfg(windows)]
 const SPIN_MARGIN: Duration = Duration::from_millis(1);

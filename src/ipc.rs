@@ -8,9 +8,7 @@ use anyhow::{Context, Result, bail};
 use interprocess::local_socket::GenericFilePath;
 #[cfg(windows)]
 use interprocess::local_socket::GenericNamespaced;
-use interprocess::local_socket::{
-    Listener, ListenerNonblockingMode, ListenerOptions, Stream, prelude::*,
-};
+use interprocess::local_socket::{Listener, ListenerOptions, Stream, prelude::*};
 
 use crate::hotkey::Hotkey;
 use crate::platform;
@@ -38,16 +36,12 @@ pub fn create_listener() -> io::Result<Listener> {
             .name(socket_name()?)
             .mode(0o600)
             .try_overwrite(true)
-            .nonblocking(ListenerNonblockingMode::Accept)
             .create_sync()
     }
 
     #[cfg(windows)]
     {
-        ListenerOptions::new()
-            .name(socket_name()?)
-            .nonblocking(ListenerNonblockingMode::Accept)
-            .create_sync()
+        ListenerOptions::new().name(socket_name()?).create_sync()
     }
 }
 
@@ -116,7 +110,7 @@ pub fn send_or_spawn_with_hotkeys(
             Ok(_) => return send(command),
             Err(error) => {
                 last_error = Some(error);
-                thread::sleep(Duration::from_millis(50));
+                thread::sleep(Duration::from_millis(10));
             }
         }
     }
@@ -130,6 +124,9 @@ pub fn send_or_spawn_with_hotkeys(
 }
 
 pub fn serve(listener: Listener, shared: Arc<SharedState>) {
+    // The listener blocks in `accept`, so quitting has to wake it with a
+    // connection (see `run_daemon`); otherwise this thread would stay asleep
+    // until the next command arrived.
     loop {
         if shared.is_quit() {
             break;
@@ -143,9 +140,6 @@ pub fn serve(listener: Listener, shared: Arc<SharedState>) {
                         eprintln!("v-autoclicker: ipc error: {error:#}");
                     }
                 });
-            }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) => {
@@ -161,9 +155,15 @@ fn handle(mut stream: Stream, shared: &SharedState) -> Result<()> {
     let _ = stream.set_send_timeout(Some(IO_TIMEOUT));
 
     let mut line = String::new();
-    {
+    let read = {
         let mut reader = BufReader::new(&mut stream).take(MAX_COMMAND_BYTES + 1);
-        reader.read_line(&mut line)?;
+        reader.read_line(&mut line)?
+    };
+
+    // A peer may connect just to wake the accept loop during shutdown and
+    // close without sending anything; that is not an error.
+    if read == 0 {
+        return Ok(());
     }
 
     if line.len() as u64 > MAX_COMMAND_BYTES {
