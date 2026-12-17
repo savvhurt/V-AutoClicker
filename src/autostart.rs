@@ -55,18 +55,7 @@ pub fn set_enabled(enabled: bool, _start_hidden: bool) -> Result<()> {
 
         // Start the GUI, not a detached daemon: the tray setting lives in the
         // GUI config and the window is where the user expects the app.
-        let entry = format!(
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name={NAME}\n\
-             Comment=Virtual mouse autoclicker\n\
-             Exec={}\n\
-             Icon={ICON_NAME}\n\
-             Terminal=false\n\
-             X-GNOME-Autostart-enabled=true\n\
-             NoDisplay=false\n",
-            desktop_quote(&executable)
-        );
+        let entry = desktop_entry(&executable, true);
         write_atomic(&path, entry.as_bytes())
     } else {
         match autostart_path() {
@@ -102,17 +91,7 @@ fn install_menu_entry(executable: &Path) -> Result<()> {
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
 
-    let entry = format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name={NAME}\n\
-         Comment=Virtual mouse autoclicker\n\
-         Exec={}\n\
-         Icon={ICON_NAME}\n\
-         Terminal=false\n\
-         Categories=Utility;\n",
-        desktop_quote(executable)
-    );
+    let entry = desktop_entry(executable, false);
     write_atomic(&path, entry.as_bytes())
 }
 
@@ -174,6 +153,24 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = fs::remove_file(&temporary);
         anyhow::anyhow!("failed to replace {}: {error}", path.display())
     })
+}
+
+/// Freedesktop launcher entry shared by the applications menu and autostart.
+/// Autostart entries ask the session to start the hidden GUI and stay out of
+/// "Open With" lists; menu entries advertise their category instead.
+#[cfg(target_os = "linux")]
+fn desktop_entry(executable: &Path, autostart: bool) -> String {
+    let extra = if autostart {
+        "X-GNOME-Autostart-enabled=true\nNoDisplay=false\n"
+    } else {
+        "Categories=Utility;\n"
+    };
+    format!(
+        "[Desktop Entry]\nType=Application\nName={NAME}\n\
+         Comment=Virtual mouse autoclicker\nExec={}\nIcon={ICON_NAME}\n\
+         Terminal=false\n{extra}",
+        desktop_quote(executable)
+    )
 }
 
 #[cfg(target_os = "linux")]

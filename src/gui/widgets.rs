@@ -119,6 +119,34 @@ pub fn layout_toggle(ui: &mut Ui, label: &str) -> Response {
     response
 }
 
+/// Click sensing for controls that turn inert when the row is disabled.
+fn click_sense(enabled: bool) -> Sense {
+    if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    }
+}
+
+/// Adds the pointing-hand cursor only while a control is enabled.
+fn pointer_when_enabled(response: Response, enabled: bool) -> Response {
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Paints a pre-laid-out galley centred on `center`.
+fn paint_centered(
+    painter: &Painter,
+    center: Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    color: Color32,
+) {
+    painter.galley(center - galley.size() * 0.5, galley, color);
+}
+
 fn paint_swap_icon(painter: &Painter, center: Pos2, color: Color32) {
     let stroke = Stroke::new(1.1_f32, color);
     let half = 3.4;
@@ -462,11 +490,7 @@ fn segmented_impl<T: Copy + PartialEq>(
         };
         let font = theme::sans_medium(if emphasize { 11.5 } else { 11.0 });
         let galley = painter.layout_no_wrap(label.clone(), font, color);
-        let text_pos = pos2(
-            segment.center().x - galley.size().x * 0.5,
-            segment.center().y - galley.size().y * 0.5,
-        );
-        painter.galley(text_pos, galley, color);
+        paint_centered(painter, segment.center(), galley, color);
     }
 
     if let Some(index) = clicked {
@@ -549,14 +573,7 @@ pub fn choice_grid<T: Copy + PartialEq>(
                     theme::text()
                 };
                 let galley = painter.layout_no_wrap(label.clone(), theme::sans_medium(11.0), color);
-                painter.galley(
-                    pos2(
-                        rect.center().x - galley.size().x * 0.5,
-                        rect.center().y - galley.size().y * 0.5,
-                    ),
-                    galley,
-                    color,
-                );
+                paint_centered(painter, rect.center(), galley, color);
 
                 if response.clicked() {
                     *selected = *value;
@@ -596,14 +613,7 @@ pub fn keycap(ui: &mut Ui, label: &str, color: Color32) -> Response {
         egui::StrokeKind::Inside,
     );
     let galley = painter.layout_no_wrap(label.to_owned(), theme::mono_medium(10.5), color);
-    painter.galley(
-        pos2(
-            rect.center().x - galley.size().x * 0.5,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        color,
-    );
+    paint_centered(painter, rect.center(), galley, color);
     response
 }
 
@@ -624,19 +634,9 @@ pub enum Icon {
 /// text button row would take too much width or height.
 pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, danger: bool) -> Response {
     let enabled = ui.is_enabled();
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::splat(ICON_BUTTON_SIZE),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let response = if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::splat(ICON_BUTTON_SIZE), click_sense(enabled));
+    let response = pointer_when_enabled(response, enabled);
 
     let hovered = enabled && response.hovered();
     let tone = if danger {
@@ -1053,15 +1053,7 @@ fn step_button(ui: &mut Ui, rect: Rect, plus: bool, enabled: bool) -> Response {
         rect.left().to_bits(),
         rect.top().to_bits(),
     ));
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let mut response = ui.interact(rect, id, sense);
-    if enabled {
-        response = response.on_hover_cursor(CursorIcon::PointingHand);
-    }
+    let response = pointer_when_enabled(ui.interact(rect, id, click_sense(enabled)), enabled);
 
     let hovered = enabled && response.hovered();
     let fill = if hovered {
@@ -1296,11 +1288,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     let size = Vec2::new(box_size + gap + galley.size().x, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
-    let mut response = if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    };
+    let mut response = pointer_when_enabled(response, enabled);
 
     let mut changed = enabled && response.clicked();
     if enabled && response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Space)) {
@@ -1463,19 +1451,8 @@ pub fn text_button(ui: &mut Ui, label: &str, idle: Color32, hover: Color32) -> R
         .painter()
         .layout_no_wrap(label.clone(), theme::sans_medium(11.0), idle);
     let size = Vec2::new(prepared.size().x + 24.0, 30.0);
-    let (rect, response) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let response = if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    };
+    let (rect, response) = ui.allocate_exact_size(size, click_sense(enabled));
+    let response = pointer_when_enabled(response, enabled);
 
     let color = if enabled && response.hovered() {
         hover
@@ -1513,14 +1490,7 @@ pub fn text_button(ui: &mut Ui, label: &str, idle: Color32, hover: Color32) -> R
         painter.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
     }
     let galley = painter.layout_no_wrap(label, theme::sans_medium(11.0), color);
-    painter.galley(
-        pos2(
-            rect.center().x - galley.size().x * 0.5,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        color,
-    );
+    paint_centered(painter, rect.center(), galley, color);
 
     response
 }

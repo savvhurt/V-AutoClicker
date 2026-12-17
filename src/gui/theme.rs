@@ -334,6 +334,24 @@ impl RuntimeTheme {
     }
 }
 
+/// Downscales an RGBA image so its longest side fits within `max_side`.
+fn resize_rgba(rgba: image::RgbaImage, max_side: u32) -> (u32, u32, image::RgbaImage) {
+    let (width, height) = rgba.dimensions();
+    if width.max(height) <= max_side {
+        return (width, height, rgba);
+    }
+    let scale = max_side as f32 / width.max(height) as f32;
+    let new_width = ((width as f32 * scale).round() as u32).max(1);
+    let new_height = ((height as f32 * scale).round() as u32).max(1);
+    let resized = image::imageops::resize(
+        &rgba,
+        new_width,
+        new_height,
+        image::imageops::FilterType::Triangle,
+    );
+    (new_width, new_height, resized)
+}
+
 /// Loads the custom background into a GPU texture. Images larger than 2560 px
 /// on their longest side are downscaled so a 4K wallpaper cannot stall the UI
 /// or exhaust memory.
@@ -345,22 +363,7 @@ fn load_background(
 ) -> Result<BackgroundImage> {
     let image = image::open(path)
         .with_context(|| format!("could not open background {}", path.display()))?;
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let (width, height, rgba) = if width.max(height) > 2560 {
-        let scale = 2560.0 / width.max(height) as f32;
-        let new_width = ((width as f32 * scale).round() as u32).max(1);
-        let new_height = ((height as f32 * scale).round() as u32).max(1);
-        let resized = image::imageops::resize(
-            &rgba,
-            new_width,
-            new_height,
-            image::imageops::FilterType::Triangle,
-        );
-        (new_width, new_height, resized)
-    } else {
-        (width, height, rgba)
-    };
+    let (width, height, rgba) = resize_rgba(image.to_rgba8(), 2560);
 
     let color =
         egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba.as_raw());
@@ -666,23 +669,7 @@ pub struct Thumbnail {
 pub fn load_thumbnail(ctx: &egui::Context, path: &Path) -> Result<Thumbnail> {
     let image = image::open(path)
         .with_context(|| format!("could not open background {}", path.display()))?;
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let scale = 160.0 / width.max(height).max(1) as f32;
-    let (width, height, rgba) = if scale < 1.0 {
-        let new_width = ((width as f32 * scale).round() as u32).max(1);
-        let new_height = ((height as f32 * scale).round() as u32).max(1);
-        let resized = image::imageops::resize(
-            &rgba,
-            new_width,
-            new_height,
-            image::imageops::FilterType::Triangle,
-        );
-        (new_width, new_height, resized)
-    } else {
-        (width, height, rgba)
-    };
-
+    let (width, height, rgba) = resize_rgba(image.to_rgba8(), 160);
     let color =
         egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba.as_raw());
     let texture = ctx.load_texture(

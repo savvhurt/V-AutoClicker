@@ -218,63 +218,42 @@ fn handle_command(
                 ),
             }
         }
-        Command::Stop => {
-            match ipc::send("OFF").and_then(|response| {
-                ipc::ensure_ok(&response)?;
-                Ok(())
-            }) {
-                Ok(()) => {
-                    session.online = true;
-                    session.last_offline = None;
-                }
-                Err(error) => {
-                    send_error(
-                        events,
-                        ctx,
-                        message(session.lang, Key::WorkerStopClicks, format!("{error:#}")),
-                    );
-                }
+        Command::Stop => match send_checked("OFF") {
+            Ok(()) => {
+                session.online = true;
+                session.last_offline = None;
             }
-        }
+            Err(error) => {
+                send_error(
+                    events,
+                    ctx,
+                    message(session.lang, Key::WorkerStopClicks, format!("{error:#}")),
+                );
+            }
+        },
         Command::Apply(settings) => {
             if session.online {
                 let command = settings.to_wire_command("SET");
-                match ipc::send(&command).and_then(|response| {
-                    ipc::ensure_ok(&response)?;
-                    Ok(())
-                }) {
-                    Ok(()) => {
-                        session.last_offline = None;
-                    }
-                    Err(error) => {
-                        send_error(
-                            events,
-                            ctx,
-                            message(session.lang, Key::WorkerApply, format!("{error:#}")),
-                        );
-                    }
-                }
+                apply_result(
+                    send_checked(&command),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerApply,
+                );
             }
         }
         Command::SetHotkey(next) => {
             session.hotkey = next;
             if session.online {
                 let command = format!("HOTKEY {}", session.hotkey);
-                match ipc::send(&command).and_then(|response| {
-                    ipc::ensure_ok(&response)?;
-                    Ok(())
-                }) {
-                    Ok(()) => {
-                        session.last_offline = None;
-                    }
-                    Err(error) => {
-                        send_error(
-                            events,
-                            ctx,
-                            message(session.lang, Key::WorkerHotkey, format!("{error:#}")),
-                        );
-                    }
-                }
+                apply_result(
+                    send_checked(&command),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerHotkey,
+                );
             }
         }
         Command::SetHoldHotkey(next) => {
@@ -285,21 +264,13 @@ fn handle_command(
                 } else {
                     format!("HOLD_HOTKEY {}", session.hold_hotkey)
                 };
-                match ipc::send(&command).and_then(|response| {
-                    ipc::ensure_ok(&response)?;
-                    Ok(())
-                }) {
-                    Ok(()) => {
-                        session.last_offline = None;
-                    }
-                    Err(error) => {
-                        send_error(
-                            events,
-                            ctx,
-                            message(session.lang, Key::WorkerHoldHotkey, format!("{error:#}")),
-                        );
-                    }
-                }
+                apply_result(
+                    send_checked(&command),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerHoldHotkey,
+                );
             }
         }
         Command::SetLanguage(language) => {
@@ -308,33 +279,25 @@ fn handle_command(
         #[cfg(windows)]
         Command::PauseHotkey => {
             if session.online {
-                match ipc::send("HOTKEY_PAUSE").and_then(|response| {
-                    ipc::ensure_ok(&response)?;
-                    Ok(())
-                }) {
-                    Ok(()) => {}
-                    Err(error) => send_error(
-                        events,
-                        ctx,
-                        message(session.lang, Key::WorkerPauseHotkey, format!("{error:#}")),
-                    ),
-                }
+                apply_result(
+                    send_checked("HOTKEY_PAUSE"),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerPauseHotkey,
+                );
             }
         }
         #[cfg(windows)]
         Command::ResumeHotkey => {
             if session.online {
-                match ipc::send("HOTKEY_RESUME").and_then(|response| {
-                    ipc::ensure_ok(&response)?;
-                    Ok(())
-                }) {
-                    Ok(()) => {}
-                    Err(error) => send_error(
-                        events,
-                        ctx,
-                        message(session.lang, Key::WorkerResumeHotkey, format!("{error:#}")),
-                    ),
-                }
+                apply_result(
+                    send_checked("HOTKEY_RESUME"),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerResumeHotkey,
+                );
             }
         }
         Command::RestartDaemon {
@@ -382,10 +345,7 @@ fn handle_command(
                     }
                     if let Some(settings) = resume {
                         let command = settings.to_wire_command("ON");
-                        if let Err(error) = ipc::send(&command).and_then(|response| {
-                            ipc::ensure_ok(&response)?;
-                            Ok(())
-                        }) {
+                        if let Err(error) = send_checked(&command) {
                             send_error(
                                 events,
                                 ctx,
@@ -411,10 +371,7 @@ fn handle_command(
         #[cfg(not(windows))]
         Command::QuitDaemon => {
             let _ = ipc::send("OFF");
-            match ipc::send("QUIT").and_then(|response| {
-                ipc::ensure_ok(&response)?;
-                Ok(())
-            }) {
+            match send_checked("QUIT") {
                 Ok(()) => {
                     session.online = false;
                     session.last_offline = None;
@@ -481,6 +438,30 @@ fn poll(events: &SyncSender<Event>, ctx: &egui::Context, session: &mut Session) 
                 ctx.request_repaint();
             }
         }
+    }
+}
+
+fn send_checked(command: &str) -> anyhow::Result<()> {
+    let response = ipc::send(command)?;
+    ipc::ensure_ok(&response)
+}
+
+/// Reports a daemon command result: success clears any stale offline notice,
+/// failure surfaces the localized error without blocking the GUI.
+fn apply_result(
+    result: anyhow::Result<()>,
+    events: &SyncSender<Event>,
+    ctx: &egui::Context,
+    session: &mut Session,
+    key: Key,
+) {
+    match result {
+        Ok(()) => session.last_offline = None,
+        Err(error) => send_error(
+            events,
+            ctx,
+            message(session.lang, key, format!("{error:#}")),
+        ),
     }
 }
 

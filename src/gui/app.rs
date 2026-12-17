@@ -723,23 +723,7 @@ impl GuiApp {
 
     /// Fill `{}`/`{:.1}` placeholders in a translated template in order.
     fn fill(&self, key: Key, args: &[String]) -> String {
-        let mut result = String::new();
-        let mut rest = self.t(key);
-
-        for argument in args {
-            let Some(start) = rest.find('{') else {
-                break;
-            };
-            let Some(end) = rest[start..].find('}') else {
-                break;
-            };
-            result.push_str(&rest[..start]);
-            result.push_str(argument);
-            rest = &rest[start + end + 1..];
-        }
-
-        result.push_str(rest);
-        result
+        i18n::fill_placeholders(self.t(key), args)
     }
 
     fn clear_daemon_state(&mut self) {
@@ -1622,15 +1606,7 @@ impl GuiApp {
         // its designed points after zooming.
         if self.applied_scale != Some(scale) {
             self.applied_scale = Some(scale);
-            let min = min_window_size(self.simple_mode);
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(
-                min[0] * scale,
-                min[1] * scale,
-            )));
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
-                size[0] * scale,
-                size[1] * scale,
-            )));
+            set_viewport_size(ctx, size, min_window_size(self.simple_mode), scale);
         }
     }
 
@@ -1647,16 +1623,7 @@ impl GuiApp {
         }
 
         let scale = ctx.zoom_factor();
-        let size = window_size(simple);
-        let min = min_window_size(simple);
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(
-            min[0] * scale,
-            min[1] * scale,
-        )));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
-            size[0] * scale,
-            size[1] * scale,
-        )));
+        set_viewport_size(ctx, window_size(simple), min_window_size(simple), scale);
     }
 
     fn set_always_on_top(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -3834,197 +3801,177 @@ impl GuiApp {
         // inside the narrow Simple window as well as the Advanced one.
         let width = (ctx.content_rect().width() - 64.0).clamp(280.0, 392.0);
 
-        let modal = egui::Modal::new(egui::Id::new("chat_assistant"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(title)
-                            .font(theme::mono_medium(9.0))
-                            .color(theme::dim()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::text_button(ui, close_label, theme::muted(), theme::text())
-                            .clicked()
-                        {
-                            closed = true;
-                        }
-                    });
-                });
-                ui.add_space(4.0);
+        let modal = show_modal(ctx, egui::Id::new("chat_assistant"), |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(memory)
-                        .font(theme::sans(10.0))
+                    RichText::new(title)
+                        .font(theme::mono_medium(9.0))
                         .color(theme::dim()),
                 );
-                ui.add_space(10.0);
-
-                if self.chat.training.is_some() {
-                    ui.add_space(28.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new(training)
-                                .font(theme::sans_medium(13.0))
-                                .color(theme::text()),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(memory)
-                                .font(theme::sans(10.0))
-                                .color(theme::dim()),
-                        );
-                    });
-                    ui.add_space(28.0);
-                    return;
-                }
-
-                if let Some(error) = &self.chat.error {
-                    ui.label(
-                        RichText::new(self.fill(Key::ChatError, std::slice::from_ref(error)))
-                            .font(theme::sans(10.5))
-                            .color(theme::danger()),
-                    );
-                    ui.add_space(8.0);
-                }
-
-                egui::ScrollArea::vertical()
-                    .id_salt("chat_history")
-                    .max_height(260.0)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        for (index, message) in self.chat.history.iter().enumerate() {
-                            let (author, color) = if message.from_user {
-                                ("YOU", theme::muted())
-                            } else {
-                                ("AI", theme::accent())
-                            };
-                            ui.label(
-                                RichText::new(author)
-                                    .font(theme::mono_medium(8.0))
-                                    .color(color),
-                            );
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&message.text)
-                                        .font(theme::sans(12.0))
-                                        .color(theme::text()),
-                                )
-                                .wrap(),
-                            );
-                            if let Some(details) = &message.details {
-                                if message.show_details {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(details)
-                                                .font(theme::sans(10.0))
-                                                .color(theme::dim()),
-                                        )
-                                        .wrap(),
-                                    );
-                                }
-                                if widgets::text_button(ui, why_label, theme::muted(), theme::dim())
-                                    .clicked()
-                                {
-                                    toggle_why = Some(index);
-                                }
-                            }
-                            if !message.suggestions.is_empty() {
-                                ui.add_space(2.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    for suggestion in &message.suggestions {
-                                        let label = suggestion.label(self.lang);
-                                        if widgets::text_button(
-                                            ui,
-                                            &label,
-                                            theme::muted(),
-                                            theme::accent(),
-                                        )
-                                        .clicked()
-                                        {
-                                            picked = Some(label);
-                                        }
-                                    }
-                                });
-                            }
-                            ui.add_space(9.0);
-                        }
-                    });
-
-                if self.chat.confirm_start {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::solid_button(
-                            ui,
-                            start_label,
-                            theme::accent(),
-                            theme::on_accent(),
-                        )
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::text_button(ui, close_label, theme::muted(), theme::text())
                         .clicked()
-                        {
-                            confirm_start = true;
-                        }
-                        if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
-                            .clicked()
-                        {
-                            self.chat.confirm_start = false;
-                        }
-                    });
-                }
-
-                if self.chat.pending_plan.is_some() {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::solid_button(
-                            ui,
-                            apply_label,
-                            theme::accent(),
-                            theme::on_accent(),
-                        )
-                        .clicked()
-                        {
-                            plan_apply = true;
-                        }
-                        if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
-                            .clicked()
-                        {
-                            plan_cancel = true;
-                        }
-                    });
-                }
-
-                ui.add_space(10.0);
-                let response = widgets::text_field(ui, &mut self.chat.input, placeholder);
-                if (response.has_focus() || response.lost_focus())
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                {
-                    send = true;
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::solid_button(
-                            ui,
-                            send_label,
-                            theme::accent(),
-                            theme::on_accent(),
-                        )
-                        .clicked()
-                        {
-                            send = true;
-                        }
-                        if widgets::text_button(ui, clear_label, theme::muted(), theme::text())
-                            .clicked()
-                        {
-                            clear = true;
-                        }
-                    });
+                    {
+                        closed = true;
+                    }
                 });
             });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(memory)
+                    .font(theme::sans(10.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(10.0);
 
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+            if self.chat.training.is_some() {
+                ui.add_space(28.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(training)
+                            .font(theme::sans_medium(13.0))
+                            .color(theme::text()),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(memory)
+                            .font(theme::sans(10.0))
+                            .color(theme::dim()),
+                    );
+                });
+                ui.add_space(28.0);
+                return;
+            }
+
+            if let Some(error) = &self.chat.error {
+                ui.label(
+                    RichText::new(self.fill(Key::ChatError, std::slice::from_ref(error)))
+                        .font(theme::sans(10.5))
+                        .color(theme::danger()),
+                );
+                ui.add_space(8.0);
+            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("chat_history")
+                .max_height(260.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (index, message) in self.chat.history.iter().enumerate() {
+                        let (author, color) = if message.from_user {
+                            ("YOU", theme::muted())
+                        } else {
+                            ("AI", theme::accent())
+                        };
+                        ui.label(
+                            RichText::new(author)
+                                .font(theme::mono_medium(8.0))
+                                .color(color),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&message.text)
+                                    .font(theme::sans(12.0))
+                                    .color(theme::text()),
+                            )
+                            .wrap(),
+                        );
+                        if let Some(details) = &message.details {
+                            if message.show_details {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(details)
+                                            .font(theme::sans(10.0))
+                                            .color(theme::dim()),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            if widgets::text_button(ui, why_label, theme::muted(), theme::dim())
+                                .clicked()
+                            {
+                                toggle_why = Some(index);
+                            }
+                        }
+                        if !message.suggestions.is_empty() {
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for suggestion in &message.suggestions {
+                                    let label = suggestion.label(self.lang);
+                                    if widgets::text_button(
+                                        ui,
+                                        &label,
+                                        theme::muted(),
+                                        theme::accent(),
+                                    )
+                                    .clicked()
+                                    {
+                                        picked = Some(label);
+                                    }
+                                }
+                            });
+                        }
+                        ui.add_space(9.0);
+                    }
+                });
+
+            if self.chat.confirm_start {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if widgets::solid_button(ui, start_label, theme::accent(), theme::on_accent())
+                        .clicked()
+                    {
+                        confirm_start = true;
+                    }
+                    if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        self.chat.confirm_start = false;
+                    }
+                });
+            }
+
+            if self.chat.pending_plan.is_some() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if widgets::solid_button(ui, apply_label, theme::accent(), theme::on_accent())
+                        .clicked()
+                    {
+                        plan_apply = true;
+                    }
+                    if widgets::text_button(ui, cancel_label, theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        plan_cancel = true;
+                    }
+                });
+            }
+
+            ui.add_space(10.0);
+            let response = widgets::text_field(ui, &mut self.chat.input, placeholder);
+            if (response.has_focus() || response.lost_focus())
+                && ui.input(|input| input.key_pressed(egui::Key::Enter))
+            {
+                send = true;
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(ui, send_label, theme::accent(), theme::on_accent())
+                        .clicked()
+                    {
+                        send = true;
+                    }
+                    if widgets::text_button(ui, clear_label, theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        clear = true;
+                    }
+                });
+            });
+        });
 
         if modal.should_close() {
             closed = true;
@@ -4408,89 +4355,79 @@ impl GuiApp {
 
         let mut confirmed = false;
         let mut closed = false;
-        let modal = egui::Modal::new(egui::Id::new(id))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(
-                    RichText::new(self.t(title))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
+        let modal = show_modal(ctx, egui::Id::new(id), |ui| {
+            ui.set_width(380.0);
+            ui.label(
+                RichText::new(self.t(title))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(self.t(question))
+                    .font(theme::sans_semibold(20.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(text))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(self.t(label))
+                    .font(theme::mono_medium(8.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+
+            let response = match &mut dialog {
+                ProfileDialog::SaveAs { name }
+                | ProfileDialog::Export { path: name }
+                | ProfileDialog::Import { path: name } => widgets::text_field(ui, name, hint),
+            };
+
+            if overwrite {
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new(self.t(question))
-                        .font(theme::sans_semibold(20.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(self.t(text))
-                            .font(theme::sans(11.5))
-                            .color(theme::muted()),
+                        RichText::new(self.t(Key::ProfileOverwriteWarning))
+                            .font(theme::sans(10.0))
+                            .color(theme::warning()),
                     )
                     .wrap(),
                 );
-                ui.add_space(14.0);
-                ui.label(
-                    RichText::new(self.t(label))
-                        .font(theme::mono_medium(8.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(4.0);
+            }
 
-                let response = match &mut dialog {
-                    ProfileDialog::SaveAs { name }
-                    | ProfileDialog::Export { path: name }
-                    | ProfileDialog::Import { path: name } => widgets::text_field(ui, name, hint),
-                };
+            if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                confirmed = true;
+            }
 
-                if overwrite {
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(self.t(Key::ProfileOverwriteWarning))
-                                .font(theme::sans(10.0))
-                                .color(theme::warning()),
-                        )
-                        .wrap(),
-                    );
-                }
-
-                if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                    confirmed = true;
-                }
-
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::solid_button(
-                            ui,
-                            self.t(action),
-                            theme::accent(),
-                            theme::on_accent(),
-                        )
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(action),
+                        theme::accent(),
+                        theme::on_accent(),
+                    )
+                    .clicked()
+                    {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            confirmed = true;
-                        }
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
-                        .clicked()
-                        {
-                            closed = true;
-                        }
-                    });
+                    {
+                        closed = true;
+                    }
                 });
             });
-
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        });
 
         if modal.should_close() {
             closed = true;
@@ -4522,59 +4459,49 @@ impl GuiApp {
         let question = self.fill(Key::ProfileDeleteQuestion, std::slice::from_ref(&name));
         let mut confirmed = false;
         let mut closed = false;
-        let modal = egui::Modal::new(egui::Id::new("profile_delete"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.label(
-                    RichText::new(self.t(Key::ProfileDeleteTitle))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(&question)
-                        .font(theme::sans_semibold(22.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(8.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.t(Key::ProfileDeleteText))
-                            .font(theme::sans(12.0))
-                            .color(theme::muted()),
+        let modal = show_modal(ctx, egui::Id::new("profile_delete"), |ui| {
+            ui.set_width(360.0);
+            ui.label(
+                RichText::new(self.t(Key::ProfileDeleteTitle))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(&question)
+                    .font(theme::sans_semibold(22.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::ProfileDeleteText))
+                        .font(theme::sans(12.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(Key::ProfileDelete),
+                        theme::danger(),
+                        theme::panel(),
                     )
-                    .wrap(),
-                );
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::solid_button(
-                            ui,
-                            self.t(Key::ProfileDelete),
-                            theme::danger(),
-                            theme::panel(),
-                        )
+                    .clicked()
+                    {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            confirmed = true;
-                        }
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
-                        .clicked()
-                        {
-                            closed = true;
-                        }
-                    });
+                    {
+                        closed = true;
+                    }
                 });
             });
-
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        });
 
         if modal.should_close() {
             closed = true;
@@ -4969,198 +4896,184 @@ impl GuiApp {
             .cloned()
             .collect();
 
-        let modal = egui::Modal::new(egui::Id::new("theme_gallery"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                let width = modal_width(ui.ctx(), 520.0);
-                ui.set_width(width);
-                ui.label(
-                    RichText::new(self.t(Key::ThemeGalleryTitle))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.t(Key::ThemeGalleryHint))
-                            .font(theme::sans(11.5))
-                            .color(theme::muted()),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (filter, key) in [
-                        (ThemeFilter::All, Key::ThemeFilterAll),
-                        (ThemeFilter::Light, Key::ThemeFilterLight),
-                        (ThemeFilter::Dark, Key::ThemeFilterDark),
-                    ] {
-                        if theme_filter_chip(ui, self.t(key), self.theme_filter == filter) {
-                            self.theme_filter = filter;
+        let modal = show_modal(ctx, egui::Id::new("theme_gallery"), |ui| {
+            let width = modal_width(ui.ctx(), 520.0);
+            ui.set_width(width);
+            ui.label(
+                RichText::new(self.t(Key::ThemeGalleryTitle))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::ThemeGalleryHint))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                for (filter, key) in [
+                    (ThemeFilter::All, Key::ThemeFilterAll),
+                    (ThemeFilter::Light, Key::ThemeFilterLight),
+                    (ThemeFilter::Dark, Key::ThemeFilterDark),
+                ] {
+                    if theme_filter_chip(ui, self.t(key), self.theme_filter == filter) {
+                        self.theme_filter = filter;
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            let max_height = modal_max_height(ui.ctx());
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if builtin_themes.is_empty() && custom_themes.is_empty() {
+                        ui.add_space(18.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(self.t(Key::ThemeFilterEmpty))
+                                    .font(theme::sans(11.5))
+                                    .color(theme::muted()),
+                            );
+                        });
+                        ui.add_space(18.0);
+                        return;
+                    }
+                    let gap = 6.0;
+                    let columns = if width >= 500.0 {
+                        4
+                    } else if width >= 380.0 {
+                        3
+                    } else {
+                        2
+                    };
+                    let card_width =
+                        (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+                    let name_budget = (((width - 46.0 - 175.0) / 7.0).max(8.0)) as usize;
+                    for chunk in builtin_themes.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for theme in chunk {
+                                let choice = ThemeChoice::Builtin(*theme);
+                                let selected = choice == self.theme;
+                                let response = theme_card(
+                                    ui,
+                                    self.t(theme.label_key()),
+                                    theme::preview(*theme),
+                                    None,
+                                    selected,
+                                    card_width,
+                                );
+                                if response.clicked() {
+                                    chosen = Some(choice);
+                                }
+                            }
+                            for _ in chunk.len()..columns {
+                                let _ = ui.allocate_exact_size(
+                                    Vec2::new(card_width, THEME_CARD_HEIGHT),
+                                    Sense::hover(),
+                                );
+                            }
+                        });
+                        ui.add_space(gap);
+                    }
+
+                    if !custom_themes.is_empty() {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(self.t(Key::ThemeMine))
+                                .font(theme::mono_medium(8.0))
+                                .color(theme::dim()),
+                        );
+                        ui.add_space(4.0);
+                        for custom in &custom_themes {
+                            let choice = ThemeChoice::Custom(custom.id);
+                            let selected = choice == self.theme;
+                            let preview = theme::preview_custom(custom);
+                            let thumb = self.theme_thumbs.get(&custom.id);
+                            let display_name = elide(&custom.name, name_budget);
+                            ui.horizontal(|ui| {
+                                let (rect, response) =
+                                    ui.allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
+                                paint_theme_swatch(ui.painter(), rect, preview, thumb);
+                                if response.clicked() {
+                                    chosen = Some(choice);
+                                }
+                                let name_label = ui
+                                    .selectable_label(selected, display_name.as_str())
+                                    .on_hover_text(&custom.name);
+                                if name_label.clicked() {
+                                    chosen = Some(choice);
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::text_button(
+                                        ui,
+                                        self.t(Key::ThemeDelete),
+                                        theme::muted(),
+                                        theme::danger(),
+                                    )
+                                    .clicked()
+                                    {
+                                        delete = Some((custom.id, custom.name.clone()));
+                                    }
+                                    if widgets::text_button(
+                                        ui,
+                                        self.t(Key::ThemeDuplicate),
+                                        theme::muted(),
+                                        theme::text(),
+                                    )
+                                    .clicked()
+                                    {
+                                        duplicate = Some(custom.id);
+                                    }
+                                    if widgets::text_button(
+                                        ui,
+                                        self.t(Key::ThemeEdit),
+                                        theme::muted(),
+                                        theme::text(),
+                                    )
+                                    .clicked()
+                                    {
+                                        edit = Some(custom.id);
+                                    }
+                                });
+                            });
+                            ui.add_space(2.0);
                         }
                     }
                 });
-                ui.add_space(10.0);
-                let max_height = modal_max_height(ui.ctx());
-                egui::ScrollArea::vertical()
-                    .max_height(max_height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if builtin_themes.is_empty() && custom_themes.is_empty() {
-                            ui.add_space(18.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(self.t(Key::ThemeFilterEmpty))
-                                        .font(theme::sans(11.5))
-                                        .color(theme::muted()),
-                                );
-                            });
-                            ui.add_space(18.0);
-                            return;
-                        }
-                        let gap = 6.0;
-                        let columns = if width >= 500.0 {
-                            4
-                        } else if width >= 380.0 {
-                            3
-                        } else {
-                            2
-                        };
-                        let card_width =
-                            (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
-                        let name_budget = (((width - 46.0 - 175.0) / 7.0).max(8.0)) as usize;
-                        for chunk in builtin_themes.chunks(columns) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for theme in chunk {
-                                    let choice = ThemeChoice::Builtin(*theme);
-                                    let selected = choice == self.theme;
-                                    let response = theme_card(
-                                        ui,
-                                        self.t(theme.label_key()),
-                                        theme::preview(*theme),
-                                        None,
-                                        selected,
-                                        card_width,
-                                    );
-                                    if response.clicked() {
-                                        chosen = Some(choice);
-                                    }
-                                }
-                                for _ in chunk.len()..columns {
-                                    let _ = ui.allocate_exact_size(
-                                        Vec2::new(card_width, THEME_CARD_HEIGHT),
-                                        Sense::hover(),
-                                    );
-                                }
-                            });
-                            ui.add_space(gap);
-                        }
 
-                        if !custom_themes.is_empty() {
-                            ui.add_space(2.0);
-                            ui.label(
-                                RichText::new(self.t(Key::ThemeMine))
-                                    .font(theme::mono_medium(8.0))
-                                    .color(theme::dim()),
-                            );
-                            ui.add_space(4.0);
-                            for custom in &custom_themes {
-                                let choice = ThemeChoice::Custom(custom.id);
-                                let selected = choice == self.theme;
-                                let preview = theme::preview_custom(custom);
-                                let thumb = self.theme_thumbs.get(&custom.id);
-                                let display_name = elide(&custom.name, name_budget);
-                                ui.horizontal(|ui| {
-                                    let (rect, response) = ui
-                                        .allocate_exact_size(Vec2::new(46.0, 32.0), Sense::click());
-                                    paint_theme_swatch(ui.painter(), rect, preview, thumb);
-                                    if response.clicked() {
-                                        chosen = Some(choice);
-                                    }
-                                    let name_label = ui
-                                        .selectable_label(selected, display_name.as_str())
-                                        .on_hover_text(&custom.name);
-                                    if name_label.clicked() {
-                                        chosen = Some(choice);
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if widgets::text_button(
-                                            ui,
-                                            self.t(Key::ThemeDelete),
-                                            theme::muted(),
-                                            theme::danger(),
-                                        )
-                                        .clicked()
-                                        {
-                                            delete = Some((custom.id, custom.name.clone()));
-                                        }
-                                        if widgets::text_button(
-                                            ui,
-                                            self.t(Key::ThemeDuplicate),
-                                            theme::muted(),
-                                            theme::text(),
-                                        )
-                                        .clicked()
-                                        {
-                                            duplicate = Some(custom.id);
-                                        }
-                                        if widgets::text_button(
-                                            ui,
-                                            self.t(Key::ThemeEdit),
-                                            theme::muted(),
-                                            theme::text(),
-                                        )
-                                        .clicked()
-                                        {
-                                            edit = Some(custom.id);
-                                        }
-                                    });
-                                });
-                                ui.add_space(2.0);
-                            }
-                        }
-                    });
-
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if widgets::solid_button(
-                        ui,
-                        self.t(Key::ThemeCreate),
-                        theme::accent(),
-                        theme::on_accent(),
-                    )
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if widgets::solid_button(
+                    ui,
+                    self.t(Key::ThemeCreate),
+                    theme::accent(),
+                    theme::on_accent(),
+                )
+                .clicked()
+                {
+                    create = true;
+                }
+                if widgets::text_button(ui, self.t(Key::ThemeRandom), theme::muted(), theme::text())
                     .clicked()
-                    {
-                        create = true;
-                    }
-                    if widgets::text_button(
-                        ui,
-                        self.t(Key::ThemeRandom),
-                        theme::muted(),
-                        theme::text(),
-                    )
-                    .clicked()
-                    {
-                        random = true;
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
+                {
+                    random = true;
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    {
+                        close = true;
+                    }
                 });
             });
+        });
 
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
         if modal.should_close() {
             close = true;
         }
@@ -5255,304 +5168,286 @@ impl GuiApp {
             Key::ThemeNewTitle
         };
 
-        let modal = egui::Modal::new(egui::Id::new("theme_editor"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(modal_width(ui.ctx(), 480.0));
-                ui.label(
-                    RichText::new(self.t(Key::ThemeGalleryTitle))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(self.t(title))
-                        .font(theme::sans_semibold(20.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(12.0);
-                let max_height = modal_max_height(ui.ctx());
-                egui::ScrollArea::vertical()
-                    .max_height(max_height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
+        let modal = show_modal(ctx, egui::Id::new("theme_editor"), |ui| {
+            ui.set_width(modal_width(ui.ctx(), 480.0));
+            ui.label(
+                RichText::new(self.t(Key::ThemeGalleryTitle))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(self.t(title))
+                    .font(theme::sans_semibold(20.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(12.0);
+            let max_height = modal_max_height(ui.ctx());
+            egui::ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(self.t(Key::ThemeNameLabel))
+                            .font(theme::mono_medium(8.0))
+                            .color(theme::dim()),
+                    );
+                    ui.add_space(3.0);
+                    let name =
+                        widgets::text_field(ui, &mut editor.name, self.t(Key::ThemeNameHint));
+                    if !name.has_focus() && editor.name.trim().is_empty() {
+                        // Do not nag before the user has a chance to type.
+                    }
+                    ui.add_space(10.0);
+
+                    ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(self.t(Key::ThemeNameLabel))
-                                .font(theme::mono_medium(8.0))
-                                .color(theme::dim()),
+                            RichText::new(self.t(Key::ThemeBaseLabel))
+                                .font(theme::sans(11.0))
+                                .color(theme::muted()),
                         );
-                        ui.add_space(3.0);
-                        let name =
-                            widgets::text_field(ui, &mut editor.name, self.t(Key::ThemeNameHint));
-                        if !name.has_focus() && editor.name.trim().is_empty() {
-                            // Do not nag before the user has a chance to type.
-                        }
-                        ui.add_space(10.0);
-
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(self.t(Key::ThemeBaseLabel))
-                                    .font(theme::sans(11.0))
-                                    .color(theme::muted()),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let mut base = editor.base;
-                                egui::ComboBox::from_id_salt("theme_base")
-                                    .width(180.0)
-                                    .selected_text(self.t(base.label_key()))
-                                    .show_ui(ui, |ui| {
-                                        for theme in Theme::ALL {
-                                            ui.selectable_value(
-                                                &mut base,
-                                                theme,
-                                                self.t(theme.label_key()),
-                                            );
-                                        }
-                                    });
-                                if base != editor.base {
-                                    editor.base = base;
-                                    editor.accent = theme::preview(base).accent;
-                                }
-                            });
-                        });
-                        ui.add_space(6.0);
-
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(self.t(Key::ThemeAccentLabel))
-                                    .font(theme::sans(11.0))
-                                    .color(theme::muted()),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let hex = format_hex_color([
-                                    editor.accent.r(),
-                                    editor.accent.g(),
-                                    editor.accent.b(),
-                                ]);
-                                ui.color_edit_button_srgba(&mut editor.accent);
-                                if ui
-                                    .add(
-                                        egui::Label::new(
-                                            RichText::new(&hex)
-                                                .font(theme::mono(9.5))
-                                                .color(theme::dim()),
-                                        )
-                                        .sense(Sense::click()),
-                                    )
-                                    .on_hover_text(hex.clone())
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(hex);
-                                }
-                            });
-                        });
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(self.t(Key::ThemeAccentHint))
-                                    .font(theme::sans(9.5))
-                                    .color(theme::dim()),
-                            )
-                            .wrap(),
-                        );
-                        ui.add_space(8.0);
-
-                        widgets::checkbox(ui, &mut editor.glass, self.t(Key::ThemeGlassLabel));
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(self.t(Key::ThemeGlassHint))
-                                    .font(theme::sans(9.5))
-                                    .color(theme::dim()),
-                            )
-                            .wrap(),
-                        );
-                        ui.add_space(10.0);
-
-                        let _ = widgets::choice_grid(
-                            ui,
-                            "theme_background",
-                            &mut editor.background,
-                            &[
-                                (ThemeBgKind::None, self.t(Key::ThemeBgNone).to_string()),
-                                (ThemeBgKind::Color, self.t(Key::ThemeBgColor).to_string()),
-                                (ThemeBgKind::Image, self.t(Key::ThemeBgImage).to_string()),
-                            ],
-                        );
-                        ui.add_space(6.0);
-
-                        match editor.background {
-                            ThemeBgKind::None => {}
-                            ThemeBgKind::Color => {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(self.t(Key::ThemeBgColorLabel))
-                                            .font(theme::sans(11.0))
-                                            .color(theme::muted()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.color_edit_button_srgba(&mut editor.color);
-                                    });
-                                });
-                            }
-                            ThemeBgKind::Image => {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(self.t(Key::ThemeBgImageLabel))
-                                            .font(theme::sans(11.0))
-                                            .color(theme::muted()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if widgets::text_button(
-                                            ui,
-                                            self.t(Key::ThemePickImage),
-                                            theme::muted(),
-                                            theme::text(),
-                                        )
-                                        .clicked()
-                                        {
-                                            pick = true;
-                                        }
-                                    });
-                                });
-                                match &editor.image {
-                                    Some(path) => {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(path.display().to_string())
-                                                    .font(theme::mono(9.0))
-                                                    .color(if path.exists() {
-                                                        theme::muted()
-                                                    } else {
-                                                        theme::danger()
-                                                    }),
-                                            )
-                                            .truncate(),
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let mut base = editor.base;
+                            egui::ComboBox::from_id_salt("theme_base")
+                                .width(180.0)
+                                .selected_text(self.t(base.label_key()))
+                                .show_ui(ui, |ui| {
+                                    for theme in Theme::ALL {
+                                        ui.selectable_value(
+                                            &mut base,
+                                            theme,
+                                            self.t(theme.label_key()),
                                         );
-                                        if !path.exists() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(self.fill(
-                                                        Key::ThemeImageMissing,
-                                                        &[path.display().to_string()],
-                                                    ))
-                                                    .font(theme::sans(9.5))
-                                                    .color(theme::danger()),
-                                                )
-                                                .wrap(),
-                                            );
-                                        }
                                     }
-                                    None => {
+                                });
+                            if base != editor.base {
+                                editor.base = base;
+                                editor.accent = theme::preview(base).accent;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(self.t(Key::ThemeAccentLabel))
+                                .font(theme::sans(11.0))
+                                .color(theme::muted()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let hex = format_hex_color([
+                                editor.accent.r(),
+                                editor.accent.g(),
+                                editor.accent.b(),
+                            ]);
+                            ui.color_edit_button_srgba(&mut editor.accent);
+                            if ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(&hex)
+                                            .font(theme::mono(9.5))
+                                            .color(theme::dim()),
+                                    )
+                                    .sense(Sense::click()),
+                                )
+                                .on_hover_text(hex.clone())
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(hex);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(self.t(Key::ThemeAccentHint))
+                                .font(theme::sans(9.5))
+                                .color(theme::dim()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+
+                    widgets::checkbox(ui, &mut editor.glass, self.t(Key::ThemeGlassLabel));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(self.t(Key::ThemeGlassHint))
+                                .font(theme::sans(9.5))
+                                .color(theme::dim()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(10.0);
+
+                    let _ = widgets::choice_grid(
+                        ui,
+                        "theme_background",
+                        &mut editor.background,
+                        &[
+                            (ThemeBgKind::None, self.t(Key::ThemeBgNone).to_string()),
+                            (ThemeBgKind::Color, self.t(Key::ThemeBgColor).to_string()),
+                            (ThemeBgKind::Image, self.t(Key::ThemeBgImage).to_string()),
+                        ],
+                    );
+                    ui.add_space(6.0);
+
+                    match editor.background {
+                        ThemeBgKind::None => {}
+                        ThemeBgKind::Color => {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.t(Key::ThemeBgColorLabel))
+                                        .font(theme::sans(11.0))
+                                        .color(theme::muted()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.color_edit_button_srgba(&mut editor.color);
+                                });
+                            });
+                        }
+                        ThemeBgKind::Image => {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.t(Key::ThemeBgImageLabel))
+                                        .font(theme::sans(11.0))
+                                        .color(theme::muted()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::text_button(
+                                        ui,
+                                        self.t(Key::ThemePickImage),
+                                        theme::muted(),
+                                        theme::text(),
+                                    )
+                                    .clicked()
+                                    {
+                                        pick = true;
+                                    }
+                                });
+                            });
+                            match &editor.image {
+                                Some(path) => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(path.display().to_string())
+                                                .font(theme::mono(9.0))
+                                                .color(if path.exists() {
+                                                    theme::muted()
+                                                } else {
+                                                    theme::danger()
+                                                }),
+                                        )
+                                        .truncate(),
+                                    );
+                                    if !path.exists() {
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(self.t(Key::ThemeImagePathHint))
-                                                    .font(theme::sans(9.5))
-                                                    .color(theme::dim()),
+                                                RichText::new(self.fill(
+                                                    Key::ThemeImageMissing,
+                                                    &[path.display().to_string()],
+                                                ))
+                                                .font(theme::sans(9.5))
+                                                .color(theme::danger()),
                                             )
                                             .wrap(),
                                         );
                                     }
                                 }
-                                ui.add_space(6.0);
-                                let mut fit = editor.fit;
-                                let _ = widgets::choice_grid(
-                                    ui,
-                                    "theme_fit",
-                                    &mut fit,
-                                    &[
-                                        (
-                                            BackgroundFit::Cover,
-                                            self.t(Key::ThemeFitCover).to_string(),
-                                        ),
-                                        (
-                                            BackgroundFit::Contain,
-                                            self.t(Key::ThemeFitContain).to_string(),
-                                        ),
-                                        (
-                                            BackgroundFit::Center,
-                                            self.t(Key::ThemeFitCenter).to_string(),
-                                        ),
-                                    ],
-                                );
-                                editor.fit = fit;
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(self.t(Key::ThemeDimLabel))
-                                            .font(theme::sans(11.0))
-                                            .color(theme::muted()),
+                                None => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(self.t(Key::ThemeImagePathHint))
+                                                .font(theme::sans(9.5))
+                                                .color(theme::dim()),
+                                        )
+                                        .wrap(),
                                     );
-                                    let mut dim = editor.dim as f64;
-                                    ui.add_space(8.0);
-                                    if widgets::parameter_slider(
-                                        ui,
-                                        &mut dim,
-                                        0.0..=80.0,
-                                        false,
-                                        1.0,
-                                    )
-                                    .changed()
-                                    {
-                                        editor.dim = dim.round() as u8;
-                                    }
-                                    ui.label(
-                                        RichText::new(format!("{}%", editor.dim))
-                                            .font(theme::mono(9.5))
-                                            .color(theme::dim()),
-                                    );
-                                });
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(self.t(Key::ThemeDimHint))
-                                            .font(theme::sans(9.5))
-                                            .color(theme::dim()),
-                                    )
-                                    .wrap(),
-                                );
+                                }
                             }
-                        }
-
-                        if let Some(error) = &editor.error {
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
+                            let mut fit = editor.fit;
+                            let _ = widgets::choice_grid(
+                                ui,
+                                "theme_fit",
+                                &mut fit,
+                                &[
+                                    (BackgroundFit::Cover, self.t(Key::ThemeFitCover).to_string()),
+                                    (
+                                        BackgroundFit::Contain,
+                                        self.t(Key::ThemeFitContain).to_string(),
+                                    ),
+                                    (
+                                        BackgroundFit::Center,
+                                        self.t(Key::ThemeFitCenter).to_string(),
+                                    ),
+                                ],
+                            );
+                            editor.fit = fit;
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(self.t(Key::ThemeDimLabel))
+                                        .font(theme::sans(11.0))
+                                        .color(theme::muted()),
+                                );
+                                let mut dim = editor.dim as f64;
+                                ui.add_space(8.0);
+                                if widgets::parameter_slider(ui, &mut dim, 0.0..=80.0, false, 1.0)
+                                    .changed()
+                                {
+                                    editor.dim = dim.round() as u8;
+                                }
+                                ui.label(
+                                    RichText::new(format!("{}%", editor.dim))
+                                        .font(theme::mono(9.5))
+                                        .color(theme::dim()),
+                                );
+                            });
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(error)
-                                        .font(theme::sans(10.5))
-                                        .color(theme::danger()),
+                                    RichText::new(self.t(Key::ThemeDimHint))
+                                        .font(theme::sans(9.5))
+                                        .color(theme::dim()),
                                 )
                                 .wrap(),
                             );
                         }
-                    });
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::solid_button(
-                            ui,
-                            self.t(Key::ThemeSave),
-                            theme::accent(),
-                            theme::on_accent(),
-                        )
+                    }
+
+                    if let Some(error) = &editor.error {
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(error)
+                                    .font(theme::sans(10.5))
+                                    .color(theme::danger()),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(Key::ThemeSave),
+                        theme::accent(),
+                        theme::on_accent(),
+                    )
+                    .clicked()
+                    {
+                        save = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            save = true;
-                        }
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
-                        .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    {
+                        close = true;
+                    }
                 });
             });
+        });
 
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
         if modal.should_close() {
             close = true;
         }
@@ -5664,59 +5559,50 @@ impl GuiApp {
         let question = self.fill(Key::ThemeDeleteQuestion, std::slice::from_ref(&name));
         let mut confirmed = false;
         let mut closed = false;
-        let modal = egui::Modal::new(egui::Id::new("theme_delete"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.label(
-                    RichText::new(self.t(Key::ThemeDeleteTitle))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(&question)
-                        .font(theme::sans_semibold(22.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(8.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.t(Key::ThemeDeleteText))
-                            .font(theme::sans(11.5))
-                            .color(theme::muted()),
+        let modal = show_modal(ctx, egui::Id::new("theme_delete"), |ui| {
+            ui.set_width(360.0);
+            ui.label(
+                RichText::new(self.t(Key::ThemeDeleteTitle))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(&question)
+                    .font(theme::sans_semibold(22.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::ThemeDeleteText))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(Key::ThemeDelete),
+                        theme::danger(),
+                        Color32::from_rgb(255, 250, 248),
                     )
-                    .wrap(),
-                );
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::solid_button(
-                            ui,
-                            self.t(Key::ThemeDelete),
-                            theme::danger(),
-                            Color32::from_rgb(255, 250, 248),
-                        )
+                    .clicked()
+                    {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            confirmed = true;
-                        }
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
-                        .clicked()
-                        {
-                            closed = true;
-                        }
-                    });
+                    {
+                        closed = true;
+                    }
                 });
             });
+        });
 
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
         if modal.should_close() {
             closed = true;
         }
@@ -5756,159 +5642,152 @@ impl GuiApp {
         let mut close = false;
         let mut navigate = None;
 
-        let modal = egui::Modal::new(egui::Id::new("theme_file_picker"))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(modal_width(ui.ctx(), 460.0));
-                ui.label(
-                    RichText::new(self.t(Key::ThemePickTitle))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(4.0);
+        let modal = show_modal(ctx, egui::Id::new("theme_file_picker"), |ui| {
+            ui.set_width(modal_width(ui.ctx(), 460.0));
+            ui.label(
+                RichText::new(self.t(Key::ThemePickTitle))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::ThemePickHint))
+                        .font(theme::sans(11.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                if widgets::text_button(ui, self.t(Key::ThemeUp), theme::muted(), theme::text())
+                    .clicked()
+                {
+                    if let Some(parent) = picker.directory.parent() {
+                        navigate = Some(parent.to_path_buf());
+                    }
+                }
                 ui.add(
                     egui::Label::new(
-                        RichText::new(self.t(Key::ThemePickHint))
-                            .font(theme::sans(11.0))
-                            .color(theme::muted()),
+                        RichText::new(picker.directory.display().to_string())
+                            .font(theme::mono(9.0))
+                            .color(theme::dim()),
+                    )
+                    .truncate(),
+                );
+            });
+            ui.add_space(4.0);
+
+            let mut directories = Vec::new();
+            let mut files = Vec::new();
+            match fs::read_dir(&picker.directory) {
+                Ok(entries) => {
+                    for entry in entries.flatten().take(2000) {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            directories.push(path);
+                        } else if path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .is_some_and(|ext| {
+                                matches!(
+                                    ext.to_ascii_lowercase().as_str(),
+                                    "png" | "jpg" | "jpeg" | "webp"
+                                )
+                            })
+                        {
+                            files.push(path);
+                        }
+                    }
+                    picker.error = None;
+                }
+                Err(error) => {
+                    picker.error = Some(format!("{error}"));
+                }
+            }
+            directories.sort();
+            files.sort();
+
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for directory in &directories {
+                        let name = directory
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        if ui.selectable_label(false, format!("▸ {name}")).clicked() {
+                            navigate = Some(directory.clone());
+                        }
+                    }
+                    if directories.is_empty() && files.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.t(Key::ThemeNoImages))
+                                    .font(theme::sans(11.0))
+                                    .color(theme::dim()),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    for file in &files {
+                        let name = file
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let selected = picker.selected.as_ref() == Some(file);
+                        if ui.selectable_label(selected, name).clicked() {
+                            picker.selected = Some(file.clone());
+                        }
+                    }
+                });
+
+            if let Some(error) = &picker.error {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(error)
+                            .font(theme::sans(10.0))
+                            .color(theme::danger()),
                     )
                     .wrap(),
                 );
-                ui.add_space(8.0);
+            }
 
-                ui.horizontal(|ui| {
-                    if widgets::text_button(ui, self.t(Key::ThemeUp), theme::muted(), theme::text())
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let can_open = picker.selected.is_some();
+                    if widgets::solid_button(
+                        ui,
+                        self.t(Key::ThemeOpen),
+                        if can_open {
+                            theme::accent()
+                        } else {
+                            theme::line_soft()
+                        },
+                        if can_open {
+                            theme::on_accent()
+                        } else {
+                            theme::dim()
+                        },
+                    )
+                    .clicked()
+                        && can_open
+                    {
+                        open = picker.selected.clone();
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
                     {
-                        if let Some(parent) = picker.directory.parent() {
-                            navigate = Some(parent.to_path_buf());
-                        }
+                        close = true;
                     }
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(picker.directory.display().to_string())
-                                .font(theme::mono(9.0))
-                                .color(theme::dim()),
-                        )
-                        .truncate(),
-                    );
-                });
-                ui.add_space(4.0);
-
-                let mut directories = Vec::new();
-                let mut files = Vec::new();
-                match fs::read_dir(&picker.directory) {
-                    Ok(entries) => {
-                        for entry in entries.flatten().take(2000) {
-                            let path = entry.path();
-                            if path.is_dir() {
-                                directories.push(path);
-                            } else if path.extension().and_then(|ext| ext.to_str()).is_some_and(
-                                |ext| {
-                                    matches!(
-                                        ext.to_ascii_lowercase().as_str(),
-                                        "png" | "jpg" | "jpeg" | "webp"
-                                    )
-                                },
-                            ) {
-                                files.push(path);
-                            }
-                        }
-                        picker.error = None;
-                    }
-                    Err(error) => {
-                        picker.error = Some(format!("{error}"));
-                    }
-                }
-                directories.sort();
-                files.sort();
-
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for directory in &directories {
-                            let name = directory
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            if ui.selectable_label(false, format!("▸ {name}")).clicked() {
-                                navigate = Some(directory.clone());
-                            }
-                        }
-                        if directories.is_empty() && files.is_empty() {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(self.t(Key::ThemeNoImages))
-                                        .font(theme::sans(11.0))
-                                        .color(theme::dim()),
-                                )
-                                .wrap(),
-                            );
-                        }
-                        for file in &files {
-                            let name = file
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default();
-                            let selected = picker.selected.as_ref() == Some(file);
-                            if ui.selectable_label(selected, name).clicked() {
-                                picker.selected = Some(file.clone());
-                            }
-                        }
-                    });
-
-                if let Some(error) = &picker.error {
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(error)
-                                .font(theme::sans(10.0))
-                                .color(theme::danger()),
-                        )
-                        .wrap(),
-                    );
-                }
-
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let can_open = picker.selected.is_some();
-                        if widgets::solid_button(
-                            ui,
-                            self.t(Key::ThemeOpen),
-                            if can_open {
-                                theme::accent()
-                            } else {
-                                theme::line_soft()
-                            },
-                            if can_open {
-                                theme::on_accent()
-                            } else {
-                                theme::dim()
-                            },
-                        )
-                        .clicked()
-                            && can_open
-                        {
-                            open = picker.selected.clone();
-                        }
-                        if widgets::text_button(
-                            ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
-                        )
-                        .clicked()
-                        {
-                            close = true;
-                        }
-                    });
                 });
             });
+        });
 
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
         if modal.should_close() {
             close = true;
         }
@@ -5940,67 +5819,57 @@ impl GuiApp {
         let mut close = false;
         let mut confirmed = false;
 
-        let modal = egui::Modal::new(egui::Id::new(spec.id))
-            .backdrop_color(theme::modal_backdrop())
-            .frame(theme::dialog())
-            .show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.label(
-                    RichText::new(self.t(spec.title))
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(self.t(spec.question))
-                        .font(theme::sans_semibold(22.0))
-                        .color(theme::text()),
-                );
-                ui.add_space(8.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.t(spec.text))
-                            .font(theme::sans(12.0))
-                            .color(theme::muted()),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(20.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let response = if spec.solid {
-                            widgets::solid_button(
-                                ui,
-                                self.t(spec.confirm),
-                                theme::danger(),
-                                theme::panel(),
-                            )
-                        } else {
-                            widgets::text_button(
-                                ui,
-                                self.t(spec.confirm),
-                                theme::danger(),
-                                theme::danger(),
-                            )
-                        };
-                        if response.clicked() {
-                            confirmed = true;
-                        }
-                        if widgets::text_button(
+        let modal = show_modal(ctx, egui::Id::new(spec.id), |ui| {
+            ui.set_width(360.0);
+            ui.label(
+                RichText::new(self.t(spec.title))
+                    .font(theme::mono_medium(9.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(self.t(spec.question))
+                    .font(theme::sans_semibold(22.0))
+                    .color(theme::text()),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(spec.text))
+                        .font(theme::sans(12.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(20.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let response = if spec.solid {
+                        widgets::solid_button(
                             ui,
-                            self.t(Key::Cancel),
-                            theme::muted(),
-                            theme::text(),
+                            self.t(spec.confirm),
+                            theme::danger(),
+                            theme::panel(),
                         )
+                    } else {
+                        widgets::text_button(
+                            ui,
+                            self.t(spec.confirm),
+                            theme::danger(),
+                            theme::danger(),
+                        )
+                    };
+                    if response.clicked() {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
-                        {
-                            close = true;
-                        }
-                    });
+                    {
+                        close = true;
+                    }
                 });
             });
-
-        theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+        });
 
         if modal.should_close() {
             close = true;
@@ -6508,6 +6377,19 @@ fn load_icon() -> Option<egui::IconData> {
 /// Always-on-top is a real window hint on Windows and X11 only. On Wayland
 /// (and every other platform) winit ignores `set_window_level`, so the
 /// controls stay hidden instead of pretending to work.
+/// Sends the paired minimum and inner window size commands so both limits
+/// always follow the same scale factor.
+fn set_viewport_size(ctx: &egui::Context, size: [f32; 2], min: [f32; 2], scale: f32) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(
+        min[0] * scale,
+        min[1] * scale,
+    )));
+    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(
+        size[0] * scale,
+        size[1] * scale,
+    )));
+}
+
 fn always_on_top_supported() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -6905,6 +6787,21 @@ fn elide(text: &str, max_chars: usize) -> String {
     let mut shortened: String = text.chars().take(max_chars.saturating_sub(1)).collect();
     shortened.push('…');
     shortened
+}
+
+/// Shows the app-wide modal frame: dimmed backdrop, glass-aware dialog frame
+/// and the specular rim on the modal's own layer.
+fn show_modal<R>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::ModalResponse<R> {
+    let modal = egui::Modal::new(id)
+        .backdrop_color(theme::modal_backdrop())
+        .frame(theme::dialog())
+        .show(ctx, add);
+    theme::paint_dialog_edge(ctx, modal.response.layer_id, modal.response.rect);
+    modal
 }
 
 fn modal_width(ctx: &egui::Context, max: f32) -> f32 {
