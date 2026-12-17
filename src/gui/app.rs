@@ -3853,11 +3853,7 @@ impl GuiApp {
         let modal = show_modal(ctx, egui::Id::new("chat_assistant"), |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .font(theme::mono_medium(9.0))
-                        .color(theme::dim()),
-                );
+                modal_eyebrow(ui, title);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::text_button(ui, close_label, theme::muted(), theme::text())
                         .clicked()
@@ -4436,17 +4432,9 @@ impl GuiApp {
         let mut closed = false;
         let modal = show_modal(ctx, egui::Id::new(id), |ui| {
             ui.set_width(380.0);
-            ui.label(
-                RichText::new(self.t(title))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(title));
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(self.t(question))
-                    .font(theme::sans_semibold(20.0))
-                    .color(theme::text()),
-            );
+            modal_heading(ui, self.t(question), 20.0);
             ui.add_space(8.0);
             ui.add(
                 egui::Label::new(
@@ -4540,17 +4528,9 @@ impl GuiApp {
         let mut closed = false;
         let modal = show_modal(ctx, egui::Id::new("profile_delete"), |ui| {
             ui.set_width(360.0);
-            ui.label(
-                RichText::new(self.t(Key::ProfileDeleteTitle))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(Key::ProfileDeleteTitle));
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(&question)
-                    .font(theme::sans_semibold(22.0))
-                    .color(theme::text()),
-            );
+            modal_heading(ui, &question, 22.0);
             ui.add_space(8.0);
             ui.add(
                 egui::Label::new(
@@ -4966,11 +4946,7 @@ impl GuiApp {
         let modal = show_modal(ctx, egui::Id::new("theme_gallery"), |ui| {
             let width = modal_width(ui.ctx(), 520.0);
             ui.set_width(width);
-            ui.label(
-                RichText::new(self.t(Key::ThemeGalleryTitle))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(Key::ThemeGalleryTitle));
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
@@ -5237,17 +5213,9 @@ impl GuiApp {
 
         let modal = show_modal(ctx, egui::Id::new("theme_editor"), |ui| {
             ui.set_width(modal_width(ui.ctx(), 480.0));
-            ui.label(
-                RichText::new(self.t(Key::ThemeGalleryTitle))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(Key::ThemeGalleryTitle));
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(self.t(title))
-                    .font(theme::sans_semibold(20.0))
-                    .color(theme::text()),
-            );
+            modal_heading(ui, self.t(title), 20.0);
             ui.add_space(12.0);
             let max_height = modal_max_height(ui.ctx());
             egui::ScrollArea::vertical()
@@ -5628,17 +5596,9 @@ impl GuiApp {
         let mut closed = false;
         let modal = show_modal(ctx, egui::Id::new("theme_delete"), |ui| {
             ui.set_width(360.0);
-            ui.label(
-                RichText::new(self.t(Key::ThemeDeleteTitle))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(Key::ThemeDeleteTitle));
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(&question)
-                    .font(theme::sans_semibold(22.0))
-                    .color(theme::text()),
-            );
+            modal_heading(ui, &question, 22.0);
             ui.add_space(8.0);
             ui.add(
                 egui::Label::new(
@@ -5711,11 +5671,7 @@ impl GuiApp {
 
         let modal = show_modal(ctx, egui::Id::new("theme_file_picker"), |ui| {
             ui.set_width(modal_width(ui.ctx(), 460.0));
-            ui.label(
-                RichText::new(self.t(Key::ThemePickTitle))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(Key::ThemePickTitle));
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
@@ -5888,17 +5844,9 @@ impl GuiApp {
 
         let modal = show_modal(ctx, egui::Id::new(spec.id), |ui| {
             ui.set_width(360.0);
-            ui.label(
-                RichText::new(self.t(spec.title))
-                    .font(theme::mono_medium(9.0))
-                    .color(theme::dim()),
-            );
+            modal_eyebrow(ui, self.t(spec.title));
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(self.t(spec.question))
-                    .font(theme::sans_semibold(22.0))
-                    .color(theme::text()),
-            );
+            modal_heading(ui, self.t(spec.question), 22.0);
             ui.add_space(8.0);
             ui.add(
                 egui::Label::new(
@@ -6854,6 +6802,24 @@ fn elide(text: &str, max_chars: usize) -> String {
     let mut shortened: String = text.chars().take(max_chars.saturating_sub(1)).collect();
     shortened.push('…');
     shortened
+}
+
+/// Small muted overline shared by the app's modal headers.
+fn modal_eyebrow(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .font(theme::mono_medium(9.0))
+            .color(theme::dim()),
+    );
+}
+
+/// Semibold dialog heading; the callers only differ in font size.
+fn modal_heading(ui: &mut Ui, text: &str, size: f32) {
+    ui.label(
+        RichText::new(text)
+            .font(theme::sans_semibold(size))
+            .color(theme::text()),
+    );
 }
 
 /// Shows the app-wide modal frame: dimmed backdrop, glass-aware dialog frame

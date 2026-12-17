@@ -10,6 +10,7 @@ use crate::i18n::{self, Key, Lang};
 use crate::state::{Button, ClickMode};
 
 use super::intent::{self, Intent};
+use super::{format_number, pick};
 
 const LANGS: [Lang; 6] = [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt];
 
@@ -509,35 +510,8 @@ fn add_phrases(
     }
 }
 
-fn pick(
-    lang: Lang,
-    en: &'static str,
-    ru: &'static str,
-    de: &'static str,
-    fr: &'static str,
-    es: &'static str,
-    pt: &'static str,
-) -> &'static str {
-    match lang {
-        Lang::En => en,
-        Lang::Ru => ru,
-        Lang::De => de,
-        Lang::Fr => fr,
-        Lang::Es => es,
-        Lang::Pt => pt,
-    }
-}
-
 fn split(raw: &'static str) -> Vec<String> {
     raw.split('|').map(|phrase| phrase.to_string()).collect()
-}
-
-fn format_number(value: f64) -> String {
-    if (value - value.round()).abs() < f64::EPSILON {
-        format!("{}", value.round() as i64)
-    } else {
-        format!("{value}")
-    }
 }
 
 #[cfg(test)]

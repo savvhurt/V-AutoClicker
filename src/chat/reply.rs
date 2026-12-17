@@ -6,6 +6,7 @@ use crate::i18n::Lang;
 use crate::state::{Button, ClickMode};
 
 use super::intent::{Change, Intent, button_label, language_label, mode_label, theme_label};
+use super::{format_number as number, pick};
 
 pub fn welcome(lang: Lang) -> String {
     pick(
@@ -867,35 +868,8 @@ pub fn profile_missing(lang: Lang, name: &str) -> String {
     )
 }
 
-fn number(value: f64) -> String {
-    if (value - value.round()).abs() < f64::EPSILON {
-        format!("{}", value.round() as i64)
-    } else {
-        format!("{value}")
-    }
-}
-
 fn fill(template: &str, args: &[String]) -> String {
     crate::i18n::fill_placeholders(template, args)
-}
-
-fn pick(
-    lang: Lang,
-    en: &'static str,
-    ru: &'static str,
-    de: &'static str,
-    fr: &'static str,
-    es: &'static str,
-    pt: &'static str,
-) -> &'static str {
-    match lang {
-        Lang::En => en,
-        Lang::Ru => ru,
-        Lang::De => de,
-        Lang::Fr => fr,
-        Lang::Es => es,
-        Lang::Pt => pt,
-    }
 }
 
 #[cfg(test)]

@@ -770,6 +770,19 @@ fn point_numbers(text: &str) -> Vec<f64> {
     values
 }
 
+const CLICK_WORDS: &[&str] = &[
+    "click",
+    "clicks",
+    "клик",
+    "кликов",
+    "klick",
+    "klicks",
+    "clic",
+    "clics",
+    "clique",
+    "cliques",
+];
+
 fn detect_unit(lower: &str) -> Option<Unit> {
     if any_phrase(
         lower,
@@ -841,26 +854,9 @@ fn detect_unit(lower: &str) -> Option<Unit> {
     ) {
         return Some(Unit::Seconds);
     }
-    if any_phrase(
-        lower,
-        &[
-            "click",
-            "clicks",
-            "клик",
-            "кликов",
-            "klick",
-            "klicks",
-            "clic",
-            "clics",
-            "clique",
-            "cliques",
-            "times",
-            "раз",
-            "fois",
-            "veces",
-            "vezes",
-        ],
-    ) {
+    if any_phrase(lower, CLICK_WORDS)
+        || any_phrase(lower, &["times", "раз", "fois", "veces", "vezes"])
+    {
         return Some(Unit::Count);
     }
     None
@@ -1820,21 +1816,7 @@ fn limit_word(text: &str) -> bool {
 }
 
 fn click_word(text: &str) -> bool {
-    any_phrase(
-        text,
-        &[
-            "click",
-            "clicks",
-            "клик",
-            "кликов",
-            "klick",
-            "klicks",
-            "clic",
-            "clics",
-            "clique",
-            "cliques",
-        ],
-    )
+    any_phrase(text, CLICK_WORDS)
 }
 
 fn after_word(text: &str) -> bool {

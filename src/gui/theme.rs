@@ -380,8 +380,7 @@ fn load_background(
     })
 }
 
-pub fn install(ctx: &egui::Context, theme: Theme) {
-    install_fonts(ctx);
+fn apply_theme(ctx: &egui::Context, theme: Theme) {
     if let Ok(mut custom) = CUSTOM.lock() {
         *custom = None;
     }
@@ -390,13 +389,13 @@ pub fn install(ctx: &egui::Context, theme: Theme) {
     ctx.set_theme(theme_preference(theme));
 }
 
+pub fn install(ctx: &egui::Context, theme: Theme) {
+    install_fonts(ctx);
+    apply_theme(ctx, theme);
+}
+
 pub fn set_theme(ctx: &egui::Context, theme: Theme) {
-    if let Ok(mut custom) = CUSTOM.lock() {
-        *custom = None;
-    }
-    CURRENT.store(theme.index(), Ordering::Relaxed);
-    install_style(ctx);
-    ctx.set_theme(theme_preference(theme));
+    apply_theme(ctx, theme);
     ctx.request_repaint();
 }
 
