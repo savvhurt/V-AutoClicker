@@ -61,6 +61,10 @@ const LABEL_WIDTH: f32 = 136.0;
 const ROW_LABEL_WIDTH: &str = "row_label_width";
 const ROW_HEIGHT: f32 = widgets::ROW_HEIGHT;
 const ROW_GAP: f32 = 4.0;
+/// Shared width and height for the language and theme selector pills so both
+/// rows line up on the same right edge and baseline.
+const CHOICE_PILL_WIDTH: f32 = 190.0;
+const CHOICE_PILL_HEIGHT: f32 = 28.0;
 const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
 const SCREEN_MARGIN_X: f32 = 48.0;
@@ -4625,20 +4629,8 @@ impl GuiApp {
             self.t(Key::RowLanguage),
             self.t(Key::HintLanguage),
             |ui| {
-                let width = ui.available_width().min(210.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    egui::ComboBox::from_id_salt("language")
-                        .width(width)
-                        .selected_text(selected.native_label())
-                        .show_ui(ui, |ui| {
-                            for language in Language::ALL {
-                                ui.selectable_value(
-                                    &mut selected,
-                                    language,
-                                    language.native_label(),
-                                );
-                            }
-                        });
+                    language_choice_pill(ui, &mut selected);
                 });
                 false
             },
@@ -7055,23 +7047,10 @@ fn theme_filter_chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
     response.clicked()
 }
 
-/// One-line theme selector: a swatch, the name, a light/dark badge and a
-/// chevron inside a field sized like the other compact rows. Long custom names
-/// are elided instead of widening the row.
-fn theme_choice_pill(
-    ui: &mut Ui,
-    name: &str,
-    preview: theme::Preview,
-    thumb: Option<&theme::Thumbnail>,
-) -> egui::Response {
-    const HEIGHT: f32 = 28.0;
-    const SWATCH: f32 = 18.0;
-    let width = ui.available_width().min(190.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hovered = response.hovered();
-
-    let fill = if hovered {
+/// Paints the shared selector pill frame and returns its clipped painter.
+fn paint_choice_pill(ui: &Ui, rect: egui::Rect, hovered: bool, open: bool) -> egui::Painter {
+    let active = hovered || open;
+    let fill = if active {
         theme::alpha(theme::accent(), if theme::is_dark() { 18 } else { 10 })
     } else {
         theme::field()
@@ -7083,7 +7062,7 @@ fn theme_choice_pill(
         egui::CornerRadius::same(9),
         egui::Stroke::new(
             1.0_f32,
-            if hovered {
+            if active {
                 theme::alpha(theme::accent(), 150)
             } else {
                 theme::line_soft()
@@ -7091,18 +7070,80 @@ fn theme_choice_pill(
         ),
         egui::StrokeKind::Inside,
     );
+    painter
+}
+
+/// Painted chevron shared by the selector pills so it does not depend on the
+/// bundled fonts.
+fn paint_choice_chevron(painter: &egui::Painter, rect: egui::Rect) {
+    let tip = egui::pos2(rect.right() - 13.0, rect.center().y);
+    let stroke = egui::Stroke::new(1.4_f32, theme::dim());
+    painter.line_segment([tip + egui::vec2(-3.0, -3.5), tip], stroke);
+    painter.line_segment([tip, tip + egui::vec2(-3.0, 3.5)], stroke);
+}
+
+/// One-line language selector styled like the theme pill so both rows align.
+fn language_choice_pill(ui: &mut Ui, selected: &mut Language) -> egui::Response {
+    let width = ui.available_width().min(CHOICE_PILL_WIDTH);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, CHOICE_PILL_HEIGHT), Sense::hover());
+    let id = ui.make_persistent_id("language_choice");
+    let mut response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let popup_id = id.with("popup");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let painter = paint_choice_pill(ui, rect, response.hovered(), open);
+
+    let galley = painter.layout_no_wrap(
+        selected.native_label().to_string(),
+        theme::sans_medium(11.5),
+        theme::text(),
+    );
+    painter.galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        theme::text(),
+    );
+    paint_choice_chevron(&painter, rect);
+
+    let mut chosen = *selected;
+    egui::Popup::menu(&response)
+        .id(popup_id)
+        .width(rect.width())
+        .show(|ui| {
+            for language in Language::ALL {
+                ui.selectable_value(&mut chosen, language, language.native_label());
+            }
+        });
+    if chosen != *selected {
+        *selected = chosen;
+        response.mark_changed();
+    }
+    response
+}
+
+/// One-line theme selector: a swatch, the name, a light/dark badge and a
+/// chevron inside a field sized like the other compact rows. Long custom names
+/// are elided instead of widening the row.
+fn theme_choice_pill(
+    ui: &mut Ui,
+    name: &str,
+    preview: theme::Preview,
+    thumb: Option<&theme::Thumbnail>,
+) -> egui::Response {
+    const SWATCH: f32 = 18.0;
+    let width = ui.available_width().min(CHOICE_PILL_WIDTH);
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, CHOICE_PILL_HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = paint_choice_pill(ui, rect, response.hovered(), false);
 
     let swatch = egui::Rect::from_min_size(
         egui::pos2(rect.left() + 5.0, rect.center().y - SWATCH * 0.5),
         Vec2::splat(SWATCH),
     );
     paint_theme_swatch(&painter, swatch, preview, thumb);
-
-    // Painted chevron keeps the hint independent of the bundled fonts.
-    let tip = egui::pos2(rect.right() - 13.0, rect.center().y);
-    let stroke = egui::Stroke::new(1.4_f32, theme::dim());
-    painter.line_segment([tip + egui::vec2(-3.0, -3.5), tip], stroke);
-    painter.line_segment([tip, tip + egui::vec2(-3.0, 3.5)], stroke);
+    paint_choice_chevron(&painter, rect);
 
     let badge = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 35.0, rect.center().y),
