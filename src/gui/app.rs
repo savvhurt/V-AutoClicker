@@ -4661,15 +4661,7 @@ impl GuiApp {
                 self.t(Key::HintGlassOpacity),
                 |ui| {
                     let mut value = opacity;
-                    let changed =
-                        widgets::parameter_slider(ui, &mut value, 10.0..=100.0, false, 1.0)
-                            .changed();
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("{}%", value.round() as u8))
-                            .font(theme::mono(9.5))
-                            .color(theme::dim()),
-                    );
+                    let changed = percent_slider(ui, &mut value, 10.0..=100.0, 1.0);
                     opacity = value;
                     changed
                 },
@@ -5427,16 +5419,9 @@ impl GuiApp {
                                 );
                                 let mut dim = editor.dim as f64;
                                 ui.add_space(8.0);
-                                if widgets::parameter_slider(ui, &mut dim, 0.0..=80.0, false, 1.0)
-                                    .changed()
-                                {
+                                if percent_slider(ui, &mut dim, 0.0..=80.0, 1.0) {
                                     editor.dim = dim.round() as u8;
                                 }
-                                ui.label(
-                                    RichText::new(format!("{}%", editor.dim))
-                                        .font(theme::mono(9.5))
-                                        .color(theme::dim()),
-                                );
                             });
                             ui.add(
                                 egui::Label::new(
@@ -6629,6 +6614,49 @@ fn compact_slider_row_style(
     });
     let _ = row.response.on_hover_text(hint);
 
+    changed
+}
+
+/// Slider followed by a compact percent readout. The readout width is
+/// reserved before placing the slider so the label cannot push the row past
+/// the card or modal inner edge.
+fn percent_slider(
+    ui: &mut Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    step: f64,
+) -> bool {
+    let spacing = ui.spacing().item_spacing.x;
+    let gap = if spacing > 0.0 { 0.0 } else { 6.0 };
+    let label_width = ui
+        .painter()
+        .layout_no_wrap(String::from("100%"), theme::mono(9.5), theme::dim())
+        .size()
+        .x
+        .ceil();
+    let slider_width = (ui.available_width() - spacing - gap - label_width).max(1.0);
+
+    let changed = ui
+        .allocate_ui_with_layout(
+            Vec2::new(slider_width, ROW_HEIGHT),
+            Layout::left_to_right(Align::Center),
+            |ui| widgets::parameter_slider(ui, value, range, false, step).changed(),
+        )
+        .inner;
+    if gap > 0.0 {
+        ui.add_space(gap);
+    }
+    ui.allocate_ui_with_layout(
+        Vec2::new(label_width, ROW_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.label(
+                RichText::new(format!("{}%", value.round() as u8))
+                    .font(theme::mono(9.5))
+                    .color(theme::dim()),
+            );
+        },
+    );
     changed
 }
 
