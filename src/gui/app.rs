@@ -191,6 +191,10 @@ struct ChatSnapshot {
 struct ChatUi {
     open: bool,
     input: String,
+    /// Previously sent messages, newest last, for Up/Down recall in the field.
+    sent: Vec<String>,
+    /// Current position while browsing `sent`; `None` edits a fresh message.
+    sent_pos: Option<usize>,
     history: Vec<ChatMessage>,
     bot: Option<ChatBot>,
     training: Option<Receiver<Result<ChatBot, String>>>,
@@ -203,10 +207,52 @@ struct ChatUi {
 }
 
 impl ChatUi {
+    /// Stores a sent message so Up/Down can recall it later.
+    fn remember_sent(&mut self, text: &str) {
+        const MAX_SENT: usize = 20;
+        if self.sent.last().map(String::as_str) != Some(text) {
+            self.sent.push(text.to_string());
+            if self.sent.len() > MAX_SENT {
+                self.sent.remove(0);
+            }
+        }
+        self.sent_pos = None;
+    }
+
+    fn recall_previous(&mut self) {
+        if self.sent.is_empty() {
+            return;
+        }
+        let next = match self.sent_pos {
+            Some(0) => 0,
+            Some(index) => index - 1,
+            None => self.sent.len() - 1,
+        };
+        self.sent_pos = Some(next);
+        self.input = self.sent[next].clone();
+    }
+
+    fn recall_next(&mut self) {
+        let Some(index) = self.sent_pos else {
+            return;
+        };
+        if index + 1 < self.sent.len() {
+            self.sent_pos = Some(index + 1);
+            self.input = self.sent[index + 1].clone();
+        } else {
+            self.sent_pos = None;
+            self.input.clear();
+        }
+    }
+}
+
+impl ChatUi {
     fn new() -> Self {
         Self {
             open: false,
             input: String::new(),
+            sent: Vec::new(),
+            sent_pos: None,
             history: Vec::new(),
             bot: None,
             training: None,
@@ -3435,6 +3481,19 @@ impl GuiApp {
         }
     }
 
+    /// Records a message the user just sent and clears the input field.
+    fn push_user_message(&mut self, text: String) {
+        self.chat.remember_sent(&text);
+        self.chat.input.clear();
+        self.chat.history.push(ChatMessage {
+            from_user: true,
+            text,
+            suggestions: Vec::new(),
+            details: None,
+            show_details: false,
+        });
+    }
+
     fn send_chat(&mut self, ctx: &egui::Context) {
         let text = self.chat.input.trim().to_string();
         if text.is_empty() {
@@ -3444,14 +3503,7 @@ impl GuiApp {
         // answers it directly instead of going through the classifier.
         if self.chat.pending_plan.is_some() || self.chat.confirm_start {
             if let Some(confirm) = chat::confirmation(&text) {
-                self.chat.input.clear();
-                self.chat.history.push(ChatMessage {
-                    from_user: true,
-                    text,
-                    suggestions: Vec::new(),
-                    details: None,
-                    show_details: false,
-                });
+                self.push_user_message(text);
                 self.chat.confirm_start = false;
                 if confirm {
                     let reply = match self.chat.pending_plan.take() {
@@ -3483,14 +3535,7 @@ impl GuiApp {
         };
         let details = self.chat_details(&response);
 
-        self.chat.input.clear();
-        self.chat.history.push(ChatMessage {
-            from_user: true,
-            text,
-            suggestions: Vec::new(),
-            details: None,
-            show_details: false,
-        });
+        self.push_user_message(text);
 
         let mut reply = response.reply;
         let mut suggestions = Vec::new();
@@ -3915,6 +3960,23 @@ impl GuiApp {
                         }
                         ui.add_space(9.0);
                     }
+                    if !self.chat.history.iter().any(|message| message.from_user) {
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for command in chat::quick_commands(self.lang) {
+                                if widgets::text_button(
+                                    ui,
+                                    command,
+                                    theme::muted(),
+                                    theme::accent(),
+                                )
+                                .clicked()
+                                {
+                                    picked = Some(command.to_string());
+                                }
+                            }
+                        });
+                    }
                 });
 
             if self.chat.confirm_start {
@@ -3955,6 +4017,19 @@ impl GuiApp {
                 && ui.input(|input| input.key_pressed(egui::Key::Enter))
             {
                 send = true;
+            }
+            if response.has_focus() {
+                let (up, down) = ui.input(|input| {
+                    (
+                        input.key_pressed(egui::Key::ArrowUp),
+                        input.key_pressed(egui::Key::ArrowDown),
+                    )
+                });
+                if up {
+                    self.chat.recall_previous();
+                } else if down {
+                    self.chat.recall_next();
+                }
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
