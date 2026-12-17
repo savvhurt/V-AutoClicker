@@ -559,8 +559,8 @@ impl GuiApp {
             saved_theme
         };
         theme::set_reduce_motion(&ctx, config.reduce_motion);
-        theme::set_glass_opacity(config.glass_opacity);
         let _theme_warning = theme::install_choice(&ctx, initial_theme, &config.custom_themes);
+        theme::set_glass_opacity(&ctx, config.glass_opacity);
         let worker = Worker::spawn(
             ctx.clone(),
             config.hotkey.clone(),
@@ -1841,7 +1841,7 @@ impl GuiApp {
         self.reduce_motion = false;
         theme::set_reduce_motion(ctx, false);
         self.glass_opacity = 55;
-        theme::set_glass_opacity(55);
+        theme::set_glass_opacity(ctx, 55);
         self.language = Language::Auto;
         self.lang = self.language.resolve();
         self.daemon_hotkey_error = None;
@@ -3835,7 +3835,7 @@ impl GuiApp {
         let width = (ctx.content_rect().width() - 64.0).clamp(280.0, 392.0);
 
         let modal = egui::Modal::new(egui::Id::new("chat_assistant"))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(width);
@@ -4409,7 +4409,7 @@ impl GuiApp {
         let mut confirmed = false;
         let mut closed = false;
         let modal = egui::Modal::new(egui::Id::new(id))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(380.0);
@@ -4523,7 +4523,7 @@ impl GuiApp {
         let mut confirmed = false;
         let mut closed = false;
         let modal = egui::Modal::new(egui::Id::new("profile_delete"))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(360.0);
@@ -4702,7 +4702,7 @@ impl GuiApp {
             );
             if opacity_changed {
                 self.glass_opacity = opacity.round() as u8;
-                theme::set_glass_opacity(self.glass_opacity);
+                theme::set_glass_opacity(ui.ctx(), self.glass_opacity);
                 self.save_config();
             }
         }
@@ -4970,7 +4970,7 @@ impl GuiApp {
             .collect();
 
         let modal = egui::Modal::new(egui::Id::new("theme_gallery"))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 let width = modal_width(ui.ctx(), 520.0);
@@ -5256,7 +5256,7 @@ impl GuiApp {
         };
 
         let modal = egui::Modal::new(egui::Id::new("theme_editor"))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(modal_width(ui.ctx(), 480.0));
@@ -5665,7 +5665,7 @@ impl GuiApp {
         let mut confirmed = false;
         let mut closed = false;
         let modal = egui::Modal::new(egui::Id::new("theme_delete"))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(360.0);
@@ -5757,7 +5757,7 @@ impl GuiApp {
         let mut navigate = None;
 
         let modal = egui::Modal::new(egui::Id::new("theme_file_picker"))
-            .backdrop_color(Color32::from_black_alpha(140))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(modal_width(ui.ctx(), 460.0));
@@ -5941,7 +5941,7 @@ impl GuiApp {
         let mut confirmed = false;
 
         let modal = egui::Modal::new(egui::Id::new(spec.id))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .backdrop_color(theme::modal_backdrop())
             .frame(theme::dialog())
             .show(ctx, |ui| {
                 ui.set_width(360.0);
@@ -6947,13 +6947,59 @@ fn paint_theme_swatch(
     if let Some(thumb) = thumb {
         paint_cover(&clipped, rect, &thumb.texture, thumb.size);
     } else {
+        if preview.glass {
+            // A miniature of the glass wallpaper: tinted gradient, soft colour
+            // glow and a frosted pane so the Liquid Glass swatch does not
+            // read as a flat pale square in the gallery.
+            let (top, bottom) = if preview.dark {
+                (Color32::from_rgb(30, 34, 44), Color32::from_rgb(16, 18, 25))
+            } else {
+                (
+                    Color32::from_rgb(238, 242, 248),
+                    Color32::from_rgb(214, 222, 235),
+                )
+            };
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(rect.left_top(), top);
+            mesh.colored_vertex(rect.right_top(), top);
+            mesh.colored_vertex(rect.right_bottom(), bottom);
+            mesh.colored_vertex(rect.left_bottom(), bottom);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            clipped.add(egui::Shape::mesh(mesh));
+            let glow = (rect.width().min(rect.height()) * 0.55).max(3.0);
+            clipped.circle_filled(
+                egui::pos2(
+                    rect.left() + rect.width() * 0.22,
+                    rect.top() + rect.height() * 0.2,
+                ),
+                glow,
+                theme::alpha(preview.accent, if preview.dark { 70 } else { 48 }),
+            );
+            clipped.circle_filled(
+                egui::pos2(
+                    rect.right() - rect.width() * 0.16,
+                    rect.bottom() - rect.height() * 0.12,
+                ),
+                glow * 0.8,
+                theme::alpha(
+                    Color32::from_rgb(243, 166, 192),
+                    if preview.dark { 36 } else { 54 },
+                ),
+            );
+        }
         let margin = (rect.width().min(rect.height()) * 0.14).clamp(2.0, 6.0);
         let bar_height = (rect.height() * 0.17).clamp(2.0, 7.0);
         let panel = egui::Rect::from_min_max(
             egui::pos2(rect.left() + margin, rect.top() + margin),
             egui::pos2(rect.right() - margin, rect.top() + margin + bar_height),
         );
-        clipped.rect_filled(panel, egui::CornerRadius::same(2), preview.panel);
+        let panel_fill = if preview.glass {
+            theme::alpha(preview.panel, if preview.dark { 150 } else { 185 })
+        } else {
+            preview.panel
+        };
+        clipped.rect_filled(panel, egui::CornerRadius::same(2), panel_fill);
         let line_top = panel.bottom() + margin.max(2.0);
         let mut line = egui::Rect::from_min_max(
             egui::pos2(rect.left() + margin * 1.5, line_top),

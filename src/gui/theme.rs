@@ -463,13 +463,46 @@ pub fn motion_time(default: f32) -> f32 {
 }
 
 /// Glass opacity in percent, shared by Liquid Glass and custom glass themes.
-pub fn set_glass_opacity(value: u8) {
+pub fn set_glass_opacity(ctx: &egui::Context, value: u8) {
     GLASS_OPACITY.store(value.clamp(10, 100), Ordering::Relaxed);
+    install_style(ctx);
+    ctx.request_repaint();
 }
 
 fn glass_alpha(base: f32, scale: f32) -> u8 {
     let opacity = GLASS_OPACITY.load(Ordering::Relaxed) as f32;
     (base + scale * opacity).round().clamp(0.0, 255.0) as u8
+}
+
+const GLASS_DARK: Color32 = Color32::from_rgb(34, 36, 42);
+
+/// Base tone for translucent glass layers: white on light glass, deep
+/// charcoal on glass built over a dark palette.
+fn glass_base() -> Color32 {
+    if palette().dark {
+        GLASS_DARK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Translucent pane colour whose opacity follows the glass slider.
+pub fn glass_surface(base: f32, scale: f32) -> Color32 {
+    alpha(glass_base(), glass_alpha(base, scale))
+}
+
+/// Glass pane colour blended towards an accent, used by controls that mix the
+/// glass base with the accent on hover or selection.
+pub fn glass_tinted(base: f32, scale: f32, accent: Color32, mix_t: f32) -> Color32 {
+    alpha(mix(glass_base(), accent, mix_t), glass_alpha(base, scale))
+}
+
+fn glass_border() -> Color32 {
+    if palette().dark {
+        alpha(Color32::WHITE, 48)
+    } else {
+        alpha(Color32::WHITE, 220)
+    }
 }
 
 fn theme_preference(theme: Theme) -> egui::ThemePreference {
@@ -514,7 +547,7 @@ pub fn panel() -> Color32 {
 
 pub fn input() -> Color32 {
     if palette().glass {
-        alpha(Color32::WHITE, glass_alpha(70.0, 1.15))
+        glass_surface(70.0, 1.15)
     } else {
         palette().input
     }
@@ -524,7 +557,7 @@ pub fn input() -> Color32 {
 /// needs a calmer base than the surrounding card glass.
 pub fn field() -> Color32 {
     if palette().glass {
-        alpha(Color32::WHITE, glass_alpha(95.0, 1.3))
+        glass_surface(95.0, 1.3)
     } else {
         palette().input
     }
@@ -532,8 +565,13 @@ pub fn field() -> Color32 {
 
 pub fn line() -> Color32 {
     if palette().glass {
-        // A dark hairline reads on the pale glass; white-on-white vanished.
-        alpha(Color32::BLACK, 30)
+        // A dark hairline reads on pale glass; on dark glass the hairline has
+        // to flip to white or it vanishes into the charcoal pane.
+        if palette().dark {
+            alpha(Color32::WHITE, 36)
+        } else {
+            alpha(Color32::BLACK, 30)
+        }
     } else {
         palette().line
     }
@@ -541,7 +579,11 @@ pub fn line() -> Color32 {
 
 pub fn line_soft() -> Color32 {
     if palette().glass {
-        alpha(Color32::BLACK, 20)
+        if palette().dark {
+            alpha(Color32::WHITE, 24)
+        } else {
+            alpha(Color32::BLACK, 20)
+        }
     } else {
         palette().line_soft
     }
@@ -558,7 +600,11 @@ pub fn is_dark() -> bool {
 /// A low-contrast inset used for stat strips and other grouped information.
 pub fn inset() -> Color32 {
     if palette().glass {
-        alpha(Color32::WHITE, glass_alpha(50.0, 0.7))
+        if palette().dark {
+            alpha(Color32::BLACK, glass_alpha(40.0, 0.7))
+        } else {
+            glass_surface(50.0, 0.7)
+        }
     } else if palette().dark {
         alpha(Color32::WHITE, 12)
     } else {
@@ -574,6 +620,7 @@ pub struct Preview {
     pub text: Color32,
     pub accent: Color32,
     pub dark: bool,
+    pub glass: bool,
 }
 
 pub fn preview(theme: Theme) -> Preview {
@@ -584,6 +631,7 @@ pub fn preview(theme: Theme) -> Preview {
         text: palette.text,
         accent: palette.accent,
         dark: palette.dark,
+        glass: palette.glass,
     }
 }
 
@@ -597,6 +645,7 @@ pub fn preview_custom(theme: &CustomTheme) -> Preview {
         text: runtime.palette.text,
         accent: runtime.palette.accent,
         dark: runtime.palette.dark,
+        glass: runtime.palette.glass,
     }
 }
 
@@ -633,6 +682,7 @@ pub fn load_thumbnail(ctx: &egui::Context, path: &Path) -> Result<Thumbnail> {
     } else {
         (width, height, rgba)
     };
+
     let color =
         egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba.as_raw());
     let texture = ctx.load_texture(
@@ -680,7 +730,9 @@ pub fn accent() -> Color32 {
 /// Darker accent variant for small blue text on pale glass. The bright system
 /// blue stays reserved for fills, glyphs and focus rings.
 pub fn accent_ink() -> Color32 {
-    if palette().glass {
+    if palette().glass && palette().dark {
+        mix(palette().accent, Color32::WHITE, 0.35)
+    } else if palette().glass {
         Color32::from_rgb(0, 102, 204)
     } else {
         palette().accent
@@ -768,15 +820,15 @@ pub fn card() -> egui::Frame {
         // drop shadow separates it from the backdrop. The footer is its own
         // slim panel (not a card), so the shadow has room to breathe.
         return egui::Frame::new()
-            .fill(alpha(Color32::WHITE, glass_alpha(65.0, 1.4)))
-            .stroke(Stroke::new(1.0_f32, alpha(Color32::WHITE, 220)))
+            .fill(glass_surface(65.0, 1.4))
+            .stroke(Stroke::new(1.0_f32, glass_border()))
             .corner_radius(CornerRadius::same(GLASS_CARD_RADIUS))
             .inner_margin(Margin::symmetric(15, 11))
             .shadow(Shadow {
                 offset: [0, 4],
                 blur: 16,
                 spread: 0,
-                color: Color32::from_black_alpha(22),
+                color: Color32::from_black_alpha(if palette().dark { 64 } else { 22 }),
             });
     }
 
@@ -817,10 +869,18 @@ pub fn card_show<R>(
 pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
     let radius = CornerRadius::same(radius);
     let painter = painter.with_clip_rect(rect);
+    // Dark glass uses quieter highlights and a stronger lower shade so the
+    // rim does not turn into a neon outline around the charcoal pane.
+    let dark = palette().dark;
+    let (rim, specular, sheen, shade) = if dark {
+        (84, 132, 46, 96)
+    } else {
+        (225, 248, 90, 30)
+    };
     painter.rect_stroke(
         rect.shrink(0.6),
         radius,
-        Stroke::new(1.0_f32, alpha(Color32::WHITE, 225)),
+        Stroke::new(1.0_f32, alpha(Color32::WHITE, rim)),
         egui::StrokeKind::Inside,
     );
 
@@ -832,22 +892,32 @@ pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
             egui::pos2(rect.left() + inset, rect.top() + 1.4),
             egui::pos2(rect.right() - inset, rect.top() + 1.4),
         ],
-        Stroke::new(1.4_f32, alpha(Color32::WHITE, 248)),
+        Stroke::new(1.4_f32, alpha(Color32::WHITE, specular)),
     );
     painter.line_segment(
         [
             egui::pos2(rect.left() + inset, rect.top() + 3.4),
             egui::pos2(rect.right() - inset, rect.top() + 3.4),
         ],
-        Stroke::new(1.0_f32, alpha(Color32::WHITE, 90)),
+        Stroke::new(1.0_f32, alpha(Color32::WHITE, sheen)),
     );
     painter.line_segment(
         [
             egui::pos2(rect.left() + inset, rect.bottom() - 1.3),
             egui::pos2(rect.right() - inset, rect.bottom() - 1.3),
         ],
-        Stroke::new(1.0_f32, alpha(Color32::BLACK, 30)),
+        Stroke::new(1.0_f32, alpha(Color32::BLACK, shade)),
     );
+}
+
+/// Scrim painted behind modal dialogs. Glass themes keep a slightly deeper
+/// dim so the frosted pane stays clearly above the blurred-looking backdrop.
+pub fn modal_backdrop() -> Color32 {
+    Color32::from_black_alpha(if palette().glass {
+        if palette().dark { 150 } else { 120 }
+    } else {
+        140
+    })
 }
 
 /// Frame for modal dialogs. Glass gets a denser frosted pane than a card so
@@ -855,15 +925,16 @@ pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
 pub fn dialog() -> egui::Frame {
     if palette().glass {
         return egui::Frame::new()
-            .fill(alpha(Color32::WHITE, glass_alpha(160.0, 0.8)))
-            .stroke(Stroke::new(1.0_f32, alpha(Color32::WHITE, 240)))
+            .fill(glass_surface(160.0, 0.8))
+            // The specular rim is painted once by [`paint_dialog_edge`].
+            .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(GLASS_DIALOG_RADIUS))
             .inner_margin(Margin::same(24))
             .shadow(Shadow {
                 offset: [0, 18],
                 blur: 48,
                 spread: 0,
-                color: Color32::from_black_alpha(52),
+                color: Color32::from_black_alpha(if palette().dark { 110 } else { 52 }),
             });
     }
 
@@ -943,25 +1014,47 @@ fn paint_image_background(painter: &egui::Painter, rect: egui::Rect, image: &Bac
 }
 
 fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
+    let dark = palette().dark;
     // A calm grey base keeps the iOS feel, while large soft colour glows put
     // something behind the translucent panes so the frosted glass reads as
-    // glass instead of flat white on grey.
-    quad_gradient(
-        painter,
-        rect,
-        Color32::from_rgb(238, 240, 244),
-        Color32::from_rgb(226, 229, 235),
-        Color32::from_rgb(213, 217, 225),
-        Color32::from_rgb(233, 235, 239),
-    );
+    // glass instead of flat white on grey. Dark glass mirrors the same layout
+    // over a deep slate gradient with richer, dimmer glows.
+    if dark {
+        quad_gradient(
+            painter,
+            rect,
+            Color32::from_rgb(25, 27, 34),
+            Color32::from_rgb(20, 22, 29),
+            Color32::from_rgb(14, 16, 22),
+            Color32::from_rgb(23, 25, 32),
+        );
+    } else {
+        quad_gradient(
+            painter,
+            rect,
+            Color32::from_rgb(238, 240, 244),
+            Color32::from_rgb(226, 229, 235),
+            Color32::from_rgb(213, 217, 225),
+            Color32::from_rgb(233, 235, 239),
+        );
+    }
 
     let extent = rect.width().max(rect.height());
-    let blobs = [
-        (0.08, 0.06, 0.62, Color32::from_rgb(127, 168, 255), 34),
-        (0.92, 0.12, 0.56, Color32::from_rgb(183, 155, 240), 30),
-        (0.90, 0.94, 0.54, Color32::from_rgb(243, 166, 192), 26),
-        (0.04, 0.92, 0.60, Color32::from_rgb(143, 217, 200), 30),
-    ];
+    let blobs = if dark {
+        [
+            (0.08, 0.06, 0.62, Color32::from_rgb(64, 104, 224), 52),
+            (0.92, 0.12, 0.56, Color32::from_rgb(128, 92, 214), 46),
+            (0.90, 0.94, 0.54, Color32::from_rgb(196, 86, 132), 36),
+            (0.04, 0.92, 0.60, Color32::from_rgb(48, 156, 138), 42),
+        ]
+    } else {
+        [
+            (0.08, 0.06, 0.62, Color32::from_rgb(127, 168, 255), 34),
+            (0.92, 0.12, 0.56, Color32::from_rgb(183, 155, 240), 30),
+            (0.90, 0.94, 0.54, Color32::from_rgb(243, 166, 192), 26),
+            (0.04, 0.93, 0.60, Color32::from_rgb(143, 217, 200), 30),
+        ]
+    };
     for (x, y, radius, color, strength) in blobs {
         let center = egui::pos2(
             rect.left() + rect.width() * x,
@@ -977,7 +1070,7 @@ fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
             rect.min,
             egui::pos2(rect.right(), rect.top() + rect.height() * 0.46),
         ),
-        alpha(Color32::WHITE, 46),
+        alpha(Color32::WHITE, if dark { 20 } else { 46 }),
         Color32::TRANSPARENT,
     );
 
@@ -993,7 +1086,7 @@ fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
         painter,
         sheen.center(),
         extent * 0.5,
-        alpha(Color32::WHITE, 18),
+        alpha(Color32::WHITE, if dark { 12 } else { 18 }),
     );
 }
 
@@ -1161,8 +1254,14 @@ fn visuals(palette: Palette) -> egui::Visuals {
     };
     visuals.dark_mode = dark;
     visuals.panel_fill = bg;
+    // Popups and menus need a compact, readable surface above the glass
+    // rather than the same translucent fill as the cards behind them.
     visuals.window_fill = if palette.glass {
-        alpha(Color32::WHITE, 232)
+        if dark {
+            Color32::from_rgb(38, 40, 48)
+        } else {
+            Color32::from_rgb(249, 249, 251)
+        }
     } else {
         panel
     };
@@ -1176,7 +1275,11 @@ fn visuals(palette: Palette) -> egui::Visuals {
     visuals.window_stroke = Stroke::new(
         1.0_f32,
         if palette.glass {
-            alpha(Color32::WHITE, 235)
+            if dark {
+                alpha(Color32::WHITE, 42)
+            } else {
+                alpha(Color32::BLACK, 36)
+            }
         } else {
             line
         },
@@ -1198,26 +1301,34 @@ fn visuals(palette: Palette) -> egui::Visuals {
     visuals.text_cursor.stroke = Stroke::new(1.5_f32, accent);
 
     let widget_radius = if palette.glass { 11 } else { 8 };
+    let glass_base = if dark { GLASS_DARK } else { Color32::WHITE };
     let idle_fill = if palette.glass {
-        alpha(Color32::WHITE, 155)
+        alpha(glass_base, glass_alpha(65.0, 1.65))
     } else {
         input
     };
-    let idle_stroke = if palette.glass {
-        Stroke::new(1.0_f32, alpha(Color32::BLACK, 24))
-    } else {
-        Stroke::new(1.0_f32, line)
-    };
+    let idle_stroke = Stroke::new(
+        1.0_f32,
+        if palette.glass {
+            if dark {
+                alpha(Color32::WHITE, 34)
+            } else {
+                alpha(Color32::BLACK, 24)
+            }
+        } else {
+            line
+        },
+    );
 
     let mut widgets = visuals.widgets.clone();
     widgets.noninteractive = egui::style::WidgetVisuals {
         bg_fill: if palette.glass {
-            alpha(Color32::WHITE, 72)
+            alpha(glass_base, glass_alpha(20.0, 0.95))
         } else {
             bg
         },
         weak_bg_fill: if palette.glass {
-            alpha(Color32::WHITE, 72)
+            alpha(glass_base, glass_alpha(20.0, 0.95))
         } else {
             bg
         },
@@ -1236,12 +1347,12 @@ fn visuals(palette: Palette) -> egui::Visuals {
     };
     widgets.hovered = egui::style::WidgetVisuals {
         bg_fill: if palette.glass {
-            alpha(mix(Color32::WHITE, accent, 0.12), 205)
+            alpha(mix(glass_base, accent, 0.12), glass_alpha(120.0, 1.55))
         } else {
             mix(input, accent, if dark { 0.14 } else { 0.08 })
         },
         weak_bg_fill: if palette.glass {
-            alpha(mix(Color32::WHITE, accent, 0.12), 205)
+            alpha(mix(glass_base, accent, 0.12), glass_alpha(120.0, 1.55))
         } else {
             mix(input, accent, if dark { 0.14 } else { 0.08 })
         },
@@ -1250,27 +1361,16 @@ fn visuals(palette: Palette) -> egui::Visuals {
         fg_stroke: Stroke::new(1.0_f32, text),
         expansion: 0.0,
     };
+    let active_alpha = if palette.glass {
+        44
+    } else if dark {
+        52
+    } else {
+        26
+    };
     widgets.active = egui::style::WidgetVisuals {
-        bg_fill: alpha(
-            accent,
-            if palette.glass {
-                44
-            } else if dark {
-                52
-            } else {
-                26
-            },
-        ),
-        weak_bg_fill: alpha(
-            accent,
-            if palette.glass {
-                44
-            } else if dark {
-                52
-            } else {
-                26
-            },
-        ),
+        bg_fill: alpha(accent, active_alpha),
+        weak_bg_fill: alpha(accent, active_alpha),
         bg_stroke: Stroke::new(1.0_f32, accent),
         corner_radius: CornerRadius::same(widget_radius),
         fg_stroke: Stroke::new(1.0_f32, text),
@@ -1278,12 +1378,12 @@ fn visuals(palette: Palette) -> egui::Visuals {
     };
     widgets.open = egui::style::WidgetVisuals {
         bg_fill: if palette.glass {
-            alpha(mix(Color32::WHITE, accent, 0.16), 215)
+            alpha(mix(glass_base, accent, 0.16), glass_alpha(130.0, 1.55))
         } else {
             mix(input, accent, if dark { 0.18 } else { 0.10 })
         },
         weak_bg_fill: if palette.glass {
-            alpha(mix(Color32::WHITE, accent, 0.16), 215)
+            alpha(mix(glass_base, accent, 0.16), glass_alpha(130.0, 1.55))
         } else {
             mix(input, accent, if dark { 0.18 } else { 0.10 })
         },

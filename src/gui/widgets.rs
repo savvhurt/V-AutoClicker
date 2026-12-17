@@ -88,7 +88,7 @@ pub fn layout_toggle(ui: &mut Ui, label: &str) -> Response {
         rect,
         radius,
         if theme::glass() {
-            theme::alpha(Color32::WHITE, (160.0 + 40.0 * hover).round() as u8)
+            theme::glass_surface(120.0 + 50.0 * hover, 0.72)
         } else {
             theme::mix(theme::field(), theme::accent(), 0.12 * hover)
         },
@@ -368,7 +368,7 @@ fn segmented_impl<T: Copy + PartialEq>(
         rect,
         radius,
         if glass {
-            theme::alpha(Color32::WHITE, 86)
+            theme::glass_surface(30.0, 1.02)
         } else {
             theme::alpha(theme::input(), 155)
         },
@@ -379,7 +379,11 @@ fn segmented_impl<T: Copy + PartialEq>(
         Stroke::new(
             1.0_f32,
             if glass {
-                theme::alpha(Color32::WHITE, 170)
+                if theme::is_dark() {
+                    theme::alpha(Color32::WHITE, 38)
+                } else {
+                    theme::alpha(Color32::WHITE, 170)
+                }
             } else {
                 theme::line_soft()
             },
@@ -401,12 +405,26 @@ fn segmented_impl<T: Copy + PartialEq>(
 
         if is_selected {
             if glass {
-                painter.rect_filled(
-                    segment.translate(vec2(0.0, 1.0)),
-                    segment_radius,
-                    theme::alpha(Color32::BLACK, 22),
-                );
-                painter.rect_filled(segment, segment_radius, theme::alpha(Color32::WHITE, 240));
+                if theme::is_dark() {
+                    painter.rect_filled(
+                        segment,
+                        segment_radius,
+                        theme::glass_tinted(90.0, 0.5, theme::accent(), 0.22),
+                    );
+                    painter.rect_stroke(
+                        segment,
+                        segment_radius,
+                        Stroke::new(1.0_f32, theme::alpha(theme::accent(), 120)),
+                        egui::StrokeKind::Inside,
+                    );
+                } else {
+                    painter.rect_filled(
+                        segment.translate(vec2(0.0, 1.0)),
+                        segment_radius,
+                        theme::alpha(Color32::BLACK, 22),
+                    );
+                    painter.rect_filled(segment, segment_radius, theme::glass_surface(150.0, 1.62));
+                }
             } else {
                 painter.rect_filled(
                     segment,
@@ -428,7 +446,7 @@ fn segmented_impl<T: Copy + PartialEq>(
                 segment,
                 segment_radius,
                 if glass {
-                    theme::alpha(Color32::WHITE, 82)
+                    theme::glass_surface(40.0, 0.92)
                 } else {
                     theme::alpha(theme::accent(), 12)
                 },
@@ -498,19 +516,21 @@ pub fn choice_grid<T: Copy + PartialEq>(
                 let radius = CornerRadius::same(11);
                 let glass = theme::glass();
                 let fill = if is_selected {
-                    if glass {
-                        theme::alpha(Color32::WHITE, 238)
+                    if glass && theme::is_dark() {
+                        theme::glass_tinted(90.0, 0.5, theme::accent(), 0.22)
+                    } else if glass {
+                        theme::glass_surface(150.0, 1.6)
                     } else {
                         theme::alpha(theme::accent(), 34)
                     }
                 } else if is_hovered {
                     if glass {
-                        theme::alpha(Color32::WHITE, 92)
+                        theme::glass_surface(42.0, 0.92)
                     } else {
                         theme::alpha(theme::accent(), 12)
                     }
                 } else if glass {
-                    theme::alpha(Color32::WHITE, 62)
+                    theme::glass_surface(8.0, 0.98)
                 } else {
                     theme::alpha(theme::field(), 180)
                 };
@@ -564,7 +584,7 @@ pub fn keycap(ui: &mut Ui, label: &str, color: Color32) -> Response {
         rect,
         CornerRadius::same(8),
         if theme::glass() {
-            theme::alpha(Color32::WHITE, 180)
+            theme::glass_surface(115.0, 1.2)
         } else {
             theme::field()
         },
@@ -637,14 +657,17 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, danger: bool) -> Resp
     } else if hovered {
         theme::alpha(tone, if theme::is_dark() { 22 } else { 14 })
     } else if theme::glass() {
-        theme::alpha(Color32::WHITE, 150)
+        theme::glass_surface(90.0, 1.1)
     } else {
         theme::alpha(theme::input(), 180)
     };
     let stroke = if hovered {
         Stroke::new(1.0_f32, theme::alpha(tone, 170))
     } else if theme::glass() {
-        Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 170))
+        Stroke::new(
+            1.0_f32,
+            theme::alpha(Color32::WHITE, if theme::is_dark() { 42 } else { 170 }),
+        )
     } else {
         Stroke::new(1.0_f32, theme::line())
     };
@@ -1022,11 +1045,6 @@ fn paint_suffix(ui: &Ui, group: Rect, suffix: &str) {
 /// One half of the stacked step control. The plus sits on top, the minus
 /// below, mirroring the direction of the value.
 fn step_button(ui: &mut Ui, rect: Rect, plus: bool, enabled: bool) -> Response {
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
     // Coordinates make the id unique per row without threading a name through
     // every caller.
     let id = egui::Id::new((
@@ -1035,6 +1053,11 @@ fn step_button(ui: &mut Ui, rect: Rect, plus: bool, enabled: bool) -> Response {
         rect.left().to_bits(),
         rect.top().to_bits(),
     ));
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let mut response = ui.interact(rect, id, sense);
     if enabled {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
@@ -1298,7 +1321,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     } else if hovered {
         theme::alpha(theme::accent(), 18)
     } else if theme::glass() {
-        theme::alpha(Color32::WHITE, 210)
+        theme::glass_surface(150.0, 1.1)
     } else {
         theme::input()
     };
@@ -1471,8 +1494,8 @@ pub fn text_button(ui: &mut Ui, label: &str, idle: Color32, hover: Color32) -> R
                 )
             } else {
                 (
-                    theme::alpha(Color32::WHITE, 165),
-                    Stroke::new(1.0_f32, theme::alpha(Color32::BLACK, 22)),
+                    theme::glass_surface(85.0, 1.45),
+                    Stroke::new(1.0_f32, theme::line()),
                 )
             }
         } else if response.hovered() {
