@@ -138,6 +138,7 @@ pub enum QueryKind {
     Status,
     Profile,
     Clicks,
+    Explain,
 }
 
 #[derive(Default)]
@@ -484,6 +485,51 @@ fn any_phrase(text: &str, phrases: &[&str]) -> bool {
 /// “speed” stays a prompt while “what is the current speed” is a question.
 pub fn query_kind(text: &str) -> Option<QueryKind> {
     let lower = text.to_lowercase();
+
+    if any_phrase(
+        &lower,
+        &[
+            "explain settings",
+            "explain my settings",
+            "explain the settings",
+            "explain current settings",
+            "what do my settings mean",
+            "what do the settings mean",
+            "describe my settings",
+            "объясни настройки",
+            "объясни мои настройки",
+            "объясни текущие настройки",
+            "что означают настройки",
+            "что значат настройки",
+            "опиши настройки",
+            "поясни настройки",
+            "einstellungen erklären",
+            "erkläre meine einstellungen",
+            "erkläre die einstellungen",
+            "was bedeuten meine einstellungen",
+            "was bedeuten die einstellungen",
+            "expliquer les paramètres",
+            "explique mes paramètres",
+            "explique les réglages",
+            "explique mes réglages",
+            "expliquer mes réglages",
+            "que signifient mes paramètres",
+            "que veulent dire mes réglages",
+            "explica los ajustes",
+            "explicar mis ajustes",
+            "qué significan mis ajustes",
+            "que significan mis ajustes",
+            "explica la configuración",
+            "explica mis ajustes",
+            "explique as configurações",
+            "explicar as configurações",
+            "o que significam minhas configurações",
+            "o que significam as configurações",
+            "explique os ajustes",
+        ],
+    ) {
+        return Some(QueryKind::Explain);
+    }
 
     if any_phrase(
         &lower,

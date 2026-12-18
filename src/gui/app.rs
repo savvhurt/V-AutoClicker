@@ -3580,11 +3580,7 @@ impl GuiApp {
                 self.chat.confirm_start = true;
             }
             ChatAction::Stop => {
-                let running = self.enabled
-                    || self.starting
-                    || self.start_guard.is_some()
-                    || self.pending_toggle.is_some_and(|(start, _)| !start);
-                if running {
+                if self.clicking_active() {
                     self.request_toggle(false);
                 } else {
                     reply = chat::not_running(self.lang);
@@ -3609,6 +3605,13 @@ impl GuiApp {
             .last_mut()
             .expect("message was just pushed");
         message.suggestions = suggestions;
+    }
+
+    fn clicking_active(&self) -> bool {
+        self.enabled
+            || self.starting
+            || self.start_guard.is_some()
+            || self.pending_toggle.is_some_and(|(start, _)| !start)
     }
 
     /// Local explanation for the “Why?” button: which intent was recognised,
@@ -3713,14 +3716,35 @@ impl GuiApp {
             chat::QueryKind::Profile => {
                 chat::answer_profile(self.lang, &self.profile_label(&self.active_profile))
             }
-            chat::QueryKind::Settings => chat::answer_settings(
-                self.lang,
-                self.settings.cps,
-                self.settings.hold_ms,
-                self.settings.limit,
-                self.settings.mode,
-                self.settings.button,
-            ),
+            chat::QueryKind::Settings => chat::answer_settings(self.lang, &self.settings_details()),
+            chat::QueryKind::Explain => chat::answer_explain(self.lang, &self.settings_details()),
+        }
+    }
+
+    fn settings_details(&self) -> chat::SettingsDetails {
+        chat::SettingsDetails {
+            cps: self.settings.cps,
+            hold_ms: self.settings.hold_ms,
+            jitter_pct: self.settings.jitter_pct,
+            delay_ms: self.settings.delay_ms,
+            limit: self.settings.limit,
+            multi_click: self.settings.multi_click,
+            mode: self.settings.mode,
+            button: self.settings.button,
+            target: self.settings.target.map(|point| (point.x, point.y)),
+            point_count: self.settings.point_count(),
+            point_interval_ms: self.settings.point_interval_ms.round() as u32,
+            random_interval_ms: self.settings.random_interval_ms.round() as u32,
+            key: self.settings.key.to_string(),
+            hotkey: self.hotkey.clone(),
+            hold_hotkey: self.hold_hotkey.clone(),
+            profile: self.profile_label(&self.active_profile),
+            theme: self.theme_label(self.theme),
+            language: self.language.native_label().to_string(),
+            simple: self.simple_mode,
+            running: self.enabled,
+            starting: self.starting || self.start_guard.is_some(),
+            session_clicks: self.session_clicks,
         }
     }
 
@@ -3835,6 +3859,10 @@ impl GuiApp {
         let mut plan_cancel = false;
         let mut toggle_why: Option<usize> = None;
         let mut picked: Option<String> = None;
+        let mut quick_help = false;
+        let mut quick_explain = false;
+        let mut quick_toggle = false;
+        let mut quick_undo = false;
         let close_label = self.t(Key::ChatClose);
         let memory = self.t(Key::ChatMemory);
         let training = self.t(Key::ChatTraining);
@@ -3846,6 +3874,15 @@ impl GuiApp {
         let why_label = self.t(Key::ChatWhy);
         let apply_label = self.t(Key::ChatApply);
         let title = self.t(Key::ChatTitle);
+        let quick_help_label = self.t(Key::ChatQuickHelp);
+        let quick_explain_label = self.t(Key::ChatQuickExplain);
+        let quick_undo_label = self.t(Key::ChatQuickUndo);
+        let quick_toggle_label = if self.clicking_active() {
+            self.t(Key::TrayStop)
+        } else {
+            self.t(Key::TrayStart)
+        };
+        let has_undo = !self.chat.undo.is_empty();
         // The dialog frame adds 24 px of margin on each side; keep the modal
         // inside the narrow Simple window as well as the Advanced one.
         let width = (ctx.content_rect().width() - 64.0).clamp(280.0, 392.0);
@@ -3979,6 +4016,40 @@ impl GuiApp {
                     }
                 });
 
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::text_button(ui, quick_help_label, theme::muted(), theme::accent())
+                    .clicked()
+                {
+                    quick_help = true;
+                }
+                if widgets::text_button(ui, quick_explain_label, theme::muted(), theme::accent())
+                    .clicked()
+                {
+                    quick_explain = true;
+                }
+                if widgets::text_button(
+                    ui,
+                    quick_toggle_label,
+                    theme::muted(),
+                    if self.clicking_active() {
+                        theme::danger()
+                    } else {
+                        theme::accent()
+                    },
+                )
+                .clicked()
+                {
+                    quick_toggle = true;
+                }
+                if has_undo
+                    && widgets::text_button(ui, quick_undo_label, theme::muted(), theme::accent())
+                        .clicked()
+                {
+                    quick_undo = true;
+                }
+            });
+
             if self.chat.confirm_start {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -4066,6 +4137,34 @@ impl GuiApp {
             if let Some(message) = self.chat.history.get_mut(index) {
                 message.show_details = !message.show_details;
             }
+        }
+        if quick_help {
+            self.chat
+                .history
+                .push(ChatMessage::assistant(chat::help(self.lang)));
+        }
+        if quick_explain {
+            let reply = self.answer_query(chat::QueryKind::Explain);
+            self.chat.history.push(ChatMessage::assistant(reply));
+        }
+        if quick_toggle {
+            if self.clicking_active() {
+                self.request_toggle(false);
+                self.chat
+                    .history
+                    .push(ChatMessage::assistant(chat::stopping(self.lang)));
+            } else {
+                self.chat.confirm_start = true;
+                self.chat
+                    .history
+                    .push(ChatMessage::assistant(chat::start(self.lang)));
+            }
+        }
+        if quick_undo {
+            self.chat.pending_plan = None;
+            self.chat.confirm_start = false;
+            let reply = self.undo_chat(ctx);
+            self.chat.history.push(ChatMessage::assistant(reply));
         }
         if plan_cancel {
             self.chat.pending_plan = None;

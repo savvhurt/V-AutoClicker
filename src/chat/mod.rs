@@ -14,8 +14,8 @@ mod reply;
 
 pub use intent::{Change, Intent, QueryKind, Slots, confirmation};
 pub use reply::{
-    answer_clicks, answer_profile, answer_settings, answer_speed, answer_status, profile_missing,
-    starting, stopping,
+    SettingsDetails, answer_clicks, answer_explain, answer_profile, answer_settings, answer_speed,
+    answer_status, profile_missing, start, starting, stopping,
 };
 
 use crate::i18n::Lang;
@@ -1271,17 +1271,53 @@ mod tests {
                 "{lang:?}"
             );
             assert!(!answer_profile(lang, "Gaming").is_empty(), "{lang:?}");
+            let details = SettingsDetails {
+                cps: 12.5,
+                hold_ms: 7.0,
+                jitter_pct: 10.0,
+                delay_ms: 250.0,
+                limit: 10,
+                multi_click: 2,
+                mode: crate::state::ClickMode::Cursor,
+                button: crate::state::Button::Left,
+                target: Some((100, 200)),
+                point_count: 3,
+                point_interval_ms: 100,
+                random_interval_ms: 500,
+                key: "space".to_string(),
+                hotkey: "f8".to_string(),
+                hold_hotkey: String::new(),
+                profile: "Default".to_string(),
+                theme: "Paper".to_string(),
+                language: "English".to_string(),
+                simple: false,
+                running: false,
+                starting: false,
+                session_clicks: 12,
+            };
+            let settings = answer_settings(lang, &details);
+            assert!(settings.contains("12.5"), "{lang:?}: {settings}");
+            assert!(!answer_explain(lang, &details).is_empty(), "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn explain_is_recognised_in_all_languages() {
+        let bot = trained();
+        let explains = [
+            (Lang::En, "explain my settings", QueryKind::Explain),
+            (Lang::Ru, "объясни мои настройки", QueryKind::Explain),
+            (Lang::De, "erkläre meine einstellungen", QueryKind::Explain),
+            (Lang::Fr, "explique mes paramètres", QueryKind::Explain),
+            (Lang::Es, "explica mis ajustes", QueryKind::Explain),
+            (Lang::Pt, "explique as configurações", QueryKind::Explain),
+        ];
+        for (lang, text, kind) in explains {
+            let response = bot.respond(text, lang);
             assert!(
-                !answer_settings(
-                    lang,
-                    12.5,
-                    7.0,
-                    10,
-                    crate::state::ClickMode::Cursor,
-                    crate::state::Button::Left
-                )
-                .is_empty(),
-                "{lang:?}"
+                matches!(response.action, Action::Answer(answer) if answer == kind),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
             );
         }
     }

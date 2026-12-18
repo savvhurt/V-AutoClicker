@@ -2027,6 +2027,23 @@ define_strings! {
         "\nCambios: {}",
         "\nAlterações: {}"
     ],
+    ChatQuickHelp: [
+        "What can you do",
+        "Что ты умеешь",
+        "Was kannst du",
+        "Que peux-tu faire",
+        "Qué puedes hacer",
+        "O que você pode fazer"
+    ],
+    ChatQuickExplain: [
+        "Explain settings",
+        "Объяснить настройки",
+        "Einstellungen erklären",
+        "Expliquer les réglages",
+        "Explicar ajustes",
+        "Explicar configurações"
+    ],
+    ChatQuickUndo: ["Undo", "Отменить", "Rückgängig", "Annuler la modification", "Deshacer", "Desfazer"],
 }
 
 #[cfg(test)]

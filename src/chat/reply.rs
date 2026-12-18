@@ -2,7 +2,7 @@
 //! is a fixed sentence in the interface language, with the parsed values
 //! substituted into it.
 
-use crate::i18n::Lang;
+use crate::i18n::{self, Key, Lang};
 use crate::state::{Button, ClickMode};
 
 use super::intent::{Change, Intent, button_label, language_label, mode_label, theme_label};
@@ -474,12 +474,12 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
 pub fn help(lang: Lang) -> String {
     pick(
         lang,
-        "I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode\n• start / stop\n• combine: speed 20 and theme ocean",
-        "Я могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим\n• старт / стоп\n• вместе: скорость 20 и тема океан",
-        "Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher Modus\n• Start / Stopp\n• kombinieren: geschwindigkeit 20 und thema ozean",
-        "Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple\n• démarrer / arrêter\n• combiner : vitesse 20 et thème océan",
-        "Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple\n• iniciar / detener\n• combinar: velocidad 20 y tema océano",
-        "Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• segurar 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples\n• iniciar / parar\n• combinar: velocidade 20 e tema oceano",
+        "I work fully offline. I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode\n• start / stop\n• combine: speed 20 and theme ocean\n\nI can also answer questions:\n• show my settings\n• explain my settings\n• diagnostics / what is wrong\n• what is the current speed\n• is it running / how many clicks\n\nUse undo to restore the previous settings or cancel to drop a pending question. The buttons below run common actions in one click.",
+        "Я работаю полностью офлайн. Могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим\n• старт / стоп\n• вместе: скорость 20 и тема океан\n\nЕщё я отвечаю на вопросы:\n• покажи мои настройки\n• объясни мои настройки\n• диагностика / что не работает\n• какая текущая скорость\n• работает ли кликание / сколько кликов\n\nКоманда «отмена» возвращает прошлые настройки, а «отмени» убирает незавершённый вопрос. Кнопки ниже запускают частые действия в один клик.",
+        "Ich arbeite vollständig offline. Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher Modus\n• Start / Stopp\n• kombinieren: geschwindigkeit 20 und thema ozean\n\nIch beantworte auch Fragen:\n• zeige meine Einstellungen\n• erkläre meine Einstellungen\n• Diagnose / was ist falsch\n• wie ist die aktuelle Geschwindigkeit\n• läuft das Klicken / wie viele Klicks\n\nMit „Undo“ stellst du die vorherigen Einstellungen wieder her, mit „Abbrechen“ verwirfst du eine offene Frage. Die Schaltflächen unten führen häufige Aktionen mit einem Klick aus.",
+        "Je fonctionne entièrement hors ligne. Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple\n• démarrer / arrêter\n• combiner : vitesse 20 et thème océan\n\nJe réponds aussi aux questions :\n• montre mes paramètres\n• explique mes paramètres\n• diagnostic / qu'est-ce qui ne va pas\n• quelle est la vitesse actuelle\n• est-ce que ça clique / combien de clics\n\n« Annuler » restaure les réglages précédents et « abandonner » écarte une question en attente. Les boutons ci-dessous lancent les actions courantes en un clic.",
+        "Funciono completamente sin conexión. Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple\n• iniciar / detener\n• combinar: velocidad 20 y tema océano\n\nTambién respondo preguntas:\n• muestra mis ajustes\n• explica mis ajustes\n• diagnóstico / qué está mal\n• cuál es la velocidad actual\n• está funcionando / cuántos clics\n\n«Deshacer» restaura los ajustes anteriores y «cancelar» descarta una pregunta pendiente. Los botones de abajo ejecutan acciones frecuentes con un clic.",
+        "Funciono totalmente offline. Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• duração 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples\n• iniciar / parar\n• combinar: velocidade 20 e tema oceano\n\nTambém respondo a perguntas:\n• mostre minhas configurações\n• explique minhas configurações\n• diagnóstico / o que está errado\n• qual é a velocidade atual\n• está a funcionar / quantos cliques\n\n«Desfazer» restaura as configurações anteriores e «cancelar» descarta uma pergunta pendente. Os botões abaixo executam ações comuns com um clique.",
     )
     .to_string()
 }
@@ -710,32 +710,64 @@ pub fn answer_profile(lang: Lang, name: &str) -> String {
     )
 }
 
-pub fn answer_settings(
-    lang: Lang,
-    cps: f64,
-    hold_ms: f64,
-    limit: u64,
-    mode: ClickMode,
-    button: Button,
-) -> String {
-    fill(
-        pick(
-            lang,
-            "Speed {} CPS, hold {} ms, limit {}, mode {}, button {}.",
-            "Скорость {} CPS, удержание {} мс, лимит {}, режим {}, кнопка {}.",
-            "Geschwindigkeit {} CPS, Haltezeit {} ms, Limit {}, Modus {}, Taste {}.",
-            "Vitesse {} CPS, maintien {} ms, limite {}, mode {}, bouton {}.",
-            "Velocidad {} CPS, mantenimiento {} ms, límite {}, modo {}, botón {}.",
-            "Velocidade {} CPS, duração {} ms, limite {}, modo {}, botão {}.",
+pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
+    let layout = if info.simple {
+        i18n::tr(lang, Key::ModeSimple)
+    } else {
+        i18n::tr(lang, Key::ModeAdvanced)
+    };
+    let parts = vec![
+        format!("{} {} CPS", i18n::tr(lang, Key::RowSpeed), number(info.cps)),
+        format!(
+            "{} {} ms",
+            i18n::tr(lang, Key::RowHold),
+            number(info.hold_ms)
         ),
-        &[
-            number(cps),
-            number(hold_ms),
-            limit_text(lang, limit),
-            mode_label(lang, mode).to_string(),
-            button_label(lang, button).to_string(),
-        ],
-    )
+        format!(
+            "{} {}%",
+            i18n::tr(lang, Key::RowJitter),
+            number(info.jitter_pct)
+        ),
+        format!(
+            "{} {} ms",
+            i18n::tr(lang, Key::RowDelay),
+            number(info.delay_ms)
+        ),
+        format!(
+            "{} {}",
+            i18n::tr(lang, Key::RowLimit),
+            limit_text(lang, info.limit)
+        ),
+        format!("{} {}", i18n::tr(lang, Key::RowMulti), info.multi_click),
+        format!(
+            "{} {}",
+            i18n::tr(lang, Key::TabMode),
+            mode_label(lang, info.mode)
+        ),
+        format!(
+            "{} {}",
+            i18n::tr(lang, Key::RowButton),
+            button_label(lang, info.button)
+        ),
+        format!("{} {}", i18n::tr(lang, Key::RowProfile), info.profile),
+        format!("{} {}", i18n::tr(lang, Key::RowTheme), info.theme),
+        format!("{} {}", i18n::tr(lang, Key::RowLanguage), info.language),
+        format!("{} {}", i18n::tr(lang, Key::TabHotkeys), info.hotkey),
+        format!(
+            "{} {}",
+            pick(
+                lang,
+                "layout",
+                "интерфейс",
+                "Oberfläche",
+                "interface",
+                "interfaz",
+                "interface"
+            ),
+            layout
+        ),
+    ];
+    parts.join(" · ")
 }
 
 fn limit_text(lang: Lang, limit: u64) -> String {
@@ -753,6 +785,375 @@ fn limit_text(lang: Lang, limit: u64) -> String {
     } else {
         number(limit as f64)
     }
+}
+
+pub struct SettingsDetails {
+    pub cps: f64,
+    pub hold_ms: f64,
+    pub jitter_pct: f64,
+    pub delay_ms: f64,
+    pub limit: u64,
+    pub multi_click: u8,
+    pub mode: ClickMode,
+    pub button: Button,
+    pub target: Option<(i32, i32)>,
+    pub point_count: usize,
+    pub point_interval_ms: u32,
+    pub random_interval_ms: u32,
+    pub key: String,
+    pub hotkey: String,
+    pub hold_hotkey: String,
+    pub profile: String,
+    pub theme: String,
+    pub language: String,
+    pub simple: bool,
+    pub running: bool,
+    pub starting: bool,
+    pub session_clicks: u64,
+}
+
+fn mode_explanation(lang: Lang, info: &SettingsDetails) -> String {
+    let button = button_label(lang, info.button);
+    match info.mode {
+        ClickMode::Cursor => fill(
+            pick(
+                lang,
+                "clicks at the cursor position with the {} button",
+                "кликает в позиции курсора кнопкой «{}»",
+                "klickt an der Cursorposition mit der Taste „{}“",
+                "clique à la position du curseur avec le bouton « {} »",
+                "hace clic en la posición del cursor con el botón «{}»",
+                "clica na posição do cursor com o botão «{}»",
+            ),
+            &[button.to_string()],
+        ),
+        ClickMode::Point => match info.target {
+            Some((x, y)) => fill(
+                pick(
+                    lang,
+                    "clicks at point {}, {} with the {} button",
+                    "кликает в точке {}, {} кнопкой «{}»",
+                    "klickt am Punkt {}, {} mit der Taste „{}“",
+                    "clique au point {}, {} avec le bouton « {} »",
+                    "hace clic en el punto {}, {} con el botón «{}»",
+                    "clica no ponto {}, {} com o botão «{}»",
+                ),
+                &[x.to_string(), y.to_string(), button.to_string()],
+            ),
+            None => pick(
+                lang,
+                "clicks at a fixed target point",
+                "кликает в заданной точке",
+                "klickt an einem festen Zielpunkt",
+                "clique à un point cible fixe",
+                "hace clic en un punto fijo",
+                "clica num ponto fixo",
+            )
+            .to_string(),
+        },
+        ClickMode::Sequence => fill(
+            pick(
+                lang,
+                "cycles through {} points every {} ms with the {} button",
+                "обходит {} точек с шагом {} мс кнопкой «{}»",
+                "durchläuft {} Punkte alle {} ms mit der Taste „{}“",
+                "parcourt {} points toutes les {} ms avec le bouton « {} »",
+                "recorre {} puntos cada {} ms con el botón «{}»",
+                "percorre {} pontos a cada {} ms com o botão «{}»",
+            ),
+            &[
+                info.point_count.to_string(),
+                info.point_interval_ms.to_string(),
+                button.to_string(),
+            ],
+        ),
+        ClickMode::Random => fill(
+            pick(
+                lang,
+                "clicks at random points in the area every {} ms with the {} button",
+                "кликает в случайных точках области каждые {} мс кнопкой «{}»",
+                "klickt alle {} ms an zufälligen Punkten im Bereich mit der Taste „{}“",
+                "clique à des points aléatoires de la zone toutes les {} ms avec le bouton « {} »",
+                "hace clic en puntos aleatorios del área cada {} ms con el botón «{}»",
+                "clica em pontos aleatórios da área a cada {} ms com o botão «{}»",
+            ),
+            &[info.random_interval_ms.to_string(), button.to_string()],
+        ),
+        ClickMode::Hold => fill(
+            pick(
+                lang,
+                "holds the {} button down until stopped",
+                "удерживает кнопку «{}» до остановки",
+                "hält die Taste „{}“ bis zum Stopp gedrückt",
+                "maintient le bouton « {} » enfoncé jusqu'à l'arrêt",
+                "mantiene pulsado el botón «{}» hasta detenerlo",
+                "mantém o botão «{}» pressionado até parar",
+            ),
+            &[button.to_string()],
+        ),
+        ClickMode::Keys => fill(
+            pick(
+                lang,
+                "repeats the key {}",
+                "повторяет клавишу {}",
+                "wiederholt die Taste {}",
+                "répète la touche {}",
+                "repite la tecla {}",
+                "repete a tecla {}",
+            ),
+            std::slice::from_ref(&info.key),
+        ),
+    }
+}
+
+/// Explains the current setup in plain language without changing anything.
+pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
+    let status = if info.starting {
+        pick(
+            lang,
+            "starting",
+            "запускается",
+            "startet",
+            "démarre",
+            "iniciando",
+            "iniciando",
+        )
+    } else if info.running {
+        pick(
+            lang,
+            "clicking",
+            "кликает",
+            "klickt",
+            "clique",
+            "haciendo clic",
+            "a clicar",
+        )
+    } else {
+        pick(
+            lang,
+            "stopped",
+            "остановлено",
+            "gestoppt",
+            "arrêté",
+            "detenido",
+            "parado",
+        )
+    };
+    let header = fill(
+        pick(
+            lang,
+            "Current setup ({}): profile “{}”, theme “{}”.",
+            "Текущие настройки ({}): профиль «{}», тема «{}».",
+            "Aktuelle Einstellungen ({}): Profil „{}“, Design „{}“.",
+            "Réglages actuels ({}) : profil « {} », thème « {} ».",
+            "Ajustes actuales ({}): perfil «{}», tema «{}».",
+            "Configurações atuais ({}): perfil “{}”, tema “{}”.",
+        ),
+        &[status.to_string(), info.profile.clone(), info.theme.clone()],
+    );
+    let limit_value = limit_text(lang, info.limit);
+    let mode = mode_label(lang, info.mode);
+    let mode_line = fill(
+        pick(
+            lang,
+            "• {}: {} — {}",
+            "• {}: {} — {}",
+            "• {}: {} — {}",
+            "• {} : {} — {}",
+            "• {}: {} — {}",
+            "• {}: {} — {}",
+        ),
+        &[
+            i18n::tr(lang, Key::TabMode).to_string(),
+            mode.to_string(),
+            mode_explanation(lang, info),
+        ],
+    );
+    let hotkey_line = if info.hold_hotkey.trim().is_empty() {
+        fill(
+            pick(
+                lang,
+                "• {}: {} (hold key: none)",
+                "• {}: {} (клавиша удержания: нет)",
+                "• {}: {} (Halte-Taste: keine)",
+                "• {} : {} (touche de maintien : aucune)",
+                "• {}: {} (tecla de mantener: ninguna)",
+                "• {}: {} (tecla de segurar: nenhuma)",
+            ),
+            &[
+                i18n::tr(lang, Key::TabHotkeys).to_string(),
+                info.hotkey.clone(),
+            ],
+        )
+    } else {
+        fill(
+            pick(
+                lang,
+                "• {}: {} · hold: {}",
+                "• {}: {} · удержание: {}",
+                "• {}: {} · Halten: {}",
+                "• {} : {} · maintien : {}",
+                "• {}: {} · mantener: {}",
+                "• {}: {} · segurar: {}",
+            ),
+            &[
+                i18n::tr(lang, Key::TabHotkeys).to_string(),
+                info.hotkey.clone(),
+                info.hold_hotkey.clone(),
+            ],
+        )
+    };
+    let layout = if info.simple {
+        i18n::tr(lang, Key::ModeSimple)
+    } else {
+        i18n::tr(lang, Key::ModeAdvanced)
+    };
+    let mut footer = fill(
+        pick(
+            lang,
+            "• {}: {} · {}: {}",
+            "• {}: {} · {}: {}",
+            "• {}: {} · {}: {}",
+            "• {} : {} · {} : {}",
+            "• {}: {} · {}: {}",
+            "• {}: {} · {}: {}",
+        ),
+        &[
+            i18n::tr(lang, Key::RowLanguage).to_string(),
+            info.language.clone(),
+            pick(
+                lang,
+                "layout",
+                "интерфейс",
+                "Oberfläche",
+                "interface",
+                "interfaz",
+                "interface",
+            )
+            .to_string(),
+            layout.to_string(),
+        ],
+    );
+    footer.push_str(&format!(
+        " · {}: {}",
+        i18n::tr(lang, Key::MetricSession),
+        number(info.session_clicks as f64)
+    ));
+    let lines = [
+        header,
+        format!(
+            "• {}: {} CPS — {}",
+            i18n::tr(lang, Key::RowSpeed),
+            number(info.cps),
+            pick(
+                lang,
+                "clicks per second; higher is faster",
+                "кликов в секунду; чем больше, тем быстрее",
+                "Klicks pro Sekunde; höher ist schneller",
+                "clics par seconde ; plus haut est plus rapide",
+                "clics por segundo; más alto es más rápido",
+                "cliques por segundo; quanto maior, mais rápido",
+            )
+        ),
+        format!(
+            "• {}: {} ms — {}",
+            i18n::tr(lang, Key::RowHold),
+            number(info.hold_ms),
+            pick(
+                lang,
+                "how long the button stays pressed",
+                "сколько кнопка остаётся нажатой",
+                "wie lange die Taste gedrückt bleibt",
+                "durée pendant laquelle le bouton reste enfoncé",
+                "cuánto tiempo permanece pulsado el botón",
+                "quanto tempo o botão fica pressionado",
+            )
+        ),
+        format!(
+            "• {}: {}% — {}",
+            i18n::tr(lang, Key::RowJitter),
+            number(info.jitter_pct),
+            pick(
+                lang,
+                "random variation of each interval",
+                "случайный разброс каждого интервала",
+                "zufällige Streuung jedes Intervalls",
+                "variation aléatoire de chaque intervalle",
+                "variación aleatoria de cada intervalo",
+                "variação aleatória de cada intervalo",
+            )
+        ),
+        format!(
+            "• {}: {} ms — {}",
+            i18n::tr(lang, Key::RowDelay),
+            number(info.delay_ms),
+            pick(
+                lang,
+                "wait before the first click",
+                "пауза перед первым кликом",
+                "Wartezeit vor dem ersten Klick",
+                "attente avant le premier clic",
+                "espera antes del primer clic",
+                "espera antes do primeiro clique",
+            )
+        ),
+        format!(
+            "• {}: {} — {}",
+            i18n::tr(lang, Key::RowLimit),
+            limit_value,
+            pick(
+                lang,
+                "session click limit",
+                "лимит кликов за сессию",
+                "Klicklimit pro Sitzung",
+                "limite de clics par session",
+                "límite de clics por sesión",
+                "limite de cliques por sessão",
+            )
+        ),
+        format!(
+            "• {}: {} — {}",
+            i18n::tr(lang, Key::RowMulti),
+            info.multi_click,
+            pick(
+                lang,
+                "clicks per pulse",
+                "кликов за импульс",
+                "Klicks pro Impuls",
+                "clics par impulsion",
+                "clics por pulso",
+                "cliques por pulso",
+            )
+        ),
+        format!(
+            "• {}: {} — {}",
+            i18n::tr(lang, Key::RowButton),
+            button_label(lang, info.button),
+            pick(
+                lang,
+                "mouse button used for clicking",
+                "кнопка мыши для кликов",
+                "Maustaste für das Klicken",
+                "bouton de souris utilisé",
+                "botón del ratón usado",
+                "botão do rato usado",
+            )
+        ),
+        mode_line,
+        hotkey_line,
+        footer,
+        pick(
+            lang,
+            "Ask “diagnostics” if clicking does not start.",
+            "Спросите «диагностика», если клики не запускаются.",
+            "Frage „Diagnose“, wenn das Klicken nicht startet.",
+            "Demandez « diagnostic » si les clics ne démarrent pas.",
+            "Pregunta «diagnóstico» si los clics no empiezan.",
+            "Pergunte “diagnóstico” se os cliques não iniciarem.",
+        )
+        .to_string(),
+    ];
+    lines.join("\n")
 }
 
 pub fn mixed_start(lang: Lang) -> String {
