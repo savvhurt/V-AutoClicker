@@ -1,0 +1,28 @@
+# Template file for 'v-autoclicker'
+pkgname=v-autoclicker
+version=0.15.1
+revision=1
+build_style=cargo
+configure_args="--features gui"
+hostmakedepends="pkg-config"
+short_desc="Fast, minimal, lightweight autoclicker for Windows and Linux"
+maintainer="savvhurt <savvhurt@users.noreply.github.com>"
+license="MIT"
+homepage="https://github.com/savvhurt/V-AutoClicker"
+distfiles="https://github.com/savvhurt/V-AutoClicker/archive/refs/tags/v${version}.tar.gz"
+checksum=30f3a4a94688f74fbf1ee08155ee3dbeeb87f0724dc2561e51ad73f5d68b82e3
+wrksrc="V-AutoClicker-${version}"
+
+export V_AUTOCLICKER_DISTRO=1
+
+post_install() {
+	vinstall packaging/aur/v-autoclicker-git/v-autoclicker.desktop 644 usr/share/applications
+	vinstall assets/icon/v-autoclicker.svg 644 usr/share/icons/hicolor/scalable/apps
+	vinstall packaging/aur/v-autoclicker-git/99-v-autoclicker-uinput.rules 644 usr/lib/udev/rules.d
+	vinstall packaging/aur/v-autoclicker-git/v-autoclicker-uinput.conf 644 usr/lib/modules-load.d
+	vlicense LICENSE
+	vlicense assets/fonts/LICENSE.txt FONT-LICENSE.txt
+	vdoc README.md
+	vdoc README_RU.md
+	vdoc INSTALLATION.md
+}
