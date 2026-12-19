@@ -12,11 +12,12 @@ use egui::{self, Align, Color32, Frame, Layout, Margin, RichText, Sense, Ui, Vec
 use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
 use super::config::{
-    self, BackgroundFit, CustomTheme, Theme, ThemeBackground, ThemeChoice, format_hex_color,
+    self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_CUSTOM_THEMES,
+    MAX_THEME_NAME_CHARS, Theme, ThemeBackground, ThemeChoice, format_hex_color,
 };
 use super::profiles::{self, ActiveProfile, Preset, Profile};
 use super::worker::{Command, Event, Worker};
-use super::{diagnostics, theme, widgets};
+use super::{diagnostics, theme, theme_io, widgets};
 
 use crate::chat::{
     self, Action as ChatAction, Change as ChatChange, ChatBot, Intent as ChatIntent,
@@ -144,6 +145,11 @@ enum ProfileDialog {
     SaveAs { name: String },
     Export { path: String },
     Import { path: String },
+}
+
+enum ThemeDialog {
+    Import { path: String },
+    Export { id: u32, path: String },
 }
 
 struct ChatMessage {
@@ -489,6 +495,63 @@ impl ThemeEditor {
             dim: self.dim,
         }
     }
+
+    fn default_color() -> Color32 {
+        let [r, g, b] = DEFAULT_THEME_BACKGROUND_COLOR;
+        Color32::from_rgb(r, g, b)
+    }
+
+    fn default_accent(&self) -> Color32 {
+        theme::preview(self.base).accent
+    }
+
+    fn can_reset_accent(&self) -> bool {
+        self.accent != self.default_accent()
+    }
+
+    fn can_reset_glass(&self) -> bool {
+        self.glass
+    }
+
+    fn can_reset_background(&self) -> bool {
+        self.background != ThemeBgKind::None
+    }
+
+    fn can_reset_color(&self) -> bool {
+        self.color != Self::default_color()
+    }
+
+    fn can_reset_fit(&self) -> bool {
+        self.fit != BackgroundFit::Cover
+    }
+
+    fn can_reset_dim(&self) -> bool {
+        self.dim != 0
+    }
+
+    fn reset_accent(&mut self) {
+        self.accent = self.default_accent();
+    }
+
+    fn reset_glass(&mut self) {
+        self.glass = false;
+    }
+
+    fn reset_background(&mut self) {
+        self.background = ThemeBgKind::None;
+    }
+
+    fn reset_color(&mut self) {
+        self.color = Self::default_color();
+    }
+
+    fn reset_fit(&mut self) {
+        self.fit = BackgroundFit::Cover;
+    }
+
+    fn reset_dim(&mut self) {
+        self.dim = 0;
+    }
 }
 
 struct FilePicker {
@@ -527,6 +590,7 @@ pub struct GuiApp {
     theme_gallery: bool,
     theme_editor: Option<ThemeEditor>,
     theme_delete: Option<(u32, String)>,
+    theme_dialog: Option<ThemeDialog>,
     file_picker: Option<FilePicker>,
     theme_thumbs: HashMap<u32, theme::Thumbnail>,
     theme_thumb_failures: HashSet<u32>,
@@ -645,6 +709,7 @@ impl GuiApp {
             theme_gallery: false,
             theme_editor: None,
             theme_delete: None,
+            theme_dialog: None,
             file_picker: None,
             theme_thumbs: HashMap::new(),
             theme_thumb_failures: HashSet::new(),
@@ -5054,17 +5119,30 @@ impl GuiApp {
     }
 
     fn unique_theme_name(&self, base: &str) -> String {
-        let mut name = base.to_string();
-        let mut suffix = 2;
-        while self
-            .custom_themes
-            .iter()
-            .any(|theme| theme.name.eq_ignore_ascii_case(&name))
-        {
-            name = format!("{base} {suffix}");
-            suffix += 1;
+        let base: String = base.trim().chars().take(MAX_THEME_NAME_CHARS).collect();
+        let base = if base.trim().is_empty() {
+            "Theme".to_string()
+        } else {
+            base.trim().to_string()
+        };
+        let taken = |name: &str| {
+            self.custom_themes
+                .iter()
+                .any(|theme| theme.name.eq_ignore_ascii_case(name))
+        };
+        if !taken(&base) {
+            return base;
         }
-        name
+        for suffix in 2..=9999 {
+            let suffix = format!(" {suffix}");
+            let room = MAX_THEME_NAME_CHARS.saturating_sub(suffix.chars().count());
+            let prefix: String = base.chars().take(room).collect();
+            let candidate = format!("{}{suffix}", prefix.trim_end());
+            if !taken(&candidate) {
+                return candidate;
+            }
+        }
+        base.chars().take(MAX_THEME_NAME_CHARS).collect()
     }
 
     fn default_editor_base(&self) -> Theme {
@@ -5089,6 +5167,7 @@ impl GuiApp {
         let mut close = false;
         let mut create = false;
         let mut random = false;
+        let mut import = false;
         let mut edit: Option<u32> = None;
         let mut duplicate: Option<u32> = None;
         let mut delete: Option<(u32, String)> = None;
@@ -5270,6 +5349,11 @@ impl GuiApp {
                 {
                     random = true;
                 }
+                if widgets::text_button(ui, self.t(Key::ThemeImport), theme::muted(), theme::text())
+                    .clicked()
+                {
+                    import = true;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
                         .clicked()
@@ -5307,6 +5391,16 @@ impl GuiApp {
             }
             close = true;
         }
+        if import {
+            if self.custom_themes.len() >= MAX_CUSTOM_THEMES {
+                self.notice = Some(self.t(Key::ThemeLimitReached).to_string());
+            } else {
+                self.theme_dialog = Some(ThemeDialog::Import {
+                    path: String::new(),
+                });
+            }
+            return;
+        }
         if create {
             let id = self.next_theme_id();
             let base = self.default_editor_base();
@@ -5326,7 +5420,7 @@ impl GuiApp {
                 let mut copy = source.clone();
                 copy.id = self.next_theme_id();
                 copy.name = self.unique_theme_name(&format!("{} copy", source.name));
-                if copy.name.chars().count() > 40 {
+                if copy.name.chars().count() > MAX_THEME_NAME_CHARS {
                     copy.name = self.unique_theme_name(&source.name);
                 }
                 let copy_id = copy.id;
@@ -5365,14 +5459,16 @@ impl GuiApp {
         let mut save = false;
         let mut close = false;
         let mut pick = false;
-        let title = if editor
+        let mut export = false;
+        let existing = editor
             .id
-            .is_some_and(|id| self.custom_themes.iter().any(|theme| theme.id == id))
-        {
+            .is_some_and(|id| self.custom_themes.iter().any(|theme| theme.id == id));
+        let title = if existing {
             Key::ThemeEditTitle
         } else {
             Key::ThemeNewTitle
         };
+        let reset_hint = self.t(Key::ThemeResetField);
 
         let modal = show_modal(ctx, egui::Id::new("theme_editor"), |ui| {
             ui.set_width(modal_width(ui.ctx(), 480.0));
@@ -5433,6 +5529,9 @@ impl GuiApp {
                                 .color(theme::muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if reset_field_button(ui, editor.can_reset_accent(), reset_hint) {
+                                editor.reset_accent();
+                            }
                             let hex = format_hex_color([
                                 editor.accent.r(),
                                 editor.accent.g(),
@@ -5466,7 +5565,12 @@ impl GuiApp {
                     );
                     ui.add_space(8.0);
 
-                    widgets::checkbox(ui, &mut editor.glass, self.t(Key::ThemeGlassLabel));
+                    ui.horizontal(|ui| {
+                        widgets::checkbox(ui, &mut editor.glass, self.t(Key::ThemeGlassLabel));
+                        if reset_field_button(ui, editor.can_reset_glass(), reset_hint) {
+                            editor.reset_glass();
+                        }
+                    });
                     ui.add(
                         egui::Label::new(
                             RichText::new(self.t(Key::ThemeGlassHint))
@@ -5477,16 +5581,30 @@ impl GuiApp {
                     );
                     ui.add_space(10.0);
 
-                    let _ = widgets::choice_grid(
-                        ui,
-                        "theme_background",
-                        &mut editor.background,
-                        &[
-                            (ThemeBgKind::None, self.t(Key::ThemeBgNone).to_string()),
-                            (ThemeBgKind::Color, self.t(Key::ThemeBgColor).to_string()),
-                            (ThemeBgKind::Image, self.t(Key::ThemeBgImage).to_string()),
-                        ],
-                    );
+                    ui.horizontal(|ui| {
+                        let button_span = widgets::ICON_BUTTON_SIZE + 6.0;
+                        let grid_width = (ui.available_width() - button_span).max(80.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(grid_width, 34.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(grid_width);
+                                let _ = widgets::choice_grid(
+                                    ui,
+                                    "theme_background",
+                                    &mut editor.background,
+                                    &[
+                                        (ThemeBgKind::None, self.t(Key::ThemeBgNone).to_string()),
+                                        (ThemeBgKind::Color, self.t(Key::ThemeBgColor).to_string()),
+                                        (ThemeBgKind::Image, self.t(Key::ThemeBgImage).to_string()),
+                                    ],
+                                );
+                            },
+                        );
+                        if reset_field_button(ui, editor.can_reset_background(), reset_hint) {
+                            editor.reset_background();
+                        }
+                    });
                     ui.add_space(6.0);
 
                     match editor.background {
@@ -5499,6 +5617,10 @@ impl GuiApp {
                                         .color(theme::muted()),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if reset_field_button(ui, editor.can_reset_color(), reset_hint)
+                                    {
+                                        editor.reset_color();
+                                    }
                                     ui.color_edit_button_srgba(&mut editor.color);
                                 });
                             });
@@ -5564,34 +5686,64 @@ impl GuiApp {
                             }
                             ui.add_space(6.0);
                             let mut fit = editor.fit;
-                            let _ = widgets::choice_grid(
-                                ui,
-                                "theme_fit",
-                                &mut fit,
-                                &[
-                                    (BackgroundFit::Cover, self.t(Key::ThemeFitCover).to_string()),
-                                    (
-                                        BackgroundFit::Contain,
-                                        self.t(Key::ThemeFitContain).to_string(),
-                                    ),
-                                    (
-                                        BackgroundFit::Center,
-                                        self.t(Key::ThemeFitCenter).to_string(),
-                                    ),
-                                ],
-                            );
+                            ui.horizontal(|ui| {
+                                let button_span = widgets::ICON_BUTTON_SIZE + 6.0;
+                                let grid_width = (ui.available_width() - button_span).max(80.0);
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(grid_width, 34.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_width(grid_width);
+                                        let _ = widgets::choice_grid(
+                                            ui,
+                                            "theme_fit",
+                                            &mut fit,
+                                            &[
+                                                (
+                                                    BackgroundFit::Cover,
+                                                    self.t(Key::ThemeFitCover).to_string(),
+                                                ),
+                                                (
+                                                    BackgroundFit::Contain,
+                                                    self.t(Key::ThemeFitContain).to_string(),
+                                                ),
+                                                (
+                                                    BackgroundFit::Center,
+                                                    self.t(Key::ThemeFitCenter).to_string(),
+                                                ),
+                                            ],
+                                        );
+                                    },
+                                );
+                                if reset_field_button(ui, editor.can_reset_fit(), reset_hint) {
+                                    editor.reset_fit();
+                                    fit = editor.fit;
+                                }
+                            });
                             editor.fit = fit;
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(self.t(Key::ThemeDimLabel))
-                                        .font(theme::sans(11.0))
-                                        .color(theme::muted()),
+                                let button_span = widgets::ICON_BUTTON_SIZE + 6.0;
+                                let width = (ui.available_width() - button_span).max(80.0);
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(width, ROW_HEIGHT),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.set_width(width);
+                                        ui.label(
+                                            RichText::new(self.t(Key::ThemeDimLabel))
+                                                .font(theme::sans(11.0))
+                                                .color(theme::muted()),
+                                        );
+                                        let mut dim = editor.dim as f64;
+                                        ui.add_space(8.0);
+                                        if percent_slider(ui, &mut dim, 0.0..=80.0, 1.0) {
+                                            editor.dim = dim.round() as u8;
+                                        }
+                                    },
                                 );
-                                let mut dim = editor.dim as f64;
-                                ui.add_space(8.0);
-                                if percent_slider(ui, &mut dim, 0.0..=80.0, 1.0) {
-                                    editor.dim = dim.round() as u8;
+                                if reset_field_button(ui, editor.can_reset_dim(), reset_hint) {
+                                    editor.reset_dim();
                                 }
                             });
                             ui.add(
@@ -5619,6 +5771,17 @@ impl GuiApp {
                 });
             ui.add_space(16.0);
             ui.horizontal(|ui| {
+                if existing
+                    && widgets::text_button(
+                        ui,
+                        self.t(Key::ThemeExport),
+                        theme::muted(),
+                        theme::text(),
+                    )
+                    .clicked()
+                {
+                    export = true;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::solid_button(
                         ui,
@@ -5641,6 +5804,14 @@ impl GuiApp {
 
         if modal.should_close() {
             close = true;
+        }
+
+        if export {
+            self.theme_editor = Some(editor);
+            if let Some(id) = self.theme_editor.as_ref().and_then(|editor| editor.id) {
+                self.open_theme_export(id);
+            }
+            return;
         }
 
         if pick {
@@ -5675,7 +5846,7 @@ impl GuiApp {
         let required = self.t(Key::ThemeNameRequired).to_string();
         let taken = self.t(Key::ThemeNameTaken).to_string();
         let editor_id = editor.id;
-        if name.is_empty() || name.chars().count() > 40 {
+        if name.is_empty() || name.chars().count() > MAX_THEME_NAME_CHARS {
             if let Some(editor) = self.theme_editor.as_mut() {
                 editor.error = Some(required);
             }
@@ -5741,6 +5912,187 @@ impl GuiApp {
         self.save_config();
         let name = theme.name.clone();
         self.notice = Some(self.fill(Key::ThemeSaved, &[name]));
+    }
+
+    fn open_theme_export(&mut self, id: u32) {
+        let Some(theme) = self.custom_themes.iter().find(|theme| theme.id == id) else {
+            return;
+        };
+        let path = theme_io::default_export_path(&theme.name);
+        self.theme_dialog = Some(ThemeDialog::Export {
+            id,
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+
+    fn commit_theme_export(&mut self, id: u32, path: &str) -> bool {
+        let Some(theme) = self
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .cloned()
+        else {
+            self.notice = Some(self.t(Key::ThemeMissing).to_string());
+            return false;
+        };
+        let result = theme_io::resolve_text_path(path, &theme.name)
+            .and_then(|path| theme_io::export_file(&path, &theme));
+        match result {
+            Ok(path) => {
+                self.notice =
+                    Some(self.fill(Key::ThemeExported, &[path.to_string_lossy().into_owned()]));
+                true
+            }
+            Err(error) => {
+                self.notice = Some(self.fill(Key::ThemeExportFailed, &[format!("{error:#}")]));
+                false
+            }
+        }
+    }
+
+    fn commit_theme_import(&mut self, path: &str) -> bool {
+        if self.custom_themes.len() >= MAX_CUSTOM_THEMES {
+            self.notice = Some(self.t(Key::ThemeLimitReached).to_string());
+            return false;
+        }
+        let id = self.next_theme_id();
+        let result =
+            theme_io::resolve_import_path(path).and_then(|path| theme_io::import_file(&path, id));
+        match result {
+            Ok(mut theme) => {
+                theme.name = self.unique_theme_name(&theme.name);
+                let name = theme.name.clone();
+                self.custom_themes.push(theme);
+                self.save_config();
+                self.notice = Some(self.fill(Key::ThemeImported, &[name]));
+                true
+            }
+            Err(error) => {
+                self.notice = Some(self.fill(Key::ThemeImportFailed, &[format!("{error:#}")]));
+                false
+            }
+        }
+    }
+
+    fn draw_theme_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.theme_dialog.take() else {
+            return;
+        };
+
+        let (id, title, question, text, action, hint) = match &dialog {
+            ThemeDialog::Import { .. } => (
+                "theme_import",
+                Key::ThemeImportTitle,
+                Key::ThemeImportQuestion,
+                Key::ThemeImportText,
+                Key::ProfileDialogOpen,
+                self.t(Key::ThemePathHint),
+            ),
+            ThemeDialog::Export { .. } => (
+                "theme_export",
+                Key::ThemeExportTitle,
+                Key::ThemeExportQuestion,
+                Key::ThemeExportText,
+                Key::ProfileDialogSave,
+                self.t(Key::ThemePathHint),
+            ),
+        };
+
+        let overwrite = match &dialog {
+            ThemeDialog::Export { id, path } => self
+                .custom_themes
+                .iter()
+                .find(|theme| theme.id == *id)
+                .is_some_and(|theme| {
+                    theme_io::resolve_text_path(path, &theme.name)
+                        .is_ok_and(|path| theme_io::would_overwrite(&path, theme))
+                }),
+            ThemeDialog::Import { .. } => false,
+        };
+
+        let mut confirmed = false;
+        let mut closed = false;
+        let modal = show_modal(ctx, egui::Id::new(id), |ui| {
+            ui.set_width(380.0);
+            modal_eyebrow(ui, self.t(title));
+            ui.add_space(6.0);
+            modal_heading(ui, self.t(question), 20.0);
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(text))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(self.t(Key::ProfilePathLabel))
+                    .font(theme::mono_medium(8.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+
+            let response = match &mut dialog {
+                ThemeDialog::Import { path } | ThemeDialog::Export { path, .. } => {
+                    widgets::text_field(ui, path, hint)
+                }
+            };
+
+            if overwrite {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::ProfileOverwriteWarning))
+                            .font(theme::sans(10.0))
+                            .color(theme::warning()),
+                    )
+                    .wrap(),
+                );
+            }
+
+            if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                confirmed = true;
+            }
+
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::solid_button(
+                        ui,
+                        self.t(action),
+                        theme::accent(),
+                        theme::on_accent(),
+                    )
+                    .clicked()
+                    {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        closed = true;
+                    }
+                });
+            });
+        });
+
+        if modal.should_close() {
+            closed = true;
+        }
+
+        let mut keep = !confirmed && !closed;
+        if confirmed {
+            keep = match &dialog {
+                ThemeDialog::Import { path } => !self.commit_theme_import(path),
+                ThemeDialog::Export { id, path } => !self.commit_theme_export(*id, path),
+            };
+        }
+
+        if keep {
+            self.theme_dialog = Some(dialog);
+        }
     }
 
     fn draw_theme_delete(&mut self, ctx: &egui::Context) {
@@ -6463,6 +6815,7 @@ impl egui_software_backend::App for GuiApp {
         self.draw_theme_gallery(ui.ctx());
         self.draw_theme_editor(ui.ctx());
         self.draw_theme_delete(ui.ctx());
+        self.draw_theme_dialog(ui.ctx());
         self.draw_file_picker(ui.ctx());
         self.draw_chat(ui.ctx());
 
@@ -6576,16 +6929,24 @@ fn always_on_top_supported() -> bool {
 /// Only files inside the app's `backgrounds` folder are removed, so an image
 /// that a hand-edited config points at elsewhere is never touched.
 fn remove_unused_background(themes: &[CustomTheme], path: &Path) {
+    if let Ok(directory) = config::backgrounds_dir() {
+        remove_unused_background_in(themes, path, &directory);
+    }
+}
+
+/// Testable body of [`remove_unused_background`] with an explicit directory.
+fn remove_unused_background_in(themes: &[CustomTheme], path: &Path, directory: &Path) {
     let shared = themes
         .iter()
         .any(|theme| matches!(&theme.background, ThemeBackground::Image(other) if other == path));
     if shared {
         return;
     }
-    if let Ok(directory) = config::backgrounds_dir() {
-        if path.starts_with(&directory) {
-            let _ = fs::remove_file(path);
-        }
+    let (Ok(path), Ok(directory)) = (path.canonicalize(), directory.canonicalize()) else {
+        return;
+    };
+    if path.starts_with(&directory) && path.is_file() {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -6990,6 +7351,16 @@ fn parse_point(text: &str) -> Option<Point> {
 
 fn format_point(point: Point) -> String {
     format!("{}, {}", point.x, point.y)
+}
+
+/// Small reset button used by the theme editor. It stays visible but disabled
+/// when the field already matches its default value.
+fn reset_field_button(ui: &mut Ui, enabled: bool, tooltip: &str) -> bool {
+    ui.add_enabled_ui(enabled, |ui| {
+        widgets::icon_button(ui, widgets::Icon::Reset, tooltip, false)
+    })
+    .inner
+    .clicked()
 }
 
 /// Shortens a label to a character budget so custom theme names cannot push
@@ -7650,5 +8021,96 @@ mod tests {
         assert_eq!(elide("Night", 8), "Night");
         assert_eq!(elide("Long theme name", 6), "Long …");
         assert_eq!(elide("", 4), "");
+    }
+
+    #[test]
+    fn theme_editor_resets_each_field_to_its_default() {
+        let mut editor = ThemeEditor::new(Some(1), None, Theme::Ocean);
+        assert_eq!(editor.accent, theme::preview(Theme::Ocean).accent);
+        assert!(!editor.can_reset_accent());
+        assert!(!editor.can_reset_glass());
+        assert!(!editor.can_reset_background());
+        assert!(!editor.can_reset_color());
+        assert!(!editor.can_reset_fit());
+        assert!(!editor.can_reset_dim());
+
+        editor.accent = Color32::from_rgb(1, 2, 3);
+        editor.glass = true;
+        editor.background = ThemeBgKind::Color;
+        editor.color = Color32::from_rgb(9, 8, 7);
+        editor.fit = BackgroundFit::Contain;
+        editor.dim = 35;
+        assert!(editor.can_reset_accent());
+        assert!(editor.can_reset_glass());
+        assert!(editor.can_reset_background());
+        assert!(editor.can_reset_color());
+        assert!(editor.can_reset_fit());
+        assert!(editor.can_reset_dim());
+
+        editor.reset_dim();
+        editor.reset_fit();
+        editor.reset_color();
+        editor.reset_background();
+        editor.reset_glass();
+        editor.reset_accent();
+        assert_eq!(editor.accent, theme::preview(Theme::Ocean).accent);
+        assert!(!editor.glass);
+        assert_eq!(editor.background, ThemeBgKind::None);
+        assert_eq!(editor.color, ThemeEditor::default_color());
+        assert_eq!(editor.fit, BackgroundFit::Cover);
+        assert_eq!(editor.dim, 0);
+    }
+
+    #[test]
+    fn theme_editor_reset_restores_base_accent_after_base_change() {
+        let mut editor = ThemeEditor::new(Some(1), None, Theme::Paper);
+        editor.base = Theme::Forest;
+        editor.accent = Color32::from_rgb(1, 2, 3);
+        editor.reset_accent();
+        assert_eq!(editor.accent, theme::preview(Theme::Forest).accent);
+        assert!(!editor.can_reset_accent());
+    }
+
+    #[test]
+    fn shared_background_survives_while_another_theme_uses_it() {
+        let directory =
+            std::env::temp_dir().join(format!("v-autoclicker-shared-bg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let image = directory.join("theme-1.png");
+        fs::write(&image, b"image").unwrap();
+
+        let make = |id: u32, path: &Path| CustomTheme {
+            id,
+            name: format!("Theme {id}"),
+            base: Theme::Paper,
+            accent: [1, 2, 3],
+            glass: false,
+            background: ThemeBackground::Image(path.to_path_buf()),
+            fit: BackgroundFit::Cover,
+            dim: 0,
+        };
+        let copy = make(2, &image);
+        let copy_kept = vec![copy.clone()];
+        // Deleting the original leaves the copy pointing at the same file.
+        remove_unused_background_in(&copy_kept, &image, &directory);
+        assert!(image.is_file(), "a shared background must not be deleted");
+
+        let mut detached = copy;
+        detached.background = ThemeBackground::None;
+        remove_unused_background_in(&[detached], &image, &directory);
+        assert!(!image.exists(), "the last reference should remove it");
+        let outside = std::env::temp_dir().join(format!(
+            "v-autoclicker-outside-bg-{}.png",
+            std::process::id()
+        ));
+        fs::write(&outside, b"outside").unwrap();
+        remove_unused_background_in(&[], &outside, &directory);
+        assert!(
+            outside.is_file(),
+            "files outside backgrounds stay untouched"
+        );
+        let _ = fs::remove_file(&outside);
+        let _ = fs::remove_dir_all(&directory);
     }
 }

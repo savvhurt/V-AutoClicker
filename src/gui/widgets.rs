@@ -628,6 +628,7 @@ pub enum Icon {
     Import,
     Delete,
     Chat,
+    Reset,
 }
 
 /// Small square action button with a painted icon and a tooltip. Used where a
@@ -790,6 +791,40 @@ fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                     color,
                 );
             }
+        }
+        Icon::Reset => {
+            let radius = rect.width().min(rect.height()) * 0.36;
+            let center = rect.center();
+            let left = center.x - radius;
+            let right = center.x + radius;
+            let top = center.y - radius;
+            let bottom = center.y + radius;
+            painter.line_segment([pos2(left, top + radius * 0.2), pos2(left, top)], stroke);
+            painter.line_segment([pos2(left, top), pos2(left + radius * 0.8, top)], stroke);
+            painter.line_segment([pos2(left, top), pos2(left + 1.5, top + 2.5)], stroke);
+            painter.line_segment(
+                [pos2(left - 0.5, center.y), pos2(left, bottom - 2.0)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(left, bottom - 2.0), pos2(center.x - 1.0, bottom)],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(center.x - 1.0, bottom),
+                    pos2(right - 1.0, bottom - 2.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(right - 1.0, bottom - 2.0), pos2(right, center.y)],
+                stroke,
+            );
+            painter.line_segment(
+                [pos2(right, center.y), pos2(right - 2.0, top + 2.0)],
+                stroke,
+            );
         }
         Icon::Delete => {
             let top = rect.top() + 3.0;

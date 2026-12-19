@@ -302,6 +302,10 @@ pub enum BackgroundFit {
     Center,
 }
 
+pub const MAX_CUSTOM_THEMES: usize = 64;
+pub const MAX_THEME_NAME_CHARS: usize = 40;
+pub const DEFAULT_THEME_BACKGROUND_COLOR: [u8; 3] = [32, 32, 32];
+
 impl BackgroundFit {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -636,8 +640,8 @@ impl PersistedCustomTheme {
         if name.is_empty() {
             anyhow::bail!("theme name cannot be empty");
         }
-        if name.chars().count() > 40 {
-            anyhow::bail!("theme name is longer than 40 characters");
+        if name.chars().count() > MAX_THEME_NAME_CHARS {
+            anyhow::bail!("theme name is longer than {MAX_THEME_NAME_CHARS} characters");
         }
         let base = Theme::parse(&self.base).unwrap_or(Theme::Paper);
         let accent = self
@@ -653,7 +657,7 @@ impl PersistedCustomTheme {
                 self.background_color
                     .as_deref()
                     .and_then(parse_hex_color)
-                    .unwrap_or([32, 32, 32]),
+                    .unwrap_or(DEFAULT_THEME_BACKGROUND_COLOR),
             ),
             "image" => match self.background_image.as_deref().map(str::trim) {
                 Some(path) if !path.is_empty() => ThemeBackground::Image(PathBuf::from(path)),
@@ -843,8 +847,10 @@ fn parse_config(text: &str) -> Result<Loaded> {
                         "Theme `{}` skipped: the id is already used.",
                         theme.name
                     ));
-                } else if custom_themes.len() >= 64 {
-                    warnings.push("Only the first 64 custom themes are loaded.".to_string());
+                } else if custom_themes.len() >= MAX_CUSTOM_THEMES {
+                    warnings.push(format!(
+                        "Only the first {MAX_CUSTOM_THEMES} custom themes are loaded."
+                    ));
                 } else if custom_themes
                     .iter()
                     .any(|existing| existing.name.eq_ignore_ascii_case(&theme.name))

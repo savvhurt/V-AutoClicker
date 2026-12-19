@@ -2027,6 +2027,98 @@ define_strings! {
         "\nCambios: {}",
         "\nAlterações: {}"
     ],
+    ThemeImport: ["Import…", "Импорт…", "Importieren…", "Importer…", "Importar…", "Importar…"],
+    ThemeExport: ["Export…", "Экспорт…", "Exportieren…", "Exporter…", "Exportar…", "Exportar…"],
+    ThemeImportTitle: ["Import theme", "Импорт темы", "Design importieren", "Importer un thème", "Importar tema", "Importar tema"],
+    ThemeImportQuestion: [
+        "Import a theme file?",
+        "Импортировать файл темы?",
+        "Designdatei importieren?",
+        "Importer un fichier de thème ?",
+        "¿Importar un archivo de tema?",
+        "Importar um arquivo de tema?"
+    ],
+    ThemeImportText: [
+        "Pick a theme .toml file. A background image stored next to it is copied too.",
+        "Выберите файл темы .toml. Картинка фона рядом с ним тоже будет скопирована.",
+        "Wähle eine Design-TOML-Datei. Ein daneben liegendes Hintergrundbild wird mitkopiert.",
+        "Choisissez un fichier .toml de thème. Une image de fond placée à côté est aussi copiée.",
+        "Elige un archivo .toml de tema. La imagen de fondo junto a él también se copia.",
+        "Escolha um arquivo .toml de tema. A imagem de fundo ao lado também é copiada."
+    ],
+    ThemeExportTitle: ["Export theme", "Экспорт темы", "Design exportieren", "Exporter un thème", "Exportar tema", "Exportar tema"],
+    ThemeExportQuestion: [
+        "Export this theme?",
+        "Экспортировать эту тему?",
+        "Dieses Design exportieren?",
+        "Exporter ce thème ?",
+        "¿Exportar este tema?",
+        "Exportar este tema?"
+    ],
+    ThemeExportText: [
+        "Saves a portable .toml file. A background image is copied next to it.",
+        "Сохраняет переносимый файл .toml. Картинка фона копируется рядом.",
+        "Speichert eine portable .toml-Datei. Ein Hintergrundbild wird daneben kopiert.",
+        "Enregistre un fichier .toml portable. Une image de fond est copiée à côté.",
+        "Guarda un archivo .toml portable. La imagen de fondo se copia junto a él.",
+        "Salva um arquivo .toml portátil. A imagem de fundo é copiada ao lado."
+    ],
+    ThemePathHint: [
+        "~/Documents/theme.toml",
+        "~/Документы/тема.toml",
+        "~/Dokumente/design.toml",
+        "~/Documents/theme.toml",
+        "~/Documentos/tema.toml",
+        "~/Documentos/tema.toml"
+    ],
+    ThemeExported: [
+        "Theme exported to {}.",
+        "Тема экспортирована в {}.",
+        "Design exportiert nach {}.",
+        "Thème exporté vers {}.",
+        "Tema exportado a {}.",
+        "Tema exportado para {}."
+    ],
+    ThemeImported: [
+        "Theme “{}” imported.",
+        "Тема «{}» импортирована.",
+        "Design „{}“ importiert.",
+        "Thème « {} » importé.",
+        "Tema «{}» importado.",
+        "Tema “{}” importado."
+    ],
+    ThemeExportFailed: [
+        "Could not export the theme: {}",
+        "Не удалось экспортировать тему: {}",
+        "Design konnte nicht exportiert werden: {}",
+        "Impossible d'exporter le thème : {}",
+        "No se pudo exportar el tema: {}",
+        "Não foi possível exportar o tema: {}"
+    ],
+    ThemeImportFailed: [
+        "Could not import the theme: {}",
+        "Не удалось импортировать тему: {}",
+        "Design konnte nicht importiert werden: {}",
+        "Impossible d'importer le thème : {}",
+        "No se pudo importar el tema: {}",
+        "Não foi possível importar o tema: {}"
+    ],
+    ThemeResetField: [
+        "Reset to the base value",
+        "Сбросить к значению основы",
+        "Auf den Basiswert zurücksetzen",
+        "Rétablir la valeur de base",
+        "Restablecer al valor base",
+        "Redefinir para o valor base"
+    ],
+    ThemeLimitReached: [
+        "The limit of 64 custom themes is reached.",
+        "Достигнут лимит 64 пользовательских тем.",
+        "Das Limit von 64 eigenen Designs ist erreicht.",
+        "La limite de 64 thèmes personnalisés est atteinte.",
+        "Se alcanzó el límite de 64 temas personalizados.",
+        "O limite de 64 temas personalizados foi atingido."
+    ],
     ChatQuickHelp: [
         "What can you do",
         "Что ты умеешь",
