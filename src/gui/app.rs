@@ -585,6 +585,7 @@ pub struct GuiApp {
     custom_themes: Vec<CustomTheme>,
     random_theme_on_start: bool,
     reduce_motion: bool,
+    high_contrast: bool,
     glass_opacity: u8,
     theme_filter: ThemeFilter,
     theme_gallery: bool,
@@ -676,6 +677,7 @@ impl GuiApp {
         } else {
             saved_theme
         };
+        theme::set_high_contrast(config.high_contrast);
         theme::set_reduce_motion(&ctx, config.reduce_motion);
         let _theme_warning = theme::install_choice(&ctx, initial_theme, &config.custom_themes);
         theme::set_glass_opacity(&ctx, config.glass_opacity);
@@ -704,6 +706,7 @@ impl GuiApp {
             custom_themes: config.custom_themes,
             random_theme_on_start: config.random_theme_on_start,
             reduce_motion: config.reduce_motion,
+            high_contrast: config.high_contrast,
             glass_opacity: config.glass_opacity,
             theme_filter: ThemeFilter::All,
             theme_gallery: false,
@@ -1579,6 +1582,7 @@ impl GuiApp {
                 custom_themes: self.custom_themes.clone(),
                 random_theme_on_start: self.random_theme_on_start,
                 reduce_motion: self.reduce_motion,
+                high_contrast: self.high_contrast,
                 glass_opacity: self.glass_opacity,
                 language: self.language,
                 simple_mode: self.simple_mode,
@@ -1921,6 +1925,8 @@ impl GuiApp {
         self.recording = None;
         self.hotkey = crate::hotkey::DEFAULT.to_string();
         self.hold_hotkey.clear();
+        self.high_contrast = false;
+        theme::set_high_contrast(false);
         self.theme = ThemeChoice::Builtin(Theme::Paper);
         theme::set_theme(ctx, Theme::Paper);
         self.random_theme_on_start = false;
@@ -3815,6 +3821,7 @@ impl GuiApp {
             theme: self.theme_label(self.theme),
             language: self.language.native_label().to_string(),
             simple: self.simple_mode,
+            high_contrast: self.high_contrast,
             running: self.enabled,
             starting: self.starting || self.start_guard.is_some(),
             session_clicks: self.session_clicks,
@@ -4825,6 +4832,7 @@ impl GuiApp {
                 Key::RowTheme,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
+                Key::RowHighContrast,
                 Key::RowGlassOpacity,
                 Key::RowAlwaysOnTop,
                 Key::RowAutostart,
@@ -4886,6 +4894,23 @@ impl GuiApp {
         if motion_changed {
             self.reduce_motion = reduce_motion;
             theme::set_reduce_motion(ui.ctx(), reduce_motion);
+            self.save_config();
+        }
+
+        let mut high_contrast = self.high_contrast;
+        let contrast_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowHighContrast),
+            self.t(Key::HintHighContrast),
+            |ui| {
+                widgets::checkbox(ui, &mut high_contrast, self.t(Key::Enabled));
+                high_contrast != self.high_contrast
+            },
+        );
+        if contrast_changed {
+            self.high_contrast = high_contrast;
+            theme::set_high_contrast(high_contrast);
+            self.apply_theme(ui.ctx(), self.theme);
             self.save_config();
         }
 

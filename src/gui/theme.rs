@@ -13,7 +13,7 @@ use super::config::{BackgroundFit, CustomTheme, Theme, ThemeBackground, Wallpape
 // Each palette keeps the same signal accent for active clicks while the
 // surrounding surface changes: paper, graphite, sand, ocean, forest, contrast,
 // rose, lavender, nord, glacier, mint, ember, plum or wine.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Palette {
     dark: bool,
     glass: bool,
@@ -294,8 +294,68 @@ const FAMILY_MONO_MEDIUM: &str = "plex-mono-medium-family";
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
 static GLASS_OPACITY: AtomicU8 = AtomicU8::new(55);
 static CUSTOM: Mutex<Option<RuntimeTheme>> = Mutex::new(None);
+
+const HIGH_CONTRAST_LIGHT: Palette = Palette {
+    dark: false,
+    glass: false,
+    bg: Color32::from_rgb(255, 255, 255),
+    panel: Color32::from_rgb(255, 255, 255),
+    input: Color32::from_rgb(238, 238, 238),
+    line: Color32::from_rgb(0, 0, 0),
+    line_soft: Color32::from_rgb(96, 96, 96),
+    text: Color32::from_rgb(0, 0, 0),
+    muted: Color32::from_rgb(28, 28, 28),
+    dim: Color32::from_rgb(52, 52, 52),
+    warning: Color32::from_rgb(122, 62, 0),
+    danger: Color32::from_rgb(160, 0, 0),
+    accent: Color32::from_rgb(0, 90, 156),
+};
+
+const HIGH_CONTRAST_DARK: Palette = Palette {
+    dark: true,
+    glass: false,
+    bg: Color32::from_rgb(0, 0, 0),
+    panel: Color32::from_rgb(18, 18, 18),
+    input: Color32::from_rgb(36, 36, 36),
+    line: Color32::from_rgb(255, 255, 255),
+    line_soft: Color32::from_rgb(160, 160, 160),
+    text: Color32::from_rgb(255, 255, 255),
+    muted: Color32::from_rgb(224, 224, 224),
+    dim: Color32::from_rgb(184, 184, 184),
+    warning: Color32::from_rgb(255, 209, 102),
+    danger: Color32::from_rgb(255, 107, 107),
+    accent: Color32::from_rgb(102, 217, 255),
+};
+
+fn high_contrast_active() -> bool {
+    HIGH_CONTRAST.load(Ordering::Relaxed)
+}
+
+fn high_contrast_palette(palette: Palette, enabled: bool) -> Palette {
+    if !enabled {
+        return palette;
+    }
+    if palette.dark {
+        HIGH_CONTRAST_DARK
+    } else {
+        HIGH_CONTRAST_LIGHT
+    }
+}
+
+fn with_high_contrast(palette: Palette) -> Palette {
+    high_contrast_palette(palette, high_contrast_active())
+}
+
+fn suppress_decorations(runtime: &mut RuntimeTheme, enabled: bool) {
+    if enabled {
+        runtime.image = None;
+        runtime.tint = None;
+        runtime.wallpaper = Wallpaper::None;
+    }
+}
 
 struct RuntimeTheme {
     palette: Palette,
@@ -406,10 +466,13 @@ pub fn install_custom(ctx: &egui::Context, custom: &CustomTheme) -> Option<Strin
     install_fonts(ctx);
     let mut runtime = RuntimeTheme::resolve(custom);
     let mut warning = None;
-    if let ThemeBackground::Image(path) = &custom.background {
-        match load_background(ctx, path, custom.fit, custom.dim) {
-            Ok(image) => runtime.image = Some(image),
-            Err(error) => warning = Some(format!("{error:#}")),
+    suppress_decorations(&mut runtime, high_contrast_active());
+    if !high_contrast_active() {
+        if let ThemeBackground::Image(path) = &custom.background {
+            match load_background(ctx, path, custom.fit, custom.dim) {
+                Ok(image) => runtime.image = Some(image),
+                Err(error) => warning = Some(format!("{error:#}")),
+            }
         }
     }
     let dark = runtime.palette.dark;
@@ -447,6 +510,12 @@ pub fn install_choice(
             }
         },
     }
+}
+
+/// Enables the solid high-contrast palette over the selected theme. Callers
+/// reinstall the current theme afterwards so the style and palette refresh.
+pub fn set_high_contrast(enabled: bool) {
+    HIGH_CONTRAST.store(enabled, Ordering::Relaxed);
 }
 
 /// Turns hover and transition animations on or off.
@@ -536,11 +605,12 @@ fn palette_for(theme: Theme) -> Palette {
 }
 
 fn palette() -> Palette {
-    CUSTOM
+    let base = CUSTOM
         .lock()
         .ok()
         .and_then(|custom| custom.as_ref().map(|runtime| runtime.palette))
-        .unwrap_or_else(|| palette_for(current_theme()))
+        .unwrap_or_else(|| palette_for(current_theme()));
+    with_high_contrast(base)
 }
 
 pub fn panel() -> Color32 {
@@ -687,6 +757,9 @@ fn current_theme() -> Theme {
 }
 
 fn decorated() -> bool {
+    if high_contrast_active() {
+        return false;
+    }
     if let Ok(custom) = CUSTOM.lock() {
         if let Some(runtime) = custom.as_ref() {
             return runtime.image.is_some()
@@ -942,6 +1015,9 @@ pub fn paint_dialog_edge(ctx: &egui::Context, layer: egui::LayerId, rect: egui::
 /// Paints the simulated glass wallpaper. Themes without a wallpaper keep
 /// their flat fill, so this is a no-op for them.
 pub fn paint_backdrop(ui: &egui::Ui) {
+    if high_contrast_active() {
+        return;
+    }
     let rect = ui.max_rect();
     let painter = ui.painter();
 
@@ -1394,4 +1470,70 @@ fn shadow_for(dark: bool) -> Shadow {
 
 fn named_family(name: &str) -> FontFamily {
     FontFamily::Name(Arc::from(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_contrast_overrides_light_and_dark_palettes() {
+        let light = high_contrast_palette(PAPER, true);
+        assert!(!light.dark);
+        assert!(!light.glass);
+        assert_eq!(light.bg, Color32::from_rgb(255, 255, 255));
+        assert_eq!(light.text, Color32::from_rgb(0, 0, 0));
+        assert_ne!(light.accent, PAPER.accent);
+
+        let dark = high_contrast_palette(OCEAN, true);
+        assert!(dark.dark);
+        assert!(!dark.glass);
+        assert_eq!(dark.bg, Color32::from_rgb(0, 0, 0));
+        assert_eq!(dark.text, Color32::from_rgb(255, 255, 255));
+        assert_ne!(dark.accent, OCEAN.accent);
+
+        assert_eq!(high_contrast_palette(PAPER, false), PAPER);
+        assert_eq!(high_contrast_palette(OCEAN, false), OCEAN);
+    }
+
+    #[test]
+    fn high_contrast_removes_glass_and_custom_decorations() {
+        for theme in Theme::ALL {
+            let normal = palette_for(theme);
+            let contrast = high_contrast_palette(normal, true);
+            assert!(!contrast.glass, "{} must be solid", theme.as_str());
+            assert_eq!(contrast.dark, normal.dark);
+        }
+
+        let glass_theme = CustomTheme {
+            id: 1,
+            name: "Glass".to_string(),
+            base: Theme::Paper,
+            accent: [1, 2, 3],
+            glass: true,
+            background: ThemeBackground::Color([20, 30, 40]),
+            fit: BackgroundFit::Cover,
+            dim: 10,
+        };
+        let mut runtime = RuntimeTheme::resolve(&glass_theme);
+        assert!(runtime.palette.glass);
+        assert_eq!(runtime.wallpaper, Wallpaper::None);
+        assert!(runtime.tint.is_some());
+        suppress_decorations(&mut runtime, true);
+        assert_eq!(runtime.wallpaper, Wallpaper::None);
+        assert!(runtime.tint.is_none());
+        assert!(runtime.image.is_none());
+        assert!(!high_contrast_palette(runtime.palette, true).glass);
+        assert_eq!(runtime.palette.accent, Color32::from_rgb(1, 2, 3));
+
+        let mut with_wallpaper = RuntimeTheme::resolve(&CustomTheme {
+            background: ThemeBackground::None,
+            ..glass_theme
+        });
+        assert_eq!(with_wallpaper.wallpaper, Wallpaper::Glass);
+        suppress_decorations(&mut with_wallpaper, false);
+        assert_eq!(with_wallpaper.wallpaper, Wallpaper::Glass);
+        suppress_decorations(&mut with_wallpaper, true);
+        assert_eq!(with_wallpaper.wallpaper, Wallpaper::None);
+    }
 }

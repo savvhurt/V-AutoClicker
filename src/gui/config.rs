@@ -378,6 +378,7 @@ pub struct Config {
     pub custom_themes: Vec<CustomTheme>,
     pub random_theme_on_start: bool,
     pub reduce_motion: bool,
+    pub high_contrast: bool,
     pub glass_opacity: u8,
     pub language: Language,
     pub simple_mode: bool,
@@ -399,6 +400,7 @@ impl Default for Config {
             custom_themes: Vec::new(),
             random_theme_on_start: false,
             reduce_motion: false,
+            high_contrast: false,
             glass_opacity: DEFAULT_GLASS_OPACITY,
             language: Language::Auto,
             simple_mode: false,
@@ -511,6 +513,8 @@ struct PersistedSettings {
     random_theme_on_start: bool,
     #[serde(default)]
     reduce_motion: bool,
+    #[serde(default)]
+    high_contrast: bool,
     #[serde(default = "default_glass_opacity")]
     glass_opacity: u8,
     #[serde(default = "default_language")]
@@ -542,6 +546,7 @@ impl PersistedSettings {
             theme: config.theme.encode(),
             random_theme_on_start: config.random_theme_on_start,
             reduce_motion: config.reduce_motion,
+            high_contrast: config.high_contrast,
             glass_opacity: config.glass_opacity,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
@@ -922,6 +927,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         custom_themes,
         random_theme_on_start: persisted.random_theme_on_start,
         reduce_motion: persisted.reduce_motion,
+        high_contrast: persisted.high_contrast,
         glass_opacity,
         language,
         simple_mode: persisted.simple_mode,
@@ -1298,6 +1304,7 @@ mod tests {
             custom_themes: Vec::new(),
             random_theme_on_start: true,
             reduce_motion: true,
+            high_contrast: true,
             glass_opacity: 70,
             language: Language::De,
             simple_mode: true,
@@ -1330,6 +1337,7 @@ mod tests {
         assert_eq!(parsed.theme, "graphite");
         assert!(parsed.random_theme_on_start);
         assert!(parsed.reduce_motion);
+        assert!(parsed.high_contrast);
         assert_eq!(parsed.glass_opacity, 70);
         assert_eq!(parsed.language, "de");
         assert_eq!(parsed.click.multi_click, 2);
@@ -1372,6 +1380,7 @@ mod tests {
         assert!(!persisted.simple_mode);
         assert!(!persisted.always_on_top);
         assert!(!persisted.random_theme_on_start);
+        assert!(!persisted.high_contrast);
         assert!(persisted.check_updates);
     }
 
@@ -1641,6 +1650,34 @@ mod tests {
         assert_eq!(
             loaded.custom_themes[1].background,
             ThemeBackground::Image(PathBuf::from("/tmp/wall.png"))
+        );
+    }
+
+    #[test]
+    fn high_contrast_keeps_the_selected_theme() {
+        let mut config = sample_config();
+        config.theme = ThemeChoice::Custom(7);
+        config.high_contrast = true;
+        config.custom_themes = vec![CustomTheme {
+            id: 7,
+            name: "Night".to_string(),
+            base: Theme::Ocean,
+            accent: [10, 20, 30],
+            glass: true,
+            background: ThemeBackground::Color([1, 2, 3]),
+            fit: BackgroundFit::Cover,
+            dim: 0,
+        }];
+
+        let text = serialize(&config).unwrap();
+        let loaded = parse_config(&text).unwrap().config;
+        assert!(loaded.high_contrast);
+        assert_eq!(loaded.theme, ThemeChoice::Custom(7));
+        assert_eq!(loaded.custom_themes.len(), 1);
+        assert!(loaded.custom_themes[0].glass);
+        assert_eq!(
+            loaded.custom_themes[0].background,
+            ThemeBackground::Color([1, 2, 3])
         );
     }
 

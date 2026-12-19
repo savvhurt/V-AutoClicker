@@ -1292,6 +1292,7 @@ mod tests {
                 theme: "Paper".to_string(),
                 language: "English".to_string(),
                 simple: false,
+                high_contrast: true,
                 running: false,
                 starting: false,
                 session_clicks: 12,

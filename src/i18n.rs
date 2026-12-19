@@ -2027,6 +2027,22 @@ define_strings! {
         "\nCambios: {}",
         "\nAlterações: {}"
     ],
+    RowHighContrast: [
+        "High contrast",
+        "Высокая контрастность",
+        "Hoher Kontrast",
+        "Contraste élevé",
+        "Alto contraste",
+        "Alto contraste"
+    ],
+    HintHighContrast: [
+        "Use solid high-contrast surfaces over the current theme.",
+        "Сплошные контрастные поверхности поверх выбранной темы.",
+        "Deckende kontrastreiche Flächen über dem gewählten Design.",
+        "Des surfaces opaques à fort contraste par-dessus le thème actuel.",
+        "Superficies sólidas de alto contraste sobre el tema actual.",
+        "Superfícies sólidas de alto contraste sobre o tema atual."
+    ],
     ThemeImport: ["Import…", "Импорт…", "Importieren…", "Importer…", "Importar…", "Importar…"],
     ThemeExport: ["Export…", "Экспорт…", "Exportieren…", "Exporter…", "Exportar…", "Exportar…"],
     ThemeImportTitle: ["Import theme", "Импорт темы", "Design importieren", "Importer un thème", "Importar tema", "Importar tema"],

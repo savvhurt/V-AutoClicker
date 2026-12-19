@@ -716,7 +716,7 @@ pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
     } else {
         i18n::tr(lang, Key::ModeAdvanced)
     };
-    let parts = vec![
+    let mut parts = vec![
         format!("{} {} CPS", i18n::tr(lang, Key::RowSpeed), number(info.cps)),
         format!(
             "{} {} ms",
@@ -767,6 +767,13 @@ pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
             layout
         ),
     ];
+    if info.high_contrast {
+        parts.push(format!(
+            "{} {}",
+            i18n::tr(lang, Key::RowHighContrast),
+            pick(lang, "on", "вкл", "ein", "activé", "activado", "ativado")
+        ));
+    }
     parts.join(" · ")
 }
 
@@ -807,6 +814,7 @@ pub struct SettingsDetails {
     pub theme: String,
     pub language: String,
     pub simple: bool,
+    pub high_contrast: bool,
     pub running: bool,
     pub starting: bool,
     pub session_clicks: u64,
@@ -1034,6 +1042,13 @@ pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
             layout.to_string(),
         ],
     );
+    if info.high_contrast {
+        footer.push_str(&format!(
+            " · {}: {}",
+            i18n::tr(lang, Key::RowHighContrast),
+            pick(lang, "on", "вкл", "ein", "activé", "activado", "ativado")
+        ));
+    }
     footer.push_str(&format!(
         " · {}: {}",
         i18n::tr(lang, Key::MetricSession),
