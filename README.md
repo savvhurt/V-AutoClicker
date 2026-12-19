@@ -55,9 +55,13 @@ Native input, six click modes, fifteen themes, one small binary.
   hotkeys, language, layout switches and profiles ask for confirmation first;
   click **Apply** or answer "yes"/"no" in the chat. It can also answer
   read-only questions about the current speed, status, profile, settings and
-  click count. **Why?** shows the intent, confidence and parsed changes, and
-  typing "undo" in the chat restores the previous state. It needs no network
-  and keeps its weights only in memory.
+  click count, explain the active setup field by field, and run a local
+  read-only diagnostics check. The button row below the chat offers one-click
+  **What can you do**, **Explain settings**, **Diagnostics**, **Start/Stop**
+  and **Undo** actions. **Why?** shows the intent, confidence and parsed
+  changes, typing "undo" restores the previous state, and **Copy diagnostics**
+  copies the report. It needs no network, no administrator rights and keeps
+  its weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with portable `.toml` export and import, and one-click
   switching in the System tab.
@@ -69,7 +73,9 @@ Native input, six click modes, fifteen themes, one small binary.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
 - **15 themes**, including **Liquid Glass**, plus named custom themes with
-  their own accent, glass and background image; six interface languages and
+  their own accent, glass and background image; portable `.toml` theme
+  import/export with an optional background sidecar, per-field reset to the
+  base value and a saved **High contrast** mode; six interface languages and
   automatic DPI scaling.
 - **One binary**: no arguments opens the GUI, subcommands stay on the CLI.
 - **Small footprint**: the release binary is about 12 MB, the GUI uses about
@@ -321,6 +327,30 @@ key = "space"
 Old `gui.toml` files that still contain the flat `[[profiles]]` section from
 0.9.x are migrated on load instead of being discarded.
 
+### Local assistant
+
+Enable **Local assistant** in **System > Experimental** (Advanced layout) to
+open the chat panel. Besides changing settings and answering basic questions,
+it supports:
+
+- **What can you do** - lists the available commands and examples in the
+  current interface language.
+- **Explain settings** - explains the active setup in plain language: mode and
+  target, speed, hold, jitter, delay, limit, multi-click, hotkeys, profile,
+  theme, language, high contrast and the current session click count.
+- **Diagnostics** - runs a read-only local check and lists each item as OK,
+  WARN or FAIL. It reports the version, platform and GUI state, display
+  session, daemon connection and protocol, hotkey registration, session state
+  and config path/writability. On Linux it also checks `/dev/uinput` access,
+  whether the `uinput` module is loaded and whether a udev rule is present; on
+  Windows it reports elevation. **Copy diagnostics** copies the report for a
+  bug report. The check never changes settings, uses no network and needs no
+  separate CLI command.
+- **Start/Stop** and **Undo** - common runtime actions in one click; **Undo**
+  restores the state before the previous assistant change.
+
+### Themes
+
 Available themes:
 
 | Light | Dark |
@@ -330,10 +360,47 @@ Available themes:
 The **Choose…** button opens a theme gallery with the built-in cards and a
 **My themes** section. A custom theme can be based on any built-in palette and
 gets its own name, accent colour, optional glass effect and background: a solid
-colour or a PNG/JPEG/WebP image with cover/contain fit and dimming. Images are
-copied into `backgrounds/` next to `gui.toml`, so moving the original file does
-not break the theme. Custom themes are local to the machine and are not included
-in profile export/import.
+colour or a PNG/JPEG/WebP image with cover/contain/centre fit and dimming.
+Images are copied into `backgrounds/` next to `gui.toml`, so moving the
+original file does not break the theme. Custom themes are local to the machine
+and are not included in profile export/import. **Duplicate** creates a copy
+that shares the same background file; the file is deleted only when no theme
+references it any more.
+
+The theme editor has reset buttons next to the accent, glass, background,
+colour, fit and dim fields. **Reset** restores just that field to the base
+palette's value or the editor default (accent from the selected base, glass
+off, plain background, default colour, fill fit, no dimming) without touching
+the other fields.
+
+**Export…** in the theme editor writes a portable TOML file and, for an image
+background, copies the image next to it with the same file stem. **Import…** in
+the gallery reads such a `.toml` file (up to 1 MiB) and copies its relative
+sidecar image (PNG, JPEG or WebP, up to 64 MiB) into `backgrounds/`, so the
+original folder is no longer needed. Base palette, accent colour, background
+type, fit and dim are validated; an imported theme with a duplicate name gets
+a ` (2)` suffix, and at most 64 custom themes can exist. An exported file is
+replaced only after a warning.
+
+```toml
+format = 1
+name = "Night"
+base = "ocean"
+accent = "#3a7bd5"
+glass = true
+background = "image"       # none, color or image
+background_image = "Night.png"
+fit = "cover"              # cover, contain or center
+dim = 20
+```
+
+**High contrast** in **System > Interface** is saved in `gui.toml` and applies
+a solid high-contrast palette over the selected theme. It keeps the theme
+choice and custom theme settings intact while disabling glass, the glass
+backdrop/pattern, custom tint and background images/colours. Light themes use
+a light high-contrast palette, dark themes a dark one; turn it off to return to
+the original look. The built-in **Contrast** theme remains a separate entry in
+the 15-theme list.
 
 **Liquid Glass** is inspired by macOS and iOS: a bright multi-color backdrop
 with translucent cards, thin white specular edges, dark hairlines and rounded

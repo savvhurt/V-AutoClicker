@@ -326,20 +326,73 @@ The package manager removes the binary, desktop entry, icon, udev rule and
 modules-load entry. User settings in `~/.config/v-autoclicker` are left in
 place unless you delete them manually.
 
-## Independent distributions (planned)
+## Gentoo, Void Linux and NixOS
 
-NixOS, Gentoo, Void Linux and similar distributions have no official package
-in this repository yet. Until one exists:
+Independent build recipes for Gentoo, Void Linux and Nix are included in this
+repository. They build the GUI from source with the distribution's Rust
+toolchain and install the binary, desktop entry, icon, udev rule and
+modules-load entry. All of them set `V_AUTOCLICKER_DISTRO=1` so the binary
+updates through the distribution package manager instead of in place.
 
-- build the binary from source with the distribution's Rust toolchain using
-  `cargo build --release --features gui`;
-- install the result somewhere in `PATH`;
-- configure `/dev/uinput` with the udev rule above (or the distribution's
-  equivalent mechanism);
-- bind `v-autoclicker toggle` in the compositor for a global hotkey.
+### Gentoo
 
-Packaging contributions are welcome. Keep the binary, both README files and
-`INSTALLATION.md` together if you repackage the archive.
+The ebuild is pinned to the `v0.15.1` source release:
+
+```bash
+mkdir -p local/app-misc/v-autoclicker
+cp packaging/gentoo/app-misc/v-autoclicker/v-autoclicker-0.15.1.ebuild \
+  local/app-misc/v-autoclicker/
+(cd local/app-misc/v-autoclicker && ebuild v-autoclicker-0.15.1.ebuild manifest)
+```
+
+Register `local` as a local overlay in `/etc/portage/repos.conf`, then:
+
+```bash
+emerge --sync
+emerge app-misc/v-autoclicker
+```
+
+The ebuild lists all 328 registry crates from `Cargo.lock` in `CRATES`.
+
+### Void Linux
+
+The Void template is pinned to the `v0.15.1` archive and its SHA-256:
+
+```bash
+git clone --depth 1 https://github.com/void-linux/void-packages ~/void-packages
+mkdir -p ~/void-packages/srcpkgs/v-autoclicker
+cp packaging/void/v-autoclicker/template ~/void-packages/srcpkgs/v-autoclicker/
+cd ~/void-packages
+./xbps-src pkg v-autoclicker
+sudo xbps-install --repository hostdir/binpkgs v-autoclicker
+```
+
+### Nix and NixOS
+
+The repository root is a flake that builds the current checkout:
+
+```bash
+nix build .#v-autoclicker
+./result/bin/v-autoclicker
+# or install it for the current user:
+nix profile install .#v-autoclicker
+```
+
+For a NixOS configuration, add the flake as an input and install the package:
+
+```nix
+{
+  inputs.v-autoclicker.url = "github:savvhurt/V-AutoClicker";
+
+  # in the system configuration
+  environment.systemPackages = [ inputs.v-autoclicker.packages.${pkgs.system}.default ];
+  services.udev.packages = [ inputs.v-autoclicker.packages.${pkgs.system}.default ];
+}
+```
+
+The Nix package builds the `gui` feature, installs the desktop entry, icon,
+udev rule and modules-load entry under `$out`, and needs no network at build
+time beyond the pinned `Cargo.lock` dependencies.
 
 ## Troubleshooting
 
