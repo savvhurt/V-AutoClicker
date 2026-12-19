@@ -1156,6 +1156,434 @@ pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
     lines.join("\n")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticLevel {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiagnosticKind {
+    Version(String),
+    Platform(String),
+    Display {
+        session: String,
+        available: bool,
+    },
+    Daemon {
+        online: bool,
+        error: Option<String>,
+    },
+    Protocol {
+        current: u32,
+        expected: u32,
+    },
+    Clicking {
+        enabled: bool,
+        starting: bool,
+    },
+    UinputAccess {
+        accessible: bool,
+    },
+    UinputModule {
+        loaded: bool,
+    },
+    UdevRule {
+        present: bool,
+    },
+    Config {
+        path: String,
+        writable: bool,
+    },
+    Hotkey {
+        error: Option<String>,
+    },
+    Session {
+        profile: String,
+        cps: f64,
+        clicks: u64,
+        limit: u64,
+    },
+    Elevation {
+        elevated: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiagnosticItem {
+    pub level: DiagnosticLevel,
+    pub kind: DiagnosticKind,
+}
+
+fn diagnostic_label(lang: Lang, level: DiagnosticLevel) -> &'static str {
+    match level {
+        DiagnosticLevel::Ok => "OK",
+        DiagnosticLevel::Warn => pick(
+            lang,
+            "WARN",
+            "ВНИМАНИЕ",
+            "WARNUNG",
+            "ATTENTION",
+            "AVISO",
+            "AVISO",
+        ),
+        DiagnosticLevel::Fail => pick(lang, "FAIL", "ОШИБКА", "FEHLER", "ERREUR", "ERROR", "ERRO"),
+    }
+}
+
+pub fn answer_diagnostics(lang: Lang, items: &[DiagnosticItem]) -> String {
+    let mut lines = vec![format!(
+        "{}:",
+        pick(
+            lang,
+            "Diagnostics",
+            "Диагностика",
+            "Diagnose",
+            "Diagnostic",
+            "Diagnóstico",
+            "Diagnóstico",
+        )
+    )];
+    for item in items {
+        let text = match &item.kind {
+            DiagnosticKind::Version(version) => fill(
+                pick(
+                    lang,
+                    "version {}",
+                    "версия {}",
+                    "Version {}",
+                    "version {}",
+                    "versión {}",
+                    "versão {}",
+                ),
+                std::slice::from_ref(version),
+            ),
+            DiagnosticKind::Platform(platform) => fill(
+                pick(
+                    lang,
+                    "platform: {}",
+                    "платформа: {}",
+                    "Plattform: {}",
+                    "plateforme : {}",
+                    "plataforma: {}",
+                    "plataforma: {}",
+                ),
+                std::slice::from_ref(platform),
+            ),
+            DiagnosticKind::Display { session, available } => {
+                if *available {
+                    fill(
+                        pick(
+                            lang,
+                            "display session: {}",
+                            "графическая сессия: {}",
+                            "Grafiksitzung: {}",
+                            "session graphique : {}",
+                            "sesión gráfica: {}",
+                            "sessão gráfica: {}",
+                        ),
+                        std::slice::from_ref(session),
+                    )
+                } else {
+                    fill(
+                        pick(
+                            lang,
+                            "no DISPLAY or WAYLAND_DISPLAY (session type: {}); start the app from a desktop session",
+                            "нет DISPLAY или WAYLAND_DISPLAY (тип сессии: {}); запускайте приложение из графической сессии",
+                            "kein DISPLAY oder WAYLAND_DISPLAY (Sitzungstyp: {}); starte die App aus einer Desktop-Sitzung",
+                            "ni DISPLAY ni WAYLAND_DISPLAY (type de session : {}) ; lancez l'application depuis une session graphique",
+                            "no hay DISPLAY ni WAYLAND_DISPLAY (tipo de sesión: {}); inicia la aplicación desde una sesión gráfica",
+                            "sem DISPLAY nem WAYLAND_DISPLAY (tipo de sessão: {}); inicie o aplicativo numa sessão gráfica",
+                        ),
+                        std::slice::from_ref(session),
+                    )
+                }
+            }
+            DiagnosticKind::Daemon { online, error } => {
+                if *online {
+                    pick(
+                        lang,
+                        "control daemon is running",
+                        "демон управления запущен",
+                        "Steuerungsdaemon läuft",
+                        "le démon de contrôle fonctionne",
+                        "el daemon de control está activo",
+                        "o daemon de controlo está ativo",
+                    )
+                    .to_string()
+                } else if let Some(error) = error {
+                    fill(
+                        pick(
+                            lang,
+                            "control daemon is not reachable: {}",
+                            "демон управления недоступен: {}",
+                            "Steuerungsdaemon nicht erreichbar: {}",
+                            "démon de contrôle injoignable : {}",
+                            "daemon de control inaccesible: {}",
+                            "daemon de controlo inacessível: {}",
+                        ),
+                        std::slice::from_ref(error),
+                    )
+                } else {
+                    pick(
+                        lang,
+                        "control daemon is not running; start clicking once or run “v-autoclicker status”",
+                        "демон управления не запущен; начните кликать или выполните «v-autoclicker status»",
+                        "Steuerungsdaemon läuft nicht; starte das Klicken einmal oder führe „v-autoclicker status“ aus",
+                        "le démon de contrôle ne fonctionne pas ; démarrez les clics ou exécutez « v-autoclicker status »",
+                        "el daemon de control no está activo; inicia los clics o ejecuta «v-autoclicker status»",
+                        "o daemon de controlo não está ativo; inicie os cliques ou execute “v-autoclicker status”",
+                    )
+                    .to_string()
+                }
+            }
+            DiagnosticKind::Protocol { current, expected } => {
+                if current >= expected {
+                    fill(
+                        pick(
+                            lang,
+                            "daemon protocol {} (expected {})",
+                            "протокол демона {} (ожидается {})",
+                            "Daemon-Protokoll {} (erwartet {})",
+                            "protocole du démon {} (attendu {})",
+                            "protocolo del daemon {} (esperado {})",
+                            "protocolo do daemon {} (esperado {})",
+                        ),
+                        &[current.to_string(), expected.to_string()],
+                    )
+                } else {
+                    fill(
+                        pick(
+                            lang,
+                            "daemon protocol {} is older than {}; restart the app or run “v-autoclicker quit”",
+                            "протокол демона {} старее {}; перезапустите приложение или выполните «v-autoclicker quit»",
+                            "Daemon-Protokoll {} ist älter als {}; starte die App neu oder führe „v-autoclicker quit“ aus",
+                            "le protocole du démon {} est plus ancien que {} ; redémarrez l'application ou exécutez « v-autoclicker quit »",
+                            "el protocolo del daemon {} es anterior a {}; reinicia la aplicación o ejecuta «v-autoclicker quit»",
+                            "o protocolo do daemon {} é anterior a {}; reinicie o aplicativo ou execute “v-autoclicker quit”",
+                        ),
+                        &[current.to_string(), expected.to_string()],
+                    )
+                }
+            }
+            DiagnosticKind::Clicking { enabled, starting } => {
+                if *starting {
+                    pick(
+                        lang,
+                        "clicking is waiting for the start delay",
+                        "клики ждут задержки старта",
+                        "Klicken wartet auf die Startverzögerung",
+                        "les clics attendent le délai de démarrage",
+                        "los clics esperan el retraso de inicio",
+                        "os cliques aguardam o atraso inicial",
+                    )
+                    .to_string()
+                } else if *enabled {
+                    pick(
+                        lang,
+                        "clicking is running",
+                        "клики идут",
+                        "Klicken läuft",
+                        "les clics sont en cours",
+                        "los clics están activos",
+                        "os cliques estão ativos",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "clicking is stopped",
+                        "клики остановлены",
+                        "Klicken ist gestoppt",
+                        "les clics sont arrêtés",
+                        "los clics están detenidos",
+                        "os cliques estão parados",
+                    )
+                    .to_string()
+                }
+            }
+            DiagnosticKind::UinputAccess { accessible } => {
+                if *accessible {
+                    pick(
+                        lang,
+                        "/dev/uinput is readable and writable",
+                        "/dev/uinput доступен для чтения и записи",
+                        "/dev/uinput ist les- und schreibbar",
+                        "/dev/uinput est lisible et modifiable",
+                        "/dev/uinput se puede leer y escribir",
+                        "/dev/uinput pode ser lido e escrito",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "cannot write to /dev/uinput; add a udev rule granting your user access (for example 99-uinput.rules with GROUP=\"input\", MODE=\"0660\"), join the input group, or run as root, then log in again",
+                        "нет доступа на запись в /dev/uinput; добавьте udev-правило для вашего пользователя (например 99-uinput.rules с GROUP=\"input\", MODE=\"0660\"), добавьте себя в группу input или запустите от root и войдите заново",
+                        "kein Schreibzugriff auf /dev/uinput; füge eine udev-Regel hinzu (z. B. 99-uinput.rules mit GROUP=\"input\", MODE=\"0660\"), tritt der Gruppe input bei oder starte als root und melde dich neu an",
+                        "impossible d'écrire dans /dev/uinput ; ajoutez une règle udev (par exemple 99-uinput.rules avec GROUP=\"input\", MODE=\"0660\"), rejoignez le groupe input ou lancez en root, puis reconnectez-vous",
+                        "no se puede escribir en /dev/uinput; añade una regla udev (por ejemplo 99-uinput.rules con GROUP=\"input\", MODE=\"0660\"), únete al grupo input o ejecuta como root y vuelve a iniciar sesión",
+                        "não é possível escrever em /dev/uinput; adicione uma regra udev (por exemplo 99-uinput.rules com GROUP=\"input\", MODE=\"0660\"), entre no grupo input ou execute como root e faça login novamente",
+                    )
+                    .to_string()
+                }
+            }
+            DiagnosticKind::UinputModule { loaded } => {
+                if *loaded {
+                    pick(
+                        lang,
+                        "uinput kernel module is loaded",
+                        "модуль ядра uinput загружен",
+                        "Kernelmodul uinput ist geladen",
+                        "le module noyau uinput est chargé",
+                        "el módulo del núcleo uinput está cargado",
+                        "o módulo do kernel uinput está carregado",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "uinput kernel module does not appear loaded; run “sudo modprobe uinput” or add uinput to /etc/modules-load.d/",
+                        "модуль ядра uinput не загружен; выполните «sudo modprobe uinput» или добавьте uinput в /etc/modules-load.d/",
+                        "Kernelmodul uinput scheint nicht geladen; führe „sudo modprobe uinput“ aus oder trage uinput in /etc/modules-load.d/ ein",
+                        "le module noyau uinput ne semble pas chargé ; exécutez « sudo modprobe uinput » ou ajoutez uinput à /etc/modules-load.d/",
+                        "el módulo del núcleo uinput no parece cargado; ejecuta «sudo modprobe uinput» o añade uinput a /etc/modules-load.d/",
+                        "o módulo do kernel uinput não parece carregado; execute “sudo modprobe uinput” ou adicione uinput a /etc/modules-load.d/",
+                    )
+                    .to_string()
+                }
+            }
+            DiagnosticKind::UdevRule { present } => {
+                if *present {
+                    pick(
+                        lang,
+                        "uinput udev rule found",
+                        "udev-правило для uinput найдено",
+                        "udev-Regel für uinput gefunden",
+                        "règle udev pour uinput trouvée",
+                        "regla udev de uinput encontrada",
+                        "regra udev do uinput encontrada",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "no 99-v-autoclicker-uinput.rules found in /etc/udev/rules.d or /usr/lib/udev/rules.d; install the package rule or allow the input group",
+                        "не найдено 99-v-autoclicker-uinput.rules в /etc/udev/rules.d или /usr/lib/udev/rules.d; установите правило из пакета или разрешите группу input",
+                        "keine 99-v-autoclicker-uinput.rules in /etc/udev/rules.d oder /usr/lib/udev/rules.d gefunden; installiere die Regel aus dem Paket oder erlaube die Gruppe input",
+                        "aucune règle 99-v-autoclicker-uinput.rules dans /etc/udev/rules.d ou /usr/lib/udev/rules.d ; installez la règle du paquet ou autorisez le groupe input",
+                        "no se encontró 99-v-autoclicker-uinput.rules en /etc/udev/rules.d o /usr/lib/udev/rules.d; instala la regla del paquete o permite el grupo input",
+                        "nenhuma 99-v-autoclicker-uinput.rules em /etc/udev/rules.d ou /usr/lib/udev/rules.d; instale a regra do pacote ou permita o grupo input",
+                    )
+                    .to_string()
+                }
+            }
+            DiagnosticKind::Config { path, writable } => {
+                if *writable {
+                    fill(
+                        pick(
+                            lang,
+                            "config {} is writable",
+                            "конфиг {} доступен для записи",
+                            "Konfiguration {} ist schreibbar",
+                            "la configuration {} est modifiable",
+                            "la configuración {} se puede escribir",
+                            "a configuração {} pode ser escrita",
+                        ),
+                        std::slice::from_ref(path),
+                    )
+                } else {
+                    fill(
+                        pick(
+                            lang,
+                            "config {} is not writable; check the folder owner and permissions",
+                            "конфиг {} недоступен для записи; проверьте владельца папки и права",
+                            "Konfiguration {} ist nicht schreibbar; prüfe Eigentümer und Rechte des Ordners",
+                            "la configuration {} n'est pas modifiable ; vérifiez le propriétaire et les droits du dossier",
+                            "no se puede escribir en la configuración {}; revisa el propietario y los permisos de la carpeta",
+                            "a configuração {} não pode ser escrita; verifique o proprietário e as permissões da pasta",
+                        ),
+                        std::slice::from_ref(path),
+                    )
+                }
+            }
+            DiagnosticKind::Hotkey { error } => match error {
+                Some(error) => fill(
+                    pick(
+                        lang,
+                        "global hotkey error: {}",
+                        "ошибка глобальной горячей клавиши: {}",
+                        "Fehler bei der globalen Tastenkombination: {}",
+                        "erreur du raccourci global : {}",
+                        "error del atajo global: {}",
+                        "erro do atalho global: {}",
+                    ),
+                    std::slice::from_ref(error),
+                ),
+                None => pick(
+                    lang,
+                    "global hotkey has no reported errors",
+                    "глобальная горячая клавиша работает без ошибок",
+                    "globale Tastenkombination meldet keine Fehler",
+                    "le raccourci global ne signale aucune erreur",
+                    "el atajo global no informa errores",
+                    "o atalho global não reporta erros",
+                )
+                .to_string(),
+            },
+            DiagnosticKind::Session {
+                profile,
+                cps,
+                clicks,
+                limit,
+            } => fill(
+                pick(
+                    lang,
+                    "session: profile “{}”, {} CPS, {} clicks (limit {})",
+                    "сессия: профиль «{}», {} CPS, {} кликов (лимит {})",
+                    "Sitzung: Profil „{}“, {} CPS, {} Klicks (Limit {})",
+                    "session : profil « {} », {} CPS, {} clics (limite {})",
+                    "sesión: perfil «{}», {} CPS, {} clics (límite {})",
+                    "sessão: perfil “{}”, {} CPS, {} cliques (limite {})",
+                ),
+                &[
+                    profile.clone(),
+                    number(*cps),
+                    clicks.to_string(),
+                    limit_text(lang, *limit),
+                ],
+            ),
+            DiagnosticKind::Elevation { elevated } => {
+                if *elevated {
+                    pick(
+                        lang,
+                        "running with administrator rights",
+                        "запущено с правами администратора",
+                        "läuft mit Administratorrechten",
+                        "exécuté avec les droits d'administrateur",
+                        "ejecutándose con permisos de administrador",
+                        "em execução com direitos de administrador",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "not running as administrator; hotkeys and clicks may not reach elevated windows",
+                        "запущено без прав администратора; горячие клавиши и клики могут не доходить до окон с повышенными правами",
+                        "läuft nicht als Administrator; Tastenkürzel und Klicks erreichen erhöhte Fenster möglicherweise nicht",
+                        "exécuté sans droits d'administrateur ; les raccourcis et clics peuvent ne pas atteindre les fenêtres élevées",
+                        "ejecutándose sin permisos de administrador; los atajos y clics pueden no llegar a ventanas elevadas",
+                        "em execução sem direitos de administrador; atalhos e cliques podem não chegar a janelas elevadas",
+                    )
+                    .to_string()
+                }
+            }
+        };
+        lines.push(format!("[{}] {}", diagnostic_label(lang, item.level), text));
+    }
+    lines.join("\n")
+}
+
 pub fn mixed_start(lang: Lang) -> String {
     pick(
         lang,

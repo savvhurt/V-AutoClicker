@@ -14,7 +14,8 @@ mod reply;
 
 pub use intent::{Change, Intent, QueryKind, Slots, confirmation};
 pub use reply::{
-    SettingsDetails, answer_clicks, answer_explain, answer_profile, answer_settings, answer_speed,
+    DiagnosticItem, DiagnosticKind, DiagnosticLevel, SettingsDetails, answer_clicks,
+    answer_diagnostics, answer_explain, answer_profile, answer_settings, answer_speed,
     answer_status, profile_missing, start, starting, stopping,
 };
 
@@ -1298,11 +1299,19 @@ mod tests {
             let settings = answer_settings(lang, &details);
             assert!(settings.contains("12.5"), "{lang:?}: {settings}");
             assert!(!answer_explain(lang, &details).is_empty(), "{lang:?}");
+            let diagnostics = answer_diagnostics(
+                lang,
+                &[DiagnosticItem {
+                    level: DiagnosticLevel::Ok,
+                    kind: DiagnosticKind::Version("0.15.1".to_string()),
+                }],
+            );
+            assert!(diagnostics.contains("0.15.1"), "{lang:?}: {diagnostics}");
         }
     }
 
     #[test]
-    fn explain_is_recognised_in_all_languages() {
+    fn explain_and_diagnostics_are_recognised_in_all_languages() {
         let bot = trained();
         let explains = [
             (Lang::En, "explain my settings", QueryKind::Explain),
@@ -1313,6 +1322,22 @@ mod tests {
             (Lang::Pt, "explique as configurações", QueryKind::Explain),
         ];
         for (lang, text, kind) in explains {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(response.action, Action::Answer(answer) if answer == kind),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+        let diagnostics = [
+            (Lang::En, "run diagnostics", QueryKind::Diagnostics),
+            (Lang::Ru, "диагностика", QueryKind::Diagnostics),
+            (Lang::De, "diagnose", QueryKind::Diagnostics),
+            (Lang::Fr, "diagnostic", QueryKind::Diagnostics),
+            (Lang::Es, "diagnóstico", QueryKind::Diagnostics),
+            (Lang::Pt, "diagnóstico", QueryKind::Diagnostics),
+        ];
+        for (lang, text, kind) in diagnostics {
             let response = bot.respond(text, lang);
             assert!(
                 matches!(response.action, Action::Answer(answer) if answer == kind),

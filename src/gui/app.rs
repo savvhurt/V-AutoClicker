@@ -16,7 +16,7 @@ use super::config::{
 };
 use super::profiles::{self, ActiveProfile, Preset, Profile};
 use super::worker::{Command, Event, Worker};
-use super::{theme, widgets};
+use super::{diagnostics, theme, widgets};
 
 use crate::chat::{
     self, Action as ChatAction, Change as ChatChange, ChatBot, Intent as ChatIntent,
@@ -153,6 +153,8 @@ struct ChatMessage {
     /// Parsed intent, confidence and changes, shown only when “Why?” is open.
     details: Option<String>,
     show_details: bool,
+    /// True for a diagnostic answer, which offers a copy button.
+    diagnostics: bool,
 }
 
 impl ChatMessage {
@@ -163,6 +165,7 @@ impl ChatMessage {
             suggestions: Vec::new(),
             details: None,
             show_details: false,
+            diagnostics: false,
         }
     }
 
@@ -173,6 +176,7 @@ impl ChatMessage {
             suggestions: Vec::new(),
             details: Some(details),
             show_details: false,
+            diagnostics: false,
         }
     }
 }
@@ -3495,6 +3499,7 @@ impl GuiApp {
             suggestions: Vec::new(),
             details: None,
             show_details: false,
+            diagnostics: false,
         });
     }
 
@@ -3543,6 +3548,7 @@ impl GuiApp {
 
         let mut reply = response.reply;
         let mut suggestions = Vec::new();
+        let mut is_diagnostics = false;
         match &response.action {
             ChatAction::Apply(change) => {
                 self.record_undo();
@@ -3590,15 +3596,16 @@ impl GuiApp {
                 suggestions: ranked,
             } => suggestions = ranked.clone(),
             ChatAction::Answer(kind) => {
+                is_diagnostics = matches!(kind, chat::QueryKind::Diagnostics);
                 reply = self.answer_query(*kind);
                 self.chat.confirm_start = false;
             }
             ChatAction::Help | ChatAction::Ask { .. } | ChatAction::None => {}
         }
 
-        self.chat
-            .history
-            .push(ChatMessage::assistant_with_details(reply, details));
+        let mut message = ChatMessage::assistant_with_details(reply, details);
+        message.diagnostics = is_diagnostics;
+        self.chat.history.push(message);
         let message = self
             .chat
             .history
@@ -3718,6 +3725,7 @@ impl GuiApp {
             }
             chat::QueryKind::Settings => chat::answer_settings(self.lang, &self.settings_details()),
             chat::QueryKind::Explain => chat::answer_explain(self.lang, &self.settings_details()),
+            chat::QueryKind::Diagnostics => self.diagnostics_text(),
         }
     }
 
@@ -3746,6 +3754,34 @@ impl GuiApp {
             starting: self.starting || self.start_guard.is_some(),
             session_clicks: self.session_clicks,
         }
+    }
+
+    fn diagnostics_text(&self) -> String {
+        let (display, uinput_access, uinput_module, udev_rule) = diagnostics::probes();
+        let (config_path, config_writable) = diagnostics::config_status();
+        let runtime = diagnostics::Runtime {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            platform: diagnostics::platform_label(),
+            online: self.online,
+            daemon_error: self.daemon_error.clone(),
+            protocol: self.daemon_protocol,
+            expected_protocol: crate::state::PROTOCOL,
+            clicking: self.enabled,
+            starting: self.starting || self.start_guard.is_some(),
+            hotkey_error: self.daemon_hotkey_error.clone(),
+            profile: self.profile_label(&self.active_profile),
+            cps: self.settings.cps,
+            clicks: self.session_clicks,
+            limit: self.settings.limit,
+            config_path,
+            config_writable,
+            display,
+            uinput_access,
+            uinput_module,
+            udev_rule,
+            elevated: diagnostics::elevation_probe(),
+        };
+        chat::answer_diagnostics(self.lang, &diagnostics::collect(&runtime))
     }
 
     fn apply_chat_change(&mut self, ctx: &egui::Context, change: &ChatChange) -> Option<String> {
@@ -3858,9 +3894,11 @@ impl GuiApp {
         let mut plan_apply = false;
         let mut plan_cancel = false;
         let mut toggle_why: Option<usize> = None;
+        let mut copy_diagnostics: Option<usize> = None;
         let mut picked: Option<String> = None;
         let mut quick_help = false;
         let mut quick_explain = false;
+        let mut quick_diagnostics = false;
         let mut quick_toggle = false;
         let mut quick_undo = false;
         let close_label = self.t(Key::ChatClose);
@@ -3876,7 +3914,9 @@ impl GuiApp {
         let title = self.t(Key::ChatTitle);
         let quick_help_label = self.t(Key::ChatQuickHelp);
         let quick_explain_label = self.t(Key::ChatQuickExplain);
+        let quick_diagnostics_label = self.t(Key::ChatQuickDiagnostics);
         let quick_undo_label = self.t(Key::ChatQuickUndo);
+        let copy_diagnostics_label = self.t(Key::ChatCopyDiagnostics);
         let quick_toggle_label = if self.clicking_active() {
             self.t(Key::TrayStop)
         } else {
@@ -3977,6 +4017,17 @@ impl GuiApp {
                                 toggle_why = Some(index);
                             }
                         }
+                        if message.diagnostics
+                            && widgets::text_button(
+                                ui,
+                                copy_diagnostics_label,
+                                theme::muted(),
+                                theme::accent(),
+                            )
+                            .clicked()
+                        {
+                            copy_diagnostics = Some(index);
+                        }
                         if !message.suggestions.is_empty() {
                             ui.add_space(2.0);
                             ui.horizontal_wrapped(|ui| {
@@ -4027,6 +4078,16 @@ impl GuiApp {
                     .clicked()
                 {
                     quick_explain = true;
+                }
+                if widgets::text_button(
+                    ui,
+                    quick_diagnostics_label,
+                    theme::muted(),
+                    theme::accent(),
+                )
+                .clicked()
+                {
+                    quick_diagnostics = true;
                 }
                 if widgets::text_button(
                     ui,
@@ -4138,6 +4199,11 @@ impl GuiApp {
                 message.show_details = !message.show_details;
             }
         }
+        if let Some(index) = copy_diagnostics {
+            if let Some(message) = self.chat.history.get(index) {
+                ctx.copy_text(message.text.clone());
+            }
+        }
         if quick_help {
             self.chat
                 .history
@@ -4146,6 +4212,12 @@ impl GuiApp {
         if quick_explain {
             let reply = self.answer_query(chat::QueryKind::Explain);
             self.chat.history.push(ChatMessage::assistant(reply));
+        }
+        if quick_diagnostics {
+            let reply = self.answer_query(chat::QueryKind::Diagnostics);
+            let mut message = ChatMessage::assistant(reply);
+            message.diagnostics = true;
+            self.chat.history.push(message);
         }
         if quick_toggle {
             if self.clicking_active() {

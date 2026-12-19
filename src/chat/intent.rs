@@ -139,6 +139,7 @@ pub enum QueryKind {
     Profile,
     Clicks,
     Explain,
+    Diagnostics,
 }
 
 #[derive(Default)]
@@ -485,6 +486,62 @@ fn any_phrase(text: &str, phrases: &[&str]) -> bool {
 /// “speed” stays a prompt while “what is the current speed” is a question.
 pub fn query_kind(text: &str) -> Option<QueryKind> {
     let lower = text.to_lowercase();
+
+    if any_phrase(
+        &lower,
+        &[
+            "diagnostics",
+            "diagnostic",
+            "diagnose",
+            "troubleshoot",
+            "what is wrong",
+            "what's wrong",
+            "why is it not working",
+            "why doesn't it work",
+            "why does not it work",
+            "check the system",
+            "check system",
+            "check setup",
+            "system check",
+            "диагностика",
+            "диагностику",
+            "проверь систему",
+            "проверка системы",
+            "что не работает",
+            "почему не работает",
+            "в чём проблема",
+            "в чем проблема",
+            "diagnose ausführen",
+            "fehlerbehebung",
+            "was ist falsch",
+            "warum funktioniert es nicht",
+            "system prüfen",
+            "prüfe das system",
+            "diagnostic",
+            "diagnostique",
+            "qu'est-ce qui ne va pas",
+            "pourquoi ça ne marche pas",
+            "pourquoi cela ne fonctionne pas",
+            "vérifier le système",
+            "vérifie le système",
+            "diagnóstico",
+            "diagnostico",
+            "qué está mal",
+            "que esta mal",
+            "por qué no funciona",
+            "por que no funciona",
+            "comprobar el sistema",
+            "revisar el sistema",
+            "o que está errado",
+            "o que esta errado",
+            "por que não funciona",
+            "por que nao funciona",
+            "verificar o sistema",
+            "testar o sistema",
+        ],
+    ) {
+        return Some(QueryKind::Diagnostics);
+    }
 
     if any_phrase(
         &lower,

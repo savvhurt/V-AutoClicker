@@ -2043,7 +2043,23 @@ define_strings! {
         "Explicar ajustes",
         "Explicar configurações"
     ],
+    ChatQuickDiagnostics: [
+        "Diagnostics",
+        "Диагностика",
+        "Diagnose",
+        "Diagnostic",
+        "Diagnóstico",
+        "Diagnóstico"
+    ],
     ChatQuickUndo: ["Undo", "Отменить", "Rückgängig", "Annuler la modification", "Deshacer", "Desfazer"],
+    ChatCopyDiagnostics: [
+        "Copy diagnostics",
+        "Скопировать диагностику",
+        "Diagnose kopieren",
+        "Copier le diagnostic",
+        "Copiar diagnóstico",
+        "Copiar diagnóstico"
+    ],
 }
 
 #[cfg(test)]

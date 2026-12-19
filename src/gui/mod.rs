@@ -1,5 +1,6 @@
 mod app;
 pub(crate) mod config;
+mod diagnostics;
 mod profiles;
 mod theme;
 #[cfg(windows)]
