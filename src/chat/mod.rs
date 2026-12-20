@@ -1278,6 +1278,7 @@ mod tests {
                 jitter_pct: 10.0,
                 delay_ms: 250.0,
                 limit: 10,
+                duration_secs: 30,
                 multi_click: 2,
                 mode: crate::state::ClickMode::Cursor,
                 button: crate::state::Button::Left,

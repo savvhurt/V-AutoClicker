@@ -380,6 +380,7 @@ pub struct Config {
     pub reduce_motion: bool,
     pub high_contrast: bool,
     pub glass_opacity: u8,
+    pub interface_scale: f32,
     pub language: Language,
     pub simple_mode: bool,
     pub always_on_top: bool,
@@ -402,6 +403,7 @@ impl Default for Config {
             reduce_motion: false,
             high_contrast: false,
             glass_opacity: DEFAULT_GLASS_OPACITY,
+            interface_scale: 0.0,
             language: Language::Auto,
             simple_mode: false,
             always_on_top: false,
@@ -453,6 +455,8 @@ pub(super) struct PersistedClickSettings {
     #[serde(default)]
     limit: u64,
     #[serde(default)]
+    duration_secs: u64,
+    #[serde(default)]
     delay_ms: f64,
     #[serde(default = "default_multi_click")]
     multi_click: u8,
@@ -478,6 +482,7 @@ impl PersistedClickSettings {
             hold_ms: settings.hold_ms(),
             jitter_pct: settings.jitter_pct,
             limit: settings.limit,
+            duration_secs: settings.duration_secs(),
             delay_ms: settings.delay_ms(),
             multi_click: settings.multi_click,
             mode: settings.mode.as_str().to_string(),
@@ -517,6 +522,8 @@ struct PersistedSettings {
     high_contrast: bool,
     #[serde(default = "default_glass_opacity")]
     glass_opacity: u8,
+    #[serde(default)]
+    interface_scale: f32,
     #[serde(default = "default_language")]
     language: String,
     #[serde(default)]
@@ -548,6 +555,7 @@ impl PersistedSettings {
             reduce_motion: config.reduce_motion,
             high_contrast: config.high_contrast,
             glass_opacity: config.glass_opacity,
+            interface_scale: config.interface_scale,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
             always_on_top: config.always_on_top,
@@ -690,6 +698,8 @@ fn default_hotkey() -> String {
 const DEFAULT_GLASS_OPACITY: u8 = 55;
 const MIN_GLASS_OPACITY: u8 = 10;
 const MAX_GLASS_OPACITY: u8 = 100;
+pub(super) const MIN_INTERFACE_SCALE: f32 = 0.75;
+pub(super) const MAX_INTERFACE_SCALE: f32 = 1.5;
 
 fn default_theme() -> String {
     Theme::Paper.as_str().to_string()
@@ -907,6 +917,14 @@ fn parse_config(text: &str) -> Result<Loaded> {
     let glass_opacity = persisted
         .glass_opacity
         .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
+    let interface_scale =
+        if !persisted.interface_scale.is_finite() || persisted.interface_scale <= 0.0 {
+            0.0
+        } else {
+            persisted
+                .interface_scale
+                .clamp(MIN_INTERFACE_SCALE, MAX_INTERFACE_SCALE)
+        };
 
     let language = match Language::parse(&persisted.language) {
         Some(language) => language,
@@ -929,6 +947,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         reduce_motion: persisted.reduce_motion,
         high_contrast: persisted.high_contrast,
         glass_opacity,
+        interface_scale,
         language,
         simple_mode: persisted.simple_mode,
         always_on_top: persisted.always_on_top,
@@ -995,6 +1014,7 @@ fn parse_settings(persisted: &PersistedClickSettings) -> Result<Settings> {
         persisted.jitter_pct,
     )?
     .with_limit(persisted.limit)?
+    .with_duration_secs(persisted.duration_secs)?
     .with_delay_ms(persisted.delay_ms)?
     .with_multi_click(persisted.multi_click)?
     .with_mode(mode)
@@ -1289,6 +1309,8 @@ mod tests {
                 .unwrap()
                 .with_limit(500)
                 .unwrap()
+                .with_duration_secs(90)
+                .unwrap()
                 .with_delay_ms(250.0)
                 .unwrap()
                 .with_multi_click(2)
@@ -1306,6 +1328,7 @@ mod tests {
             reduce_motion: true,
             high_contrast: true,
             glass_opacity: 70,
+            interface_scale: 1.25,
             language: Language::De,
             simple_mode: true,
             always_on_top: true,
@@ -1339,9 +1362,11 @@ mod tests {
         assert!(parsed.reduce_motion);
         assert!(parsed.high_contrast);
         assert_eq!(parsed.glass_opacity, 70);
+        assert_eq!(parsed.interface_scale, 1.25);
         assert_eq!(parsed.language, "de");
         assert_eq!(parsed.click.multi_click, 2);
         assert_eq!(parsed.click.mode, "sequence");
+        assert_eq!(parsed.click.duration_secs, 90);
         assert_eq!(parsed.click.points.len(), 2);
         assert_eq!(parsed.click.point_interval_ms, 175);
         assert_eq!(parsed.click.random_interval_ms, DEFAULT_RANDOM_INTERVAL_MS);
@@ -1352,10 +1377,12 @@ mod tests {
         assert_eq!(parsed.profiles.len(), 2);
         assert_eq!(parsed.active_profile, "user:Работа");
         assert!(text.contains("[[profiles]]"));
+        assert!(text.contains("interface_scale = 1.25"));
         assert!(!text.contains("ui_scale"));
 
         let settings = parse(&text).unwrap();
         assert_eq!(settings.limit, 500);
+        assert_eq!(settings.duration_secs(), 90);
         assert!((settings.delay_ms() - 250.0).abs() < 1e-9);
         assert_eq!(settings.multi_click, 2);
         assert_eq!(settings.mode, ClickMode::Sequence);
@@ -1369,6 +1396,7 @@ mod tests {
         let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n";
         let settings = parse(text).unwrap();
         assert_eq!(settings.limit, 0);
+        assert_eq!(settings.duration_secs(), 0);
         assert_eq!(settings.delay_ms(), 0.0);
         assert_eq!(settings.multi_click, 1);
         assert_eq!(settings.mode, ClickMode::Cursor);
@@ -1381,6 +1409,7 @@ mod tests {
         assert!(!persisted.always_on_top);
         assert!(!persisted.random_theme_on_start);
         assert!(!persisted.high_contrast);
+        assert_eq!(persisted.interface_scale, 0.0);
         assert!(persisted.check_updates);
     }
 
@@ -1446,6 +1475,34 @@ mod tests {
                     mode = \"random\"\nrandom_interval_ms = 1\n";
         let settings = parse(text).unwrap();
         assert!((settings.random_interval_ms() - DEFAULT_RANDOM_INTERVAL_MS as f64).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duration_and_interface_scale_round_trip_and_clamp() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    duration_secs = 120\ninterface_scale = 1.3\n";
+        let loaded = parse_config(text).unwrap();
+        assert_eq!(loaded.config.settings.duration_secs(), 120);
+        assert!((loaded.config.interface_scale - 1.3).abs() < 1e-6);
+        assert!(loaded.warning.is_none());
+
+        // Too large a manual scale is clamped and zero means automatic.
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    interface_scale = 5.0\n";
+        let loaded = parse_config(text).unwrap();
+        assert!((loaded.config.interface_scale - MAX_INTERFACE_SCALE).abs() < 1e-6);
+
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    interface_scale = -1.0\n";
+        let loaded = parse_config(text).unwrap();
+        assert_eq!(loaded.config.interface_scale, 0.0);
+
+        // Invalid durations are rejected like other click settings.
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    duration_secs = 86401\n";
+        let loaded = parse_config(text).unwrap();
+        assert_eq!(loaded.config.settings.duration_secs(), 0);
+        assert!(loaded.warning.is_some());
     }
 
     #[test]

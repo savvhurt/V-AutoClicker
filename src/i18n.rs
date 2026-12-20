@@ -499,6 +499,38 @@ define_strings! {
         "{} pulsaciones. Inicia de nuevo o cambia el límite.",
         "{} pressões. Inicie novamente ou altere o limite."
     ],
+    HeroTimeDone: [
+        "Time is up",
+        "Время вышло",
+        "Zeit abgelaufen",
+        "Temps écoulé",
+        "Tiempo agotado",
+        "Tempo esgotado"
+    ],
+    HeroTimeLeft: [
+        "{} left",
+        "Осталось {}",
+        "Noch {}",
+        "Reste {}",
+        "Quedan {}",
+        "Restam {}"
+    ],
+    HeroTimeText: [
+        "{} session clicks. Start again or change the time limit.",
+        "{} кликов сессии. Запустите снова или измените лимит времени.",
+        "{} Klicks in dieser Sitzung. Erneut starten oder das Zeitlimit ändern.",
+        "{} clics pour cette session. Relancez ou modifiez la limite de temps.",
+        "{} clics de la sesión. Inicia de nuevo o cambia el límite de tiempo.",
+        "{} cliques da sessão. Inicie novamente ou altere o limite de tempo."
+    ],
+    HeroKeyTimeText: [
+        "{} key presses. Start again or change the time limit.",
+        "{} нажатий. Запустите снова или измените лимит времени.",
+        "{} Tastendrücke. Erneut starten oder das Zeitlimit ändern.",
+        "{} frappes. Relancez ou modifiez la limite de temps.",
+        "{} pulsaciones. Inicia de nuevo o cambia el límite de tiempo.",
+        "{} pressões. Inicie novamente ou altere o limite de tempo."
+    ],
     HeroStopped: ["Clicks stopped", "Клики остановлены", "Klicks gestoppt", "Clics arrêtés", "Clics detenidos", "Cliques parados"],
     HeroMovePointer: [
         "Move the pointer",
@@ -549,14 +581,24 @@ define_strings! {
         "PULSACIONES DE LA SESIÓN",
         "PRESSÕES DA SESSÃO"
     ],
+    MetricTimeLeft: [
+        "Time left",
+        "Осталось",
+        "Restzeit",
+        "Temps restant",
+        "Tiempo restante",
+        "Tempo restante"
+    ],
     UnitPieces: ["PCS", "ШТ", "STK", "PCS", "UDS", "UN"],
     UnitMs: ["MS", "МС", "MS", "MS", "MS", "MS"],
+    UnitSeconds: ["S", "С", "S", "S", "S", "S"],
     Enabled: ["ON", "ВКЛ", "EIN", "ACTIF", "ACTIVADO", "ATIVADO"],
     NoticeError: ["ERROR", "ОШИБКА", "FEHLER", "ERREUR", "ERROR", "ERRO"],
     NoticeSystem: ["SYSTEM", "СИСТЕМА", "SYSTEM", "SYSTÈME", "SISTEMA", "SISTEMA"],
     NoticeHotkey: ["HOTKEY", "ХОТКЕЙ", "TASTE", "RACCOURCI", "ATAJO", "ATALHO"],
     NoticeStart: ["START", "СТАРТ", "START", "DÉMARRAGE", "INICIO", "INÍCIO"],
     NoticeLimit: ["LIMIT", "ЛИМИТ", "LIMIT", "LIMITE", "LÍMITE", "LIMITE"],
+    NoticeTime: ["TIME", "ВРЕМЯ", "ZEIT", "TEMPS", "TIEMPO", "TEMPO"],
     NoticeDaemon: ["DAEMON", "ДЕМОН", "DAEMON", "DÉMON", "DAEMON", "DAEMON"],
     NoticeReady: ["READY", "ГОТОВО", "BEREIT", "PRÊT", "LISTO", "PRONTO"],
     NoticeStartsIn: [
@@ -574,6 +616,14 @@ define_strings! {
         "{} clics de la session effectués.",
         "{} clics de la sesión completados.",
         "{} cliques da sessão concluídos."
+    ],
+    NoticeTimeDone: [
+        "Time limit reached after {} session clicks.",
+        "Лимит времени достигнут: {} кликов сессии.",
+        "Zeitlimit nach {} Klicks dieser Sitzung erreicht.",
+        "Limite de temps atteinte après {} clics de la session.",
+        "Límite de tiempo alcanzado tras {} clics de la sesión.",
+        "Limite de tempo atingido após {} cliques da sessão."
     ],
     NoticeDaemonDown: [
         "Not running — starts together with clicking.",
@@ -660,6 +710,30 @@ define_strings! {
         "Variação aleatória do intervalo"
     ],
     RowLimit: ["Limit", "Лимит", "Limit", "Limite", "Límite", "Limite"],
+    RowDuration: [
+        "Time limit",
+        "Лимит времени",
+        "Zeitlimit",
+        "Limite de temps",
+        "Límite de tiempo",
+        "Limite de tempo"
+    ],
+    HintDuration: [
+        "Stop the session after this many seconds. 0 disables the limit",
+        "Остановить сессию через столько секунд. 0 отключает лимит",
+        "Sitzung nach so vielen Sekunden stoppen. 0 hebt das Limit auf",
+        "Arrêter la session après ce nombre de secondes. 0 désactive la limite",
+        "Detener la sesión después de estos segundos. 0 desactiva el límite",
+        "Parar a sessão após estes segundos. 0 desativa o limite"
+    ],
+    HintDurationOn: [
+        "Session stops automatically after {}.",
+        "Сессия автоматически остановится через {}.",
+        "Die Sitzung stoppt automatisch nach {}.",
+        "La session s'arrête automatiquement après {}.",
+        "La sesión se detiene automáticamente después de {}.",
+        "A sessão para automaticamente após {}."
+    ],
     HintLimit: [
         "Clicks per session. 0 means unlimited",
         "Сколько кликов сделать за сессию. 0 — без ограничения",
@@ -1476,12 +1550,12 @@ define_strings! {
         "Restaurar as configurações padrão?"
     ],
     DefaultsText: [
-        "Click settings, mode, points, hotkeys, theme and language return to defaults. Autostart and tray preferences are kept.",
-        "Настройки кликов, режим, точки, горячие клавиши, тема и язык вернутся к значениям по умолчанию. Автозапуск и трей сохранятся.",
-        "Klick-Einstellungen, Modus, Punkte, Tasten, Design und Sprache werden zurückgesetzt. Autostart und Infobereich bleiben erhalten.",
-        "Les réglages de clic, le mode, les points, les raccourcis, le thème et la langue reviennent aux valeurs par défaut. Le démarrage automatique et la zone de notification sont conservés.",
-        "La configuración de clics, el modo, los puntos, los atajos, el tema y el idioma vuelven a los valores predeterminados. El inicio automático y la bandeja se mantienen.",
-        "As configurações de clique, o modo, os pontos, os atalhos, o tema e o idioma voltam aos padrões. A inicialização automática e a bandeja são mantidas."
+        "Click settings, mode, points, hotkeys, theme, language and interface scale return to defaults. Autostart and tray preferences are kept.",
+        "Настройки кликов, режим, точки, горячие клавиши, тема, язык и масштаб интерфейса вернутся к значениям по умолчанию. Автозапуск и трей сохранятся.",
+        "Klick-Einstellungen, Modus, Punkte, Tasten, Design, Sprache und Oberflächenskalierung werden zurückgesetzt. Autostart und Infobereich bleiben erhalten.",
+        "Les réglages de clic, le mode, les points, les raccourcis, le thème, la langue et l'échelle de l'interface reviennent aux valeurs par défaut. Le démarrage automatique et la zone de notification sont conservés.",
+        "La configuración de clics, el modo, los puntos, los atajos, el tema, el idioma y la escala de la interfaz vuelven a los valores predeterminados. El inicio automático y la bandeja se mantienen.",
+        "As configurações de clique, o modo, os pontos, os atalhos, o tema, o idioma e a escala da interface voltam aos padrões. A inicialização automática e a bandeja são mantidas."
     ],
     DefaultsConfirm: ["RESTORE", "СБРОСИТЬ", "ZURÜCKSETZEN", "RÉTABLIR", "RESTABLECER", "RESTAURAR"],
     DefaultsDone: [
@@ -1493,6 +1567,23 @@ define_strings! {
         "Configurações padrão restauradas."
     ],
     RowLanguage: ["Language", "Язык", "Sprache", "Langue", "Idioma", "Idioma"],
+    RowInterfaceScale: [
+        "Interface scale",
+        "Масштаб интерфейса",
+        "Oberflächenskalierung",
+        "Échelle de l'interface",
+        "Escala de la interfaz",
+        "Escala da interface"
+    ],
+    HintInterfaceScale: [
+        "Auto fits small screens; a manual scale stays within the screen",
+        "Авто подгоняет под небольшой экран; ручной масштаб не выходит за пределы экрана",
+        "Automatisch passt sich an kleine Bildschirme an; manuelle Skalierung bleibt im Bildschirm",
+        "Auto s'adapte aux petits écrans ; l'échelle manuelle reste dans l'écran",
+        "Automático se ajusta a pantallas pequeñas; la escala manual no sale de la pantalla",
+        "Automático ajusta a ecrãs pequenos; a escala manual mantém-se dentro do ecrã"
+    ],
+    ScaleAuto: ["Auto", "Авто", "Auto", "Auto", "Auto", "Auto"],
     HintLanguage: [
         "Interface language; Auto follows the system",
         "Язык интерфейса; «Авто» берёт системный",

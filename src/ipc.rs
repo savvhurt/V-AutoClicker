@@ -399,6 +399,7 @@ fn parse_settings(
     };
 
     let mut mode = None;
+    let mut explicit_mode = false;
     let mut target = None;
     let mut points = Vec::new();
     let mut interval_ms = crate::state::DEFAULT_POINT_INTERVAL_MS;
@@ -408,6 +409,7 @@ fn parse_settings(
     if let Some(value) = parts.next() {
         if let Some(parsed) = ClickMode::parse(value) {
             mode = Some(parsed);
+            explicit_mode = true;
 
             match parsed {
                 ClickMode::Cursor => {}
@@ -470,6 +472,16 @@ fn parse_settings(
         }
     }
 
+    let duration = match parts.next() {
+        Some(_) if !explicit_mode => {
+            return Err(format!("ERR too many arguments for {command}\n"));
+        }
+        Some(value) => value
+            .parse::<u64>()
+            .map_err(|_| "ERR invalid duration\n".to_string())?,
+        None => 0,
+    };
+
     if parts.next().is_some() {
         return Err(format!("ERR too many arguments for {command}\n"));
     }
@@ -482,6 +494,7 @@ fn parse_settings(
 
     Settings::new(cps, button, hold_ms, jitter_pct)
         .and_then(|settings| settings.with_limit(limit))
+        .and_then(|settings| settings.with_duration_secs(duration))
         .and_then(|settings| settings.with_delay_ms(delay_ms))
         .and_then(|settings| settings.with_multi_click(multi_click))
         .map(|settings| settings.with_mode(mode).with_key(key))
@@ -511,6 +524,7 @@ fn read_point(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Status;
 
     #[test]
     fn toggle_command_changes_state() {
@@ -576,6 +590,33 @@ mod tests {
         let status = shared.status();
         assert_eq!(status.settings.limit, 42);
         assert!((status.settings.delay_ms() - 300.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn commands_accept_a_trailing_duration_in_every_mode() {
+        let shared = SharedState::new(Settings::default(), false);
+        let cases = [
+            ("SET 125 right 5 10 0 0 1 cursor 30", 30),
+            ("SET 50 left 10 0 0 0 1 point -10 20 45", 45),
+            ("SET 50 left 10 0 0 0 1 sequence 100 2 1 2 3 4 60", 60),
+            ("SET 50 left 10 0 0 0 1 random 750 90", 90),
+            ("SET 50 left 10 0 0 0 1 hold 120", 120),
+            ("SET 50 left 10 0 0 0 1 keys ctrl+shift+a 150", 150),
+        ];
+        for (command, seconds) in cases {
+            assert_eq!(process(command, &shared), "OK\n", "{command}");
+            assert_eq!(shared.status().settings.duration_secs(), seconds);
+        }
+
+        assert_eq!(process("ON 50 left 10 0 0 0 1 cursor 20", &shared), "OK\n");
+        let status = Status::from_wire(&process("STATUS", &shared)).unwrap();
+        assert!(status.enabled);
+        assert_eq!(status.settings.duration_secs(), 20);
+        assert!(status.deadline_left_ms > 19_000);
+
+        assert!(process("SET 50 left 10 0 0 0 1 cursor nope", &shared).starts_with("ERR "));
+        assert!(process("SET 50 left 10 0 0 0 1 cursor 86401", &shared).starts_with("ERR "));
+        assert!(process("SET 50 left 10 0 0 0 1 cursor 10 20", &shared).starts_with("ERR "));
     }
 
     #[test]

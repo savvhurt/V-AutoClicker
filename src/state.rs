@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 pub const MAX_LIMIT: u64 = 1_000_000_000;
 pub const MAX_DELAY_MS: f64 = 10_000.0;
+pub const MAX_DURATION_SECS: u64 = 86_400;
 pub const MAX_MULTI_CLICK: u8 = 3;
 pub const MAX_POINTS: usize = 16;
 pub const MAX_POINT_INTERVAL_MS: u32 = 60_000;
@@ -302,6 +303,7 @@ pub struct Settings {
     pub hold: Duration,
     pub jitter_pct: f64,
     pub limit: u64,
+    pub duration: Duration,
     pub delay: Duration,
     pub multi_click: u8,
     pub mode: ClickMode,
@@ -320,6 +322,7 @@ impl Default for Settings {
             hold: Duration::from_millis(10),
             jitter_pct: 0.0,
             limit: 0,
+            duration: Duration::ZERO,
             delay: Duration::ZERO,
             multi_click: 1,
             mode: ClickMode::Cursor,
@@ -350,6 +353,7 @@ impl Settings {
             hold: Duration::from_secs_f64(hold_ms / 1000.0),
             jitter_pct,
             limit: 0,
+            duration: Duration::ZERO,
             delay: Duration::ZERO,
             multi_click: 1,
             ..Self::default()
@@ -362,6 +366,18 @@ impl Settings {
         }
         self.limit = limit;
         Ok(self)
+    }
+
+    pub fn with_duration_secs(mut self, seconds: u64) -> Result<Self> {
+        if seconds > MAX_DURATION_SECS {
+            bail!("time limit must be between 0 and {MAX_DURATION_SECS} seconds (0 disables it)");
+        }
+        self.duration = Duration::from_secs(seconds);
+        Ok(self)
+    }
+
+    pub fn duration_secs(&self) -> u64 {
+        self.duration.as_secs()
     }
 
     pub fn with_delay_ms(mut self, delay_ms: f64) -> Result<Self> {
@@ -439,6 +455,7 @@ impl Settings {
     pub fn equivalent(&self, other: &Self) -> bool {
         self.button == other.button
             && self.limit == other.limit
+            && self.duration == other.duration
             && self.multi_click == other.multi_click
             && self.mode == other.mode
             && self.target == other.target
@@ -528,6 +545,13 @@ impl Settings {
             ClickMode::Keys => {
                 wire.push_str(&format!(" {}", self.key));
             }
+        }
+
+        // Optional trailing field. Older daemons that predate the time limit
+        // never receive it because zero is the default when the token is
+        // missing.
+        if !self.duration.is_zero() {
+            wire.push_str(&format!(" {}", self.duration.as_secs()));
         }
 
         wire
@@ -656,7 +680,7 @@ impl Status {
         };
 
         format!(
-            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
+            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
             self.protocol,
             self.enabled,
             format_number(self.settings.cps),
@@ -664,6 +688,7 @@ impl Status {
             format_number(self.settings.hold_ms()),
             format_number(self.settings.jitter_pct),
             self.settings.limit,
+            self.settings.duration_secs(),
             format_number(self.settings.delay_ms()),
             self.settings.multi_click,
             self.settings.mode,
@@ -714,7 +739,7 @@ impl Status {
             concat!(
                 "{{\"running\":true,\"protocol\":{},\"enabled\":{},\"cps\":{},",
                 "\"actual_cps\":{},\"button\":\"{}\",\"hold_ms\":{},\"jitter_pct\":{},",
-                "\"limit\":{},\"delay_ms\":{},\"multi_click\":{},\"mode\":\"{}\",",
+                "\"limit\":{},\"duration_secs\":{},\"delay_ms\":{},\"multi_click\":{},\"mode\":\"{}\",",
                 "\"key\":{},\"target\":{},\"points\":[{}],\"point_interval_ms\":{},",
                 "\"random_interval_ms\":{},\"clicks\":{},\"session_clicks\":{},",
                 "\"starting\":{},\"delay_left_ms\":{},\"deadline_left_ms\":{},",
@@ -730,6 +755,7 @@ impl Status {
             format_number(self.settings.hold_ms()),
             format_number(self.settings.jitter_pct),
             self.settings.limit,
+            self.settings.duration_secs(),
             format_number(self.settings.delay_ms()),
             self.settings.multi_click,
             self.settings.mode,
@@ -774,6 +800,7 @@ impl Status {
         let mut hold_ms = None;
         let mut jitter_pct = None;
         let mut limit = None;
+        let mut duration_secs = None;
         let mut delay_ms = None;
         let mut multi_click = None;
         let mut mode = None;
@@ -812,6 +839,7 @@ impl Status {
                 "hold_ms" => hold_ms = Some(value.parse::<f64>()?),
                 "jitter_pct" => jitter_pct = Some(value.parse::<f64>()?),
                 "limit" => limit = Some(value.parse::<u64>()?),
+                "duration_secs" => duration_secs = Some(value.parse::<u64>()?),
                 "delay_ms" => delay_ms = Some(value.parse::<f64>()?),
                 "multi_click" => multi_click = Some(value.parse::<u8>()?),
                 "mode" => {
@@ -913,6 +941,7 @@ impl Status {
             jitter_pct.ok_or_else(|| anyhow::anyhow!("status is missing `jitter_pct`"))?,
         )?
         .with_limit(limit.unwrap_or(0))?
+        .with_duration_secs(duration_secs.unwrap_or(0))?
         .with_delay_ms(delay_ms.unwrap_or(0.0))?
         .with_multi_click(multi_click.unwrap_or(1))?
         .with_mode(mode)
@@ -1048,9 +1077,20 @@ impl SharedState {
     pub fn set_settings(&self, settings: Settings) {
         {
             let mut inner = self.inner.lock().unwrap();
+            let duration_changed = inner.settings.duration != settings.duration;
             inner.settings = settings;
             inner.version = inner.version.wrapping_add(1);
             inner.click_times.clear();
+
+            if duration_changed {
+                // A new time limit replaces a one-shot STOP_AFTER override and
+                // restarts the countdown for a running session.
+                inner.pending_duration = None;
+                if inner.enabled {
+                    inner.deadline = (!inner.settings.duration.is_zero())
+                        .then(|| Instant::now() + inner.settings.duration);
+                }
+            }
 
             if inner.enabled
                 && inner.settings.limit > 0
@@ -1136,6 +1176,7 @@ impl SharedState {
         inner.deadline = inner
             .pending_duration
             .take()
+            .or_else(|| (!inner.settings.duration.is_zero()).then_some(inner.settings.duration))
             .map(|duration| Instant::now() + duration);
         inner.stop_reason = None;
         inner.hold_active = false;
@@ -1446,6 +1487,7 @@ mod tests {
         assert!(base.equivalent(&same));
         assert!(!base.equivalent(&different));
         assert!(!base.equivalent(&base.with_multi_click(2).unwrap()));
+        assert!(!base.equivalent(&base.with_duration_secs(10).unwrap()));
     }
 
     #[test]
@@ -1474,6 +1516,12 @@ mod tests {
                 .is_err()
         );
         assert!(Settings::default().with_delay_ms(f64::NAN).is_err());
+        assert!(Settings::default().with_duration_secs(0).is_ok());
+        assert!(
+            Settings::default()
+                .with_duration_secs(MAX_DURATION_SECS + 1)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1490,6 +1538,11 @@ mod tests {
         let multi = base.with_multi_click(3).unwrap();
         assert_eq!(multi.to_wire_command("ON"), "ON 125 left 10 0 0 0 3 cursor");
 
+        let timed = base.with_duration_secs(45).unwrap();
+        assert_eq!(
+            timed.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 cursor 45"
+        );
         let target = base
             .with_mode(ClickMode::Point)
             .with_target(Some(Point::new(-10, 20)))
@@ -1508,6 +1561,12 @@ mod tests {
         assert_eq!(
             sequence.to_wire_command("ON"),
             "ON 125 left 10 0 0 0 1 sequence 250 2 1 2 -3 4"
+        );
+
+        let timed_sequence = sequence.with_duration_secs(45).unwrap();
+        assert_eq!(
+            timed_sequence.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 sequence 250 2 1 2 -3 4 45"
         );
 
         let random = base
@@ -1657,6 +1716,8 @@ mod tests {
         let settings = Settings::new(123.456, Button::Middle, 7.25, 33.5)
             .unwrap()
             .with_limit(500)
+            .unwrap()
+            .with_duration_secs(90)
             .unwrap()
             .with_delay_ms(250.0)
             .unwrap()
@@ -1831,6 +1892,7 @@ mod tests {
         assert_eq!(parsed.hotkey, "");
         assert_eq!(parsed.hotkey_active, "");
         assert_eq!(parsed.settings.limit, 0);
+        assert_eq!(parsed.settings.duration_secs(), 0);
         assert_eq!(parsed.settings.delay, Duration::ZERO);
         assert_eq!(parsed.settings.multi_click, 1);
         assert_eq!(parsed.settings.mode, ClickMode::Cursor);
@@ -1964,11 +2026,64 @@ mod tests {
     }
 
     #[test]
+    fn settings_duration_applies_to_every_session_and_set_rearms_it() {
+        let settings = Settings::default().with_duration_secs(30).unwrap();
+        let shared = SharedState::new(settings, false);
+
+        shared.toggle();
+        assert!(shared.status().deadline_left_ms > 29_000);
+        shared.off();
+        shared.toggle();
+        assert!(shared.status().deadline_left_ms > 29_000);
+
+        // Changing the duration re-arms the countdown from this moment.
+        let extended = shared.status().settings.with_duration_secs(60).unwrap();
+        shared.set_settings(extended);
+        assert!(shared.status().deadline_left_ms > 59_000);
+
+        // Clearing the duration removes the deadline without stopping clicks.
+        let unlimited = shared.status().settings.with_duration_secs(0).unwrap();
+        shared.set_settings(unlimited);
+        assert!(shared.status().enabled);
+        assert_eq!(shared.status().deadline_left_ms, 0);
+    }
+
+    #[test]
+    fn stop_after_overrides_the_settings_duration_for_one_session() {
+        let settings = Settings::default().with_duration_secs(30).unwrap();
+        let shared = SharedState::new(settings, false);
+        shared.stop_after(Some(Duration::from_millis(20)));
+        shared.toggle();
+
+        let version = shared.snapshot().version;
+        assert!(shared.wait_for_stop(version, Duration::from_secs(2)));
+        assert_eq!(shared.status().stop_reason, Some(StopReason::Timer));
+
+        shared.toggle();
+        assert!(shared.status().deadline_left_ms > 29_000);
+        assert_eq!(shared.status().stop_reason, None);
+    }
+
+    #[test]
+    fn changing_the_setting_cancels_an_armed_stop_after_override() {
+        let shared = SharedState::new(Settings::default(), false);
+        shared.stop_after(Some(Duration::from_millis(20)));
+        let updated = shared.status().settings.with_duration_secs(30).unwrap();
+        shared.set_settings(updated);
+        shared.toggle();
+        assert!(shared.status().deadline_left_ms > 29_000);
+        shared.off();
+    }
+
+    #[test]
     fn status_json_is_valid_and_machine_readable() {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
-            settings: Settings::new(12.5, Button::Right, 7.0, 3.0).unwrap(),
+            settings: Settings::new(12.5, Button::Right, 7.0, 3.0)
+                .unwrap()
+                .with_duration_secs(30)
+                .unwrap(),
             actual_cps: 12.0,
             clicks: 42,
             session_clicks: 17,
@@ -1989,6 +2104,7 @@ mod tests {
         let json = status.to_json();
         assert!(json.starts_with("{\"running\":true,"), "{json}");
         assert!(json.contains("\"cps\":12.5"), "{json}");
+        assert!(json.contains("\"duration_secs\":30"), "{json}");
         assert!(json.contains("\"deadline_left_ms\":456"), "{json}");
         assert!(json.contains("\"stop_reason\":\"timer\""), "{json}");
         assert!(

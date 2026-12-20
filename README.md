@@ -34,7 +34,8 @@ Native input, six click modes, fifteen themes, one small binary.
 
 ## Highlights
 
-- **0.2-1000 CPS** with hold duration, jitter, start delay and a per-session limit.
+- **0.2-1000 CPS** with hold duration, jitter, start delay, a per-session click
+  limit and a time limit with a live countdown.
 - **Cursor, Point, Sequence, Random and Keys modes** - click where the mouse
   is, at fixed coordinates, through up to 16 points in order, at random points
   across the whole desktop, or repeat a key with optional modifiers.
@@ -130,8 +131,9 @@ XWayland but not in native Wayland windows; the GUI shows a notice on Wayland.
 
 Random mode ignores CPS, hold, jitter and multi-click: it simply waits for the
 **Random interval** (10-60000 ms) and clicks once at a random point. The button,
-session limit and start delay still apply. Points are kept 8 px away from the
-edges and cover every monitor, including negative virtual-desktop coordinates.
+session limit, time limit and start delay still apply. Points are kept 8 px
+away from the edges and cover every monitor, including negative virtual-desktop
+coordinates.
 
 Under the point coordinates, **Screen** and **Window** fill the point with the
 centre of the virtual desktop or of the topmost non-V-AutoClicker window.
@@ -144,16 +146,17 @@ work.
 
 Keys mode repeats a key instead of a mouse button. Click the key field and press
 the key you want to repeat, or tick Ctrl, Alt, Shift and Win below it. CPS,
-jitter, the session limit and the start delay work as usual; target, hold and
-multi-click do not apply. On Linux the key is sent through the same virtual
-input device as the mouse; on Windows it uses `SendInput`.
+jitter, the session limit, time limit and start delay work as usual; target,
+hold and multi-click do not apply. On Linux the key is sent through the same
+virtual input device as the mouse; on Windows it uses `SendInput`.
 
 ### Hold mode
 
 Hold mode does not repeat clicks. It presses the chosen button once and keeps it
 down until you stop: press the power button or the global toggle hotkey again,
 and the button is released. CPS, hold time, jitter, multi-click and the session
-limit are ignored; the start delay still applies. Choose it in the **Mode**
+limit are ignored; the start delay and time limit still apply, and the button
+is released when the time limit expires. Choose it in the **Mode**
 segment or pass `--hold-button` on the command line.
 
 ## Windows
@@ -264,6 +267,21 @@ control is hidden there instead of silently doing nothing.
 
 Settings apply live, including while clicking.
 
+**Time limit** on the **Clicks** tab stops the session after the chosen number
+of seconds (`0` disables it). It is saved as `duration_secs` in `gui.toml` and
+applies to every mode, including Hold, where the button or key is released on
+time. The countdown starts with the session, including the start delay, and is
+shown with a progress bar in Advanced metrics or compactly in the Simple hero
+line. Changing it while a session runs restarts the countdown from that
+moment; setting it to `0` removes the deadline. `--duration-secs` on `on`/`run`
+overrides the saved limit for that one session.
+
+**Interface scale** in **System > Interface** offers Auto and presets from 75%
+to 150%. Auto fits the window to small screens while keeping the usual DPI
+range; a manual scale is saved as `interface_scale` in `gui.toml` and still
+shrinks to stay inside the monitor. On backends that do not report the monitor
+size, a manual scale is used as chosen.
+
 The window opens at 400×225 in Simple and 440×520 in Advanced (440×580 on
 Linux, where the daemon footer takes the extra row). A tiling compositor may
 override this: on **niri** the GUI is tiled by default, so the compact size only
@@ -283,9 +301,10 @@ window-rule {
 </p>
 
 The **System** tab starts with a profile selector. A profile stores every click
-parameter: speed, button, hold, jitter, limit, delay, multi-click, mode, points
-and intervals. Theme, language and hotkeys stay global, so switching profiles
-never changes how the window looks or how the shortcut works.
+parameter: speed, button, hold, jitter, limit, time limit, delay, multi-click,
+mode, points and intervals. Theme, language, interface scale and hotkeys stay
+global, so switching profiles never changes how the window looks or how the
+shortcut works.
 
 - One read-only **Default** preset, plus any profiles you create.
 - **Save** updates the selected user profile; **Save as…** creates a new one.
@@ -316,6 +335,7 @@ button = "left"
 hold_ms = 40.0
 jitter_pct = 0.0
 limit = 0
+duration_secs = 0
 delay_ms = 0.0
 multi_click = 1
 mode = "cursor"
@@ -336,8 +356,8 @@ it supports:
 - **What can you do** - lists the available commands and examples in the
   current interface language.
 - **Explain settings** - explains the active setup in plain language: mode and
-  target, speed, hold, jitter, delay, limit, multi-click, hotkeys, profile,
-  theme, language, high contrast and the current session click count.
+  target, speed, hold, jitter, delay, limit, time limit, multi-click, hotkeys,
+  profile, theme, language, high contrast and the current session click count.
 - **Diagnostics** - runs a read-only local check and lists each item as OK,
   WARN or FAIL. It reports the version, platform and GUI state, display
   session, daemon connection and protocol, hotkey registration, session state

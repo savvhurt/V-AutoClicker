@@ -24,9 +24,9 @@ use crate::chat::{
 };
 use crate::i18n::{self, Key, Lang, Language};
 use crate::state::{
-    Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_LIMIT, MAX_POINT_INTERVAL_MS, MAX_POINTS,
-    MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, Status, StopReason,
-    format_decimal,
+    Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_DURATION_SECS, MAX_LIMIT, MAX_POINT_INTERVAL_MS,
+    MAX_POINTS, MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, Status,
+    StopReason, format_decimal,
 };
 use crate::update::{self, Release};
 
@@ -286,6 +286,7 @@ struct DraftSettings {
     hold_ms: f64,
     jitter_pct: f64,
     limit: u64,
+    duration_secs: u64,
     delay_ms: f64,
     multi_click: u8,
     mode: ClickMode,
@@ -307,6 +308,7 @@ impl From<Settings> for DraftSettings {
             hold_ms: settings.hold_ms().round().clamp(1.0, 5000.0),
             jitter_pct: settings.jitter_pct.round().clamp(0.0, 100.0),
             limit: settings.limit,
+            duration_secs: settings.duration_secs(),
             delay_ms: settings.delay_ms().round().clamp(0.0, MAX_DELAY_MS),
             multi_click: settings.multi_click,
             mode: settings.mode,
@@ -372,6 +374,7 @@ impl DraftSettings {
 
         Settings::new(self.cps, self.button, self.hold_ms, self.jitter_pct)
             .and_then(|settings| settings.with_limit(self.limit))
+            .and_then(|settings| settings.with_duration_secs(self.duration_secs))
             .and_then(|settings| settings.with_delay_ms(self.delay_ms))
             .and_then(|settings| settings.with_multi_click(self.multi_click))
             .map(|settings| settings.with_mode(self.mode).with_key(self.key))
@@ -587,6 +590,7 @@ pub struct GuiApp {
     reduce_motion: bool,
     high_contrast: bool,
     glass_opacity: u8,
+    interface_scale: f32,
     theme_filter: ThemeFilter,
     theme_gallery: bool,
     theme_editor: Option<ThemeEditor>,
@@ -631,6 +635,7 @@ pub struct GuiApp {
     session_clicks: u64,
     starting: bool,
     delay_left_ms: u64,
+    deadline_left_ms: u64,
     stop_reason: Option<StopReason>,
     hold_active: bool,
     daemon_error: Option<String>,
@@ -708,6 +713,7 @@ impl GuiApp {
             reduce_motion: config.reduce_motion,
             high_contrast: config.high_contrast,
             glass_opacity: config.glass_opacity,
+            interface_scale: config.interface_scale,
             theme_filter: ThemeFilter::All,
             theme_gallery: false,
             theme_editor: None,
@@ -754,6 +760,7 @@ impl GuiApp {
             session_clicks: 0,
             starting: false,
             delay_left_ms: 0,
+            deadline_left_ms: 0,
             stop_reason: None,
             hold_active: false,
             daemon_error: None,
@@ -835,6 +842,7 @@ impl GuiApp {
             }
             Key::RowJitter => Some("%"),
             Key::RowLimit => Some(self.t(Key::UnitPieces)),
+            Key::RowDuration => Some(self.t(Key::UnitSeconds)),
             _ => None,
         };
         match unit {
@@ -854,6 +862,7 @@ impl GuiApp {
         self.actual_cps = 0.0;
         self.starting = false;
         self.delay_left_ms = 0;
+        self.deadline_left_ms = 0;
         self.hold_active = false;
         self.stop_reason = None;
         self.daemon_error = None;
@@ -1438,6 +1447,7 @@ impl GuiApp {
         self.session_clicks = status.session_clicks;
         self.starting = status.starting;
         self.delay_left_ms = status.delay_left_ms;
+        self.deadline_left_ms = status.deadline_left_ms;
         self.stop_reason = status.stop_reason;
         self.hold_active = status.hold_active;
         if status.enabled || status.starting {
@@ -1584,6 +1594,7 @@ impl GuiApp {
                 reduce_motion: self.reduce_motion,
                 high_contrast: self.high_contrast,
                 glass_opacity: self.glass_opacity,
+                interface_scale: self.interface_scale,
                 language: self.language,
                 simple_mode: self.simple_mode,
                 always_on_top: self.always_on_top,
@@ -1714,13 +1725,19 @@ impl GuiApp {
     }
 
     fn apply_auto_scale(&mut self, ctx: &egui::Context) {
-        let Some(monitor) = ctx.input(|input| input.viewport().monitor_size) else {
-            return;
-        };
+        let monitor = ctx.input(|input| input.viewport().monitor_size);
         let size = window_size(self.simple_mode);
-        let scale = auto_scale_for(monitor, ctx.zoom_factor(), size);
+        let current = ctx.zoom_factor();
+        let scale = if self.interface_scale > 0.0 {
+            manual_scale_for(monitor, current, size, self.interface_scale)
+        } else {
+            let Some(monitor) = monitor else {
+                return;
+            };
+            auto_scale_for(monitor, current, size)
+        };
 
-        if (scale - ctx.zoom_factor()).abs() > 0.001 {
+        if (scale - current).abs() > 0.001 {
             ctx.set_zoom_factor(scale);
         }
 
@@ -1934,6 +1951,11 @@ impl GuiApp {
         theme::set_reduce_motion(ctx, false);
         self.glass_opacity = 55;
         theme::set_glass_opacity(ctx, 55);
+        self.interface_scale = 0.0;
+        self.set_simple_mode(ctx, false);
+        self.set_always_on_top(ctx, false);
+        self.check_updates = true;
+        self.chat_experimental = false;
         self.language = Language::Auto;
         self.lang = self.language.resolve();
         self.daemon_hotkey_error = None;
@@ -2451,16 +2473,6 @@ impl GuiApp {
     fn draw_hero(&mut self, ui: &mut Ui, right_inset: f32) {
         let active = self.online && self.enabled;
         let pending = self.pending_toggle.map(|(start, _)| start);
-        // The Simple window is too short for a separate notice card, so fold
-        // the notice into the hero subtitle instead of pushing the controls
-        // out of the window.
-        let notice = if self.simple_mode && self.notice_visible() {
-            let (tone, label, text) = self.notice_data();
-            Some((tone, format!("{label} · {text}")))
-        } else {
-            None
-        };
-
         let (title, description) = if let Some(start) = pending {
             (
                 if start {
@@ -2531,6 +2543,18 @@ impl GuiApp {
                 .to_string(),
                 description,
             )
+        } else if self.stop_reason == Some(StopReason::Timer) {
+            (
+                self.t(Key::HeroTimeDone).to_string(),
+                self.fill(
+                    if self.settings.mode == ClickMode::Keys {
+                        Key::HeroKeyTimeText
+                    } else {
+                        Key::HeroTimeText
+                    },
+                    &[group_digits(self.session_clicks)],
+                ),
+            )
         } else if self.stop_reason == Some(StopReason::Limit) {
             (
                 self.t(Key::HeroLimitDone).to_string(),
@@ -2553,6 +2577,30 @@ impl GuiApp {
                 .to_string(),
                 self.stopped_hint().to_string(),
             )
+        };
+
+        let timer_note =
+            (self.simple_mode && (active || self.starting) && self.deadline_left_ms > 0)
+                .then(|| self.fill(Key::HeroTimeLeft, &[format_clock(self.deadline_left_ms)]));
+        // The Simple window is too short for a separate notice card, so fold
+        // the notice into the hero subtitle instead of pushing the controls
+        // out of the window.
+        let notice = if self.simple_mode && self.notice_visible() {
+            let (tone, label, text) = self.notice_data();
+            let mut text = format!("{label} · {text}");
+            if let Some(note) = &timer_note {
+                text = format!("{text} · {note}");
+            }
+            Some((tone, text))
+        } else {
+            None
+        };
+        let description = match &notice {
+            Some(_) => description,
+            None => match &timer_note {
+                Some(note) => format!("{note} · {description}"),
+                None => description,
+            },
         };
 
         let description_text = notice
@@ -2662,7 +2710,10 @@ impl GuiApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let active = self.online && self.enabled;
-                ui.columns(2, |columns| {
+                let timer_remaining =
+                    (active && self.deadline_left_ms > 0).then_some(self.deadline_left_ms);
+                let column_count = if timer_remaining.is_some() { 3 } else { 2 };
+                ui.columns(column_count, |columns| {
                     metric(
                         &mut columns[0],
                         self.t(Key::MetricCps),
@@ -2693,6 +2744,30 @@ impl GuiApp {
                         false,
                         progress,
                     );
+                    if let Some(remaining) = timer_remaining {
+                        let total = self
+                            .daemon_settings
+                            .map(|settings| settings.duration.as_millis() as u64)
+                            .filter(|&total| remaining <= total)
+                            .unwrap_or(0);
+                        let value = format_clock(remaining);
+                        let unit = if total > 0 {
+                            format!("/ {}", format_clock(total))
+                        } else {
+                            String::new()
+                        };
+                        let progress = (total > 0).then(|| {
+                            (total.saturating_sub(remaining) as f32 / total as f32).clamp(0.0, 1.0)
+                        });
+                        metric(
+                            &mut columns[2],
+                            self.t(Key::MetricTimeLeft),
+                            &value,
+                            &unit,
+                            false,
+                            progress,
+                        );
+                    }
                 });
             });
     }
@@ -2727,6 +2802,13 @@ impl GuiApp {
                     Key::NoticeStartsIn,
                     &[format!("{:.0}", self.delay_left_ms as f64 / 1000.0)],
                 )),
+            );
+        }
+        if self.stop_reason == Some(StopReason::Timer) && !self.enabled {
+            return (
+                theme::warning(),
+                self.t(Key::NoticeTime),
+                Cow::Owned(self.fill(Key::NoticeTimeDone, &[group_digits(self.session_clicks)])),
             );
         }
         if self.stop_reason == Some(StopReason::Limit) && !self.enabled {
@@ -2795,7 +2877,7 @@ impl GuiApp {
         ui.add_space(2.0);
         match self.settings.mode {
             ClickMode::Hold => {
-                self.set_row_label_width(ui, &[Key::RowButton, Key::RowDelay]);
+                self.set_row_label_width(ui, &[Key::RowButton, Key::RowDuration, Key::RowDelay]);
             }
             ClickMode::Random => {
                 self.set_row_label_width(
@@ -2804,6 +2886,7 @@ impl GuiApp {
                         Key::RowRandomInterval,
                         Key::RowButton,
                         Key::RowLimit,
+                        Key::RowDuration,
                         Key::RowDelay,
                     ],
                 );
@@ -2816,6 +2899,7 @@ impl GuiApp {
                         Key::RowHold,
                         Key::RowJitter,
                         Key::RowLimit,
+                        Key::RowDuration,
                         Key::RowDelay,
                     ],
                 );
@@ -2829,6 +2913,7 @@ impl GuiApp {
                         Key::RowHold,
                         Key::RowJitter,
                         Key::RowLimit,
+                        Key::RowDuration,
                         Key::RowDelay,
                     ],
                 );
@@ -2944,6 +3029,15 @@ impl GuiApp {
         }
 
         row_divider(ui);
+        changed |= compact_integer_row(
+            ui,
+            &self.row_title(Key::RowDuration),
+            self.t(Key::HintDuration),
+            &mut draft.duration_secs,
+            0..=MAX_DURATION_SECS,
+        );
+
+        row_divider(ui);
         changed |= compact_slider_row(
             ui,
             &self.row_title(Key::RowDelay),
@@ -2973,6 +3067,14 @@ impl GuiApp {
                 self.fill(
                     Key::HintHoldClamped,
                     &[format_decimal(effective_hold.round(), 0)],
+                ),
+            ))
+        } else if draft.duration_secs > 0 {
+            Some((
+                theme::muted(),
+                self.fill(
+                    Key::HintDurationOn,
+                    &[format_clock(draft.duration_secs * 1000)],
                 ),
             ))
         } else if !hold_mode && draft.limit > 0 {
@@ -3807,6 +3909,7 @@ impl GuiApp {
             jitter_pct: self.settings.jitter_pct,
             delay_ms: self.settings.delay_ms,
             limit: self.settings.limit,
+            duration_secs: self.settings.duration_secs,
             multi_click: self.settings.multi_click,
             mode: self.settings.mode,
             button: self.settings.button,
@@ -4829,6 +4932,7 @@ impl GuiApp {
             &[
                 Key::RowProfile,
                 Key::RowLanguage,
+                Key::RowInterfaceScale,
                 Key::RowTheme,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
@@ -4861,6 +4965,23 @@ impl GuiApp {
         );
         if selected != self.language {
             self.set_language(selected);
+        }
+
+        let mut scale = self.interface_scale;
+        let scale_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowInterfaceScale),
+            self.t(Key::HintInterfaceScale),
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    interface_scale_pill(ui, &mut scale, self.t(Key::ScaleAuto));
+                });
+                scale != self.interface_scale
+            },
+        );
+        if scale_changed {
+            self.interface_scale = scale;
+            self.save_config();
         }
 
         self.refresh_theme_thumbs(ui.ctx());
@@ -7006,6 +7127,30 @@ fn auto_scale_for(monitor_size: Vec2, zoom_factor: f32, window: [f32; 2]) -> f32
     fit.clamp(MIN_AUTO_SCALE, MAX_AUTO_SCALE)
 }
 
+/// Manual interface scale. Unlike the automatic fit it may enlarge the
+/// window, but it still shrinks to fit when the chosen percentage would push
+/// the window past the screen margins. When the backend does not report a
+/// monitor size (some Wayland sessions) the manual value is used as-is.
+fn manual_scale_for(
+    monitor_size: Option<Vec2>,
+    zoom_factor: f32,
+    window: [f32; 2],
+    manual: f32,
+) -> f32 {
+    let manual = manual.clamp(config::MIN_INTERFACE_SCALE, config::MAX_INTERFACE_SCALE);
+    let Some(monitor_size) = monitor_size else {
+        return manual;
+    };
+    let logical = monitor_size * zoom_factor;
+    if !logical.is_finite() || logical.x <= 0.0 || logical.y <= 0.0 {
+        return manual;
+    }
+
+    let fit =
+        ((logical.x - SCREEN_MARGIN_X) / window[0]).min((logical.y - SCREEN_MARGIN_Y) / window[1]);
+    manual.min(fit.max(config::MIN_INTERFACE_SCALE))
+}
+
 fn row_label(ui: &mut Ui, title: &str, hint: &str, height: f32) -> egui::Response {
     row_label_bare(ui, title, height).on_hover_text(hint)
 }
@@ -7683,6 +7828,59 @@ fn language_choice_pill(ui: &mut Ui, selected: &mut Language) -> egui::Response 
     response
 }
 
+const INTERFACE_SCALE_PRESETS: [f32; 7] = [0.0, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5];
+
+fn scale_label(scale: f32, auto: &str) -> String {
+    if scale <= 0.0 {
+        auto.to_string()
+    } else {
+        format!("{:.0}%", scale * 100.0)
+    }
+}
+
+fn interface_scale_pill(ui: &mut Ui, selected: &mut f32, auto: &str) -> egui::Response {
+    let width = ui.available_width().min(CHOICE_PILL_WIDTH);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, CHOICE_PILL_HEIGHT), Sense::hover());
+    let id = ui.make_persistent_id("interface_scale_choice");
+    let mut response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let popup_id = id.with("popup");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let painter = paint_choice_pill(ui, rect, response.hovered(), open);
+
+    let galley = painter.layout_no_wrap(
+        scale_label(*selected, auto),
+        theme::sans_medium(11.5),
+        theme::text(),
+    );
+    painter.galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        theme::text(),
+    );
+    paint_choice_chevron(&painter, rect);
+
+    let mut chosen = *selected;
+    egui::Popup::menu(&response)
+        .id(popup_id)
+        .width(rect.width())
+        .show(|ui| {
+            for preset in INTERFACE_SCALE_PRESETS {
+                let label = scale_label(preset, auto);
+                let active = (chosen - preset).abs() < 0.001;
+                if ui.selectable_label(active, label).clicked() {
+                    chosen = preset;
+                }
+            }
+        });
+    if (chosen - *selected).abs() > 0.001 {
+        *selected = chosen;
+        response.mark_changed();
+    }
+    response
+}
+
 /// One-line theme selector: a swatch, the name, a light/dark badge and a
 /// chevron inside a field sized like the other compact rows. Long custom names
 /// are elided instead of widening the row.
@@ -7969,6 +8167,20 @@ fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, accent: bool, progr
     }
 }
 
+/// Formats milliseconds as a countdown clock. Sub-second remainders round up
+/// so a running limit never displays 00:00 before it actually expires.
+fn format_clock(ms: u64) -> String {
+    let seconds = ms.div_ceil(1000);
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
 fn group_digits(value: u64) -> String {
     let text = value.to_string();
     let mut grouped = String::with_capacity(text.len() + text.len() / 3);
@@ -8014,6 +8226,38 @@ mod tests {
         // At the applied zoom the viewport reports the monitor in smaller points.
         let reported = unscaled / first;
         assert!((auto_scale_for(reported, first, WINDOW_SIZE) - first).abs() < 0.001);
+    }
+
+    #[test]
+    fn manual_scale_respects_bounds_and_fits_the_screen() {
+        assert_eq!(manual_scale_for(None, 1.0, [440.0, 580.0], 1.25), 1.25);
+        assert_eq!(manual_scale_for(None, 1.0, [440.0, 580.0], 0.2), 0.75);
+        assert_eq!(manual_scale_for(None, 1.0, [440.0, 580.0], 3.0), 1.5);
+
+        let big = Some(Vec2::new(1920.0, 1080.0));
+        assert_eq!(manual_scale_for(big, 1.0, [440.0, 580.0], 1.5), 1.5);
+
+        // A manual scale that would overflow a smaller screen is clamped.
+        let small = Some(Vec2::new(1024.0, 600.0));
+        let fit = manual_scale_for(small, 1.0, [440.0, 580.0], 1.25);
+        assert!((fit - (600.0 - SCREEN_MARGIN_Y) / 580.0).abs() < 0.001);
+
+        // The result is stable after applying the zoom, as the viewport then
+        // reports the monitor in zoomed points.
+        let reported = small.map(|size| size / fit);
+        assert!((manual_scale_for(reported, fit, [440.0, 580.0], 1.25) - fit).abs() < 0.001);
+    }
+
+    #[test]
+    fn countdown_clock_formats_and_rounds_up() {
+        assert_eq!(format_clock(0), "00:00");
+        assert_eq!(format_clock(1), "00:01");
+        assert_eq!(format_clock(1_000), "00:01");
+        assert_eq!(format_clock(1_001), "00:02");
+        assert_eq!(format_clock(60_000), "01:00");
+        assert_eq!(format_clock(90_000), "01:30");
+        assert_eq!(format_clock(3_600_000), "1:00:00");
+        assert_eq!(format_clock(86_400_000), "24:00:00");
     }
 
     #[test]

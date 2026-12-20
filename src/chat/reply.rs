@@ -738,6 +738,11 @@ pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
             i18n::tr(lang, Key::RowLimit),
             limit_text(lang, info.limit)
         ),
+        format!(
+            "{} {}",
+            i18n::tr(lang, Key::RowDuration),
+            duration_text(lang, info.duration_secs)
+        ),
         format!("{} {}", i18n::tr(lang, Key::RowMulti), info.multi_click),
         format!(
             "{} {}",
@@ -777,6 +782,27 @@ pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
     parts.join(" · ")
 }
 
+fn duration_text(lang: Lang, duration_secs: u64) -> String {
+    if duration_secs == 0 {
+        pick(
+            lang,
+            "no limit",
+            "без лимита",
+            "kein Limit",
+            "sans limite",
+            "sin límite",
+            "sem limite",
+        )
+        .to_string()
+    } else {
+        format!(
+            "{} {}",
+            number(duration_secs as f64),
+            i18n::tr(lang, Key::UnitSeconds)
+        )
+    }
+}
+
 fn limit_text(lang: Lang, limit: u64) -> String {
     if limit == 0 {
         pick(
@@ -800,6 +826,7 @@ pub struct SettingsDetails {
     pub jitter_pct: f64,
     pub delay_ms: f64,
     pub limit: u64,
+    pub duration_secs: u64,
     pub multi_click: u8,
     pub mode: ClickMode,
     pub button: Button,
@@ -960,6 +987,7 @@ pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
         &[status.to_string(), info.profile.clone(), info.theme.clone()],
     );
     let limit_value = limit_text(lang, info.limit);
+    let duration_value = duration_text(lang, info.duration_secs);
     let mode = mode_label(lang, info.mode);
     let mode_line = fill(
         pick(
@@ -1124,6 +1152,20 @@ pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
                 "limite de clics par session",
                 "límite de clics por sesión",
                 "limite de cliques por sessão",
+            )
+        ),
+        format!(
+            "• {}: {} — {}",
+            i18n::tr(lang, Key::RowDuration),
+            duration_value,
+            pick(
+                lang,
+                "session time limit",
+                "лимит времени сессии",
+                "Zeitlimit pro Sitzung",
+                "limite de temps par session",
+                "límite de tiempo por sesión",
+                "limite de tempo por sessão",
             )
         ),
         format!(
