@@ -27,6 +27,10 @@ pub enum Command {
     Toggle,
     /// Enable clicking with the supplied settings
     On(OnArgs),
+    /// Pause clicking while keeping the current session and timer
+    Pause,
+    /// Resume a paused session
+    Resume,
     /// Disable clicking
     Off,
     /// Print daemon state and measured click rate

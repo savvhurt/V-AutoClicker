@@ -625,14 +625,20 @@ pub struct GuiApp {
     recording_key: bool,
     profiles: Vec<Profile>,
     active_profile: ActiveProfile,
+    sessions: Vec<config::SessionRecord>,
+    /// True while the daemon reports a live, starting, or paused session, so
+    /// the transition back to stopped can be recorded exactly once.
+    session_open: bool,
     profile_dialog: Option<ProfileDialog>,
     confirm_profile_delete: bool,
     confirm_defaults: bool,
     autostart_enabled: bool,
     online: bool,
     enabled: bool,
+    paused: bool,
     actual_cps: f64,
     session_clicks: u64,
+    session_elapsed_ms: u64,
     starting: bool,
     delay_left_ms: u64,
     deadline_left_ms: u64,
@@ -750,14 +756,18 @@ impl GuiApp {
             recording_key: false,
             profiles: config.profiles,
             active_profile: config.active_profile,
+            sessions: config.sessions,
+            session_open: false,
             profile_dialog: None,
             confirm_profile_delete: false,
             confirm_defaults: false,
             autostart_enabled,
             online: false,
             enabled: false,
+            paused: false,
             actual_cps: 0.0,
             session_clicks: 0,
+            session_elapsed_ms: 0,
             starting: false,
             delay_left_ms: 0,
             deadline_left_ms: 0,
@@ -859,8 +869,11 @@ impl GuiApp {
     fn clear_daemon_state(&mut self) {
         self.online = false;
         self.enabled = false;
+        self.paused = false;
         self.actual_cps = 0.0;
         self.starting = false;
+        self.session_elapsed_ms = 0;
+        self.session_open = false;
         self.delay_left_ms = 0;
         self.deadline_left_ms = 0;
         self.hold_active = false;
@@ -1443,8 +1456,10 @@ impl GuiApp {
         self.initialized = true;
         self.offline_reason = None;
         self.enabled = status.enabled;
+        self.paused = status.paused;
         self.actual_cps = status.actual_cps;
         self.session_clicks = status.session_clicks;
+        self.session_elapsed_ms = status.session_elapsed_ms;
         self.starting = status.starting;
         self.delay_left_ms = status.delay_left_ms;
         self.deadline_left_ms = status.deadline_left_ms;
@@ -1483,6 +1498,15 @@ impl GuiApp {
             self.legacy_restart_pending = false;
             self.notice = None;
         }
+
+        let session_now_open = status.enabled || status.starting || status.paused;
+        let finished_record = (self.session_open && !session_now_open)
+            .then_some(status.stop_reason)
+            .flatten()
+            .map(|reason| {
+                config::SessionRecord::new(status.session_clicks, status.session_elapsed_ms, reason)
+            });
+        self.session_open = session_now_open;
 
         if status.hotkey == self.hotkey {
             self.last_hotkey_sync = None;
@@ -1543,6 +1567,25 @@ impl GuiApp {
         {
             self.pending_toggle = None;
         }
+
+        if let Some(record) = finished_record {
+            self.push_session(record);
+        }
+    }
+
+    fn push_session(&mut self, record: config::SessionRecord) {
+        if record.clicks == 0 && record.elapsed_ms == 0 {
+            return;
+        }
+        self.sessions.push(record);
+        let excess = self
+            .sessions
+            .len()
+            .saturating_sub(config::MAX_SESSION_HISTORY);
+        if excess > 0 {
+            self.sessions.drain(..excess);
+        }
+        self.save_config();
     }
 
     fn maybe_apply_settings(&mut self) {
@@ -1603,6 +1646,7 @@ impl GuiApp {
                 chat_experimental: self.chat_experimental,
                 profiles: self.profiles.clone(),
                 active_profile: self.active_profile.clone(),
+                sessions: self.sessions.clone(),
             })
     }
 
@@ -2248,19 +2292,134 @@ impl GuiApp {
         let _ = self.commands.send(Command::QuitDaemon);
     }
 
+    fn request_pause_resume(&mut self) {
+        if !self.online {
+            return;
+        }
+        self.notice = None;
+        if self.paused {
+            let _ = self.commands.send(Command::Resume);
+        } else if self.enabled || self.starting {
+            self.pending_toggle = None;
+            let _ = self.commands.send(Command::Pause);
+        }
+    }
+
+    fn session_reason_label(&self, reason: StopReason) -> String {
+        let key = match reason {
+            StopReason::Manual => Key::SessionReasonManual,
+            StopReason::Limit => Key::SessionReasonLimit,
+            StopReason::Hold => Key::SessionReasonHold,
+            StopReason::Quit => Key::SessionReasonQuit,
+            StopReason::Error => Key::SessionReasonError,
+            StopReason::Timer => Key::SessionReasonTimer,
+        };
+        self.t(key).to_string()
+    }
+
+    fn format_session_row(&self, record: &config::SessionRecord) -> String {
+        let clicks = group_digits(record.clicks);
+        let elapsed = format_clock(record.elapsed_ms);
+        let cps = format!("{:.1}", record.average_cps());
+        let reason = self.session_reason_label(record.reason());
+        self.fill(Key::SessionRow, &[clicks, elapsed, cps, reason])
+    }
+
+    fn session_eta_ms(&self) -> Option<u64> {
+        estimate_eta_ms(
+            self.session_clicks,
+            self.settings.limit,
+            self.actual_cps,
+            self.settings.cps,
+        )
+    }
+
+    fn draw_session_summary(&mut self, ui: &mut Ui) {
+        let mut copy = false;
+        ui.add_space(2.0);
+        row_divider(ui);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(i18n::title_case(self.t(Key::SessionSummaryTitle)))
+                    .font(theme::sans_medium(10.0))
+                    .color(theme::dim()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!self.sessions.is_empty(), |ui| {
+                    if widgets::text_button(
+                        ui,
+                        self.t(Key::SessionCopy),
+                        theme::muted(),
+                        theme::accent(),
+                    )
+                    .on_hover_text(self.t(Key::SessionCopyHint))
+                    .clicked()
+                    {
+                        copy = true;
+                    }
+                });
+            });
+        });
+        ui.add_space(2.0);
+        egui::Frame::new()
+            .fill(theme::inset())
+            .corner_radius(egui::CornerRadius::same(9))
+            .inner_margin(Margin::symmetric(10, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if self.sessions.is_empty() {
+                    ui.label(
+                        RichText::new(self.t(Key::SessionEmpty))
+                            .font(theme::sans(10.5))
+                            .color(theme::muted()),
+                    );
+                } else {
+                    for record in self.sessions.iter().rev() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.format_session_row(record))
+                                    .font(theme::sans(10.5))
+                                    .color(theme::text()),
+                            )
+                            .truncate(),
+                        );
+                    }
+                }
+            });
+        if copy {
+            let text = self
+                .sessions
+                .iter()
+                .rev()
+                .map(|record| self.format_session_row(record))
+                .collect::<Vec<_>>()
+                .join("\n");
+            ui.ctx().copy_text(text);
+            self.notice = Some(self.t(Key::SessionCopied).to_string());
+        }
+    }
+
     fn draw_header(&mut self, ui: &mut Ui, advanced: bool) {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
         let mut open_chat = false;
+        let mut pause_resume = false;
 
         // One card holds the report, the power button and the layout switch.
         theme::card_show(ui, |ui| {
             ui.set_width(ui.available_width());
 
             let pinned = always_on_top_supported();
+            let can_pause = self.online && (self.enabled || self.paused);
             let controls_width = widgets::LAYOUT_TOGGLE_WIDTH
                 + if pinned { 6.0 + 28.0 } else { 0.0 }
                 + if self.chat_experimental && advanced {
+                    6.0 + widgets::ICON_BUTTON_SIZE
+                } else {
+                    0.0
+                }
+                + if can_pause {
                     6.0 + widgets::ICON_BUTTON_SIZE
                 } else {
                     0.0
@@ -2315,6 +2474,17 @@ impl GuiApp {
                     open_chat = true;
                 }
             }
+            if can_pause {
+                controls.add_space(4.0);
+                let (icon, tooltip) = if self.paused {
+                    (widgets::Icon::Play, self.t(Key::Resume))
+                } else {
+                    (widgets::Icon::Pause, self.t(Key::Pause))
+                };
+                if widgets::icon_button(&mut controls, icon, tooltip, false).clicked() {
+                    pause_resume = true;
+                }
+            }
         });
 
         if toggle_mode {
@@ -2327,6 +2497,9 @@ impl GuiApp {
         }
         if open_chat {
             self.open_chat(ui.ctx());
+        }
+        if pause_resume {
+            self.request_pause_resume();
         }
     }
 
@@ -2483,6 +2656,11 @@ impl GuiApp {
                 .to_string(),
                 self.t(Key::HeroWaitDaemon).to_string(),
             )
+        } else if self.paused {
+            (
+                self.t(Key::HeroPausedTitle).to_string(),
+                self.t(Key::HeroPausedText).to_string(),
+            )
         } else if self.start_guard.is_some() {
             (
                 self.t(Key::HeroMovePointer).to_string(),
@@ -2579,9 +2757,18 @@ impl GuiApp {
             )
         };
 
-        let timer_note =
-            (self.simple_mode && (active || self.starting) && self.deadline_left_ms > 0)
-                .then(|| self.fill(Key::HeroTimeLeft, &[format_clock(self.deadline_left_ms)]));
+        let timer_note = if self.simple_mode && (active || self.starting || self.paused) {
+            if self.deadline_left_ms > 0 {
+                Some(self.fill(Key::HeroTimeLeft, &[format_clock(self.deadline_left_ms)]))
+            } else if active {
+                self.session_eta_ms()
+                    .map(|eta| self.fill(Key::HeroTimeLeft, &[format_clock(eta)]))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // The Simple window is too short for a separate notice card, so fold
         // the notice into the hero subtitle instead of pushing the controls
         // out of the window.
@@ -2607,10 +2794,13 @@ impl GuiApp {
             .as_ref()
             .map(|(_, text)| text.as_str())
             .unwrap_or(description.as_str());
-        let description_color = notice
-            .as_ref()
-            .map(|(tone, _)| *tone)
-            .unwrap_or_else(theme::muted);
+        let description_color = notice.as_ref().map(|(tone, _)| *tone).unwrap_or_else(|| {
+            if self.paused {
+                theme::warning()
+            } else {
+                theme::muted()
+            }
+        });
 
         // Advanced carries the product name as its headline and keeps the
         // session state as a compact line, so the brand is back without adding
@@ -2634,6 +2824,8 @@ impl GuiApp {
             if response.clicked() && pending.is_none() {
                 if self.start_guard.is_some() {
                     self.cancel_start_guard();
+                } else if self.paused {
+                    self.request_pause_resume();
                 } else if active {
                     self.request_toggle(false);
                 } else {
@@ -2710,9 +2902,22 @@ impl GuiApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let active = self.online && self.enabled;
-                let timer_remaining =
-                    (active && self.deadline_left_ms > 0).then_some(self.deadline_left_ms);
-                let column_count = if timer_remaining.is_some() { 3 } else { 2 };
+                let paused = self.online && self.paused;
+                let timer_remaining = ((active || paused) && self.deadline_left_ms > 0)
+                    .then_some(self.deadline_left_ms);
+                let eta_remaining = active
+                    .then(|| {
+                        timer_remaining
+                            .is_none()
+                            .then(|| self.session_eta_ms())
+                            .flatten()
+                    })
+                    .flatten();
+                let column_count = if timer_remaining.is_some() || eta_remaining.is_some() {
+                    3
+                } else {
+                    2
+                };
                 ui.columns(column_count, |columns| {
                     metric(
                         &mut columns[0],
@@ -2766,6 +2971,15 @@ impl GuiApp {
                             &unit,
                             false,
                             progress,
+                        );
+                    } else if let Some(remaining) = eta_remaining {
+                        metric(
+                            &mut columns[2],
+                            self.t(Key::MetricEta),
+                            &format_clock(remaining),
+                            "",
+                            false,
+                            None,
                         );
                     }
                 });
@@ -2877,7 +3091,15 @@ impl GuiApp {
         ui.add_space(2.0);
         match self.settings.mode {
             ClickMode::Hold => {
-                self.set_row_label_width(ui, &[Key::RowButton, Key::RowDuration, Key::RowDelay]);
+                self.set_row_label_width(
+                    ui,
+                    &[
+                        Key::RowButton,
+                        Key::RowDuration,
+                        Key::RowDurationPresets,
+                        Key::RowDelay,
+                    ],
+                );
             }
             ClickMode::Random => {
                 self.set_row_label_width(
@@ -2887,6 +3109,7 @@ impl GuiApp {
                         Key::RowButton,
                         Key::RowLimit,
                         Key::RowDuration,
+                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -2900,6 +3123,7 @@ impl GuiApp {
                         Key::RowJitter,
                         Key::RowLimit,
                         Key::RowDuration,
+                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -2914,6 +3138,7 @@ impl GuiApp {
                         Key::RowJitter,
                         Key::RowLimit,
                         Key::RowDuration,
+                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -3038,6 +3263,30 @@ impl GuiApp {
         );
 
         row_divider(ui);
+        let mut preset = DURATION_PRESETS
+            .iter()
+            .copied()
+            .find(|&seconds| seconds == draft.duration_secs);
+        let preset_options = [
+            (Some(30), self.t(Key::PresetDuration30).to_string()),
+            (Some(60), self.t(Key::PresetDuration60).to_string()),
+            (Some(300), self.t(Key::PresetDuration300).to_string()),
+            (Some(900), self.t(Key::PresetDuration900).to_string()),
+        ];
+        let preset_changed = compact_choice_row(
+            ui,
+            &self.row_title(Key::RowDurationPresets),
+            self.t(Key::HintDurationPresets),
+            |ui| widgets::segmented(ui, "duration_preset", &mut preset, &preset_options),
+        );
+        if preset_changed {
+            if let Some(seconds) = preset {
+                draft.duration_secs = seconds;
+                changed = true;
+            }
+        }
+
+        row_divider(ui);
         changed |= compact_slider_row(
             ui,
             &self.row_title(Key::RowDelay),
@@ -3095,6 +3344,8 @@ impl GuiApp {
                 );
             });
         }
+
+        self.draw_session_summary(ui);
 
         if changed {
             self.settings = draft;
@@ -8167,6 +8418,33 @@ fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, accent: bool, progr
     }
 }
 
+/// Quick preset choices shown next to the time limit row.
+const DURATION_PRESETS: [u64; 4] = [30, 60, 300, 900];
+
+/// Estimate how long the click limit will take at the active rate. Returns
+/// `None` when there is no click limit, it is already reached, or the rate is
+/// unusable. Prefers the observed session rate once clicking has started.
+fn estimate_eta_ms(clicks: u64, limit: u64, actual_cps: f64, configured_cps: f64) -> Option<u64> {
+    if limit == 0 || clicks >= limit {
+        return None;
+    }
+    let rate = if actual_cps.is_finite() && actual_cps > 0.0 {
+        actual_cps
+    } else {
+        configured_cps
+    };
+    if !rate.is_finite() || rate <= 0.0 {
+        return None;
+    }
+    let remaining = (limit - clicks) as f64;
+    let millis = (remaining / rate * 1000.0).ceil();
+    if millis.is_finite() && millis >= 0.0 {
+        Some(millis.min(u64::MAX as f64) as u64)
+    } else {
+        None
+    }
+}
+
 /// Formats milliseconds as a countdown clock. Sub-second remainders round up
 /// so a running limit never displays 00:00 before it actually expires.
 fn format_clock(ms: u64) -> String {
@@ -8381,5 +8659,14 @@ mod tests {
         );
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn eta_uses_real_or_configured_rate_and_skips_reached_limits() {
+        assert_eq!(estimate_eta_ms(0, 10, 5.0, 10.0), Some(2_000));
+        assert_eq!(estimate_eta_ms(5, 10, 0.0, 10.0), Some(500));
+        assert_eq!(estimate_eta_ms(10, 10, 5.0, 10.0), None);
+        assert_eq!(estimate_eta_ms(0, 0, 5.0, 10.0), None);
+        assert_eq!(estimate_eta_ms(0, 10, 0.0, 0.0), None);
     }
 }

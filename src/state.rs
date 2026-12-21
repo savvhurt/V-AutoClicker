@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 pub const MAX_LIMIT: u64 = 1_000_000_000;
 pub const MAX_DELAY_MS: f64 = 10_000.0;
 pub const MAX_DURATION_SECS: u64 = 86_400;
@@ -283,7 +283,7 @@ impl StopReason {
         }
     }
 
-    fn from_wire(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value.to_ascii_lowercase().as_str() {
             "manual" => Some(Self::Manual),
             "limit" => Some(Self::Limit),
@@ -293,6 +293,10 @@ impl StopReason {
             "timer" => Some(Self::Timer),
             _ => None,
         }
+    }
+
+    fn from_wire(value: &str) -> Option<Self> {
+        Self::parse(value)
     }
 }
 
@@ -618,10 +622,12 @@ pub struct Snapshot {
 pub struct Status {
     pub protocol: u32,
     pub enabled: bool,
+    pub paused: bool,
     pub settings: Settings,
     pub actual_cps: f64,
     pub clicks: u64,
     pub session_clicks: u64,
+    pub session_elapsed_ms: u64,
     pub starting: bool,
     pub delay_left_ms: u64,
     pub deadline_left_ms: u64,
@@ -680,9 +686,10 @@ impl Status {
         };
 
         format!(
-            "OK\nprotocol: {}\nenabled: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
+            "OK\nprotocol: {}\nenabled: {}\npaused: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nsession_elapsed_ms: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
             self.protocol,
             self.enabled,
+            self.paused,
             format_number(self.settings.cps),
             self.settings.button,
             format_number(self.settings.hold_ms()),
@@ -700,6 +707,7 @@ impl Status {
             self.actual_cps,
             self.clicks,
             self.session_clicks,
+            self.session_elapsed_ms,
             self.starting,
             self.delay_left_ms,
             deadline_left_ms,
@@ -737,18 +745,20 @@ impl Status {
 
         format!(
             concat!(
-                "{{\"running\":true,\"protocol\":{},\"enabled\":{},\"cps\":{},",
+                "{{\"running\":true,\"protocol\":{},\"enabled\":{},\"paused\":{},\"cps\":{},",
                 "\"actual_cps\":{},\"button\":\"{}\",\"hold_ms\":{},\"jitter_pct\":{},",
                 "\"limit\":{},\"duration_secs\":{},\"delay_ms\":{},\"multi_click\":{},\"mode\":\"{}\",",
                 "\"key\":{},\"target\":{},\"points\":[{}],\"point_interval_ms\":{},",
                 "\"random_interval_ms\":{},\"clicks\":{},\"session_clicks\":{},",
-                "\"starting\":{},\"delay_left_ms\":{},\"deadline_left_ms\":{},",
+                "\"session_elapsed_ms\":{},\"starting\":{},\"delay_left_ms\":{},",
+                "\"deadline_left_ms\":{},",
                 "\"stop_reason\":{},\"hotkey\":{},\"hotkey_active\":{},",
                 "\"hold_hotkey\":{},\"hold_hotkey_active\":{},\"hold_active\":{},",
                 "\"hotkey_paused\":{},\"hotkey_error\":{},\"last_error\":{}}}"
             ),
             self.protocol,
             self.enabled,
+            self.paused,
             format_number(self.settings.cps),
             format_number(self.actual_cps),
             self.settings.button,
@@ -766,6 +776,7 @@ impl Status {
             format_number(self.settings.random_interval_ms()),
             self.clicks,
             self.session_clicks,
+            self.session_elapsed_ms,
             self.starting,
             self.delay_left_ms,
             self.deadline_left_ms,
@@ -795,6 +806,7 @@ impl Status {
 
         let mut protocol = None;
         let mut enabled = None;
+        let mut paused = None;
         let mut cps = None;
         let mut button = None;
         let mut hold_ms = None;
@@ -812,6 +824,7 @@ impl Status {
         let mut actual_cps = None;
         let mut clicks = None;
         let mut session_clicks = None;
+        let mut session_elapsed_ms = None;
         let mut starting = None;
         let mut delay_left_ms = None;
         let mut deadline_left_ms = None;
@@ -834,6 +847,7 @@ impl Status {
             match key.trim() {
                 "protocol" => protocol = Some(value.parse::<u32>()?),
                 "enabled" => enabled = Some(value.parse::<bool>()?),
+                "paused" => paused = Some(value.parse::<bool>()?),
                 "cps" => cps = Some(value.parse::<f64>()?),
                 "button" => button = Some(value.parse::<Button>()?),
                 "hold_ms" => hold_ms = Some(value.parse::<f64>()?),
@@ -879,6 +893,7 @@ impl Status {
                 "actual_cps" => actual_cps = Some(value.parse::<f64>()?),
                 "clicks" => clicks = Some(value.parse::<u64>()?),
                 "session_clicks" => session_clicks = Some(value.parse::<u64>()?),
+                "session_elapsed_ms" => session_elapsed_ms = Some(value.parse::<u64>()?),
                 "starting" => starting = Some(value.parse::<bool>()?),
                 "delay_left_ms" => delay_left_ms = Some(value.parse::<u64>()?),
                 "deadline_left_ms" => deadline_left_ms = Some(value.parse::<u64>()?),
@@ -954,11 +969,13 @@ impl Status {
         Ok(Self {
             protocol: protocol.unwrap_or(0),
             enabled: enabled.ok_or_else(|| anyhow::anyhow!("status is missing `enabled`"))?,
+            paused: paused.unwrap_or(false),
             settings,
             actual_cps: actual_cps
                 .ok_or_else(|| anyhow::anyhow!("status is missing `actual_cps`"))?,
             clicks: clicks.ok_or_else(|| anyhow::anyhow!("status is missing `clicks`"))?,
             session_clicks: session_clicks.unwrap_or(0),
+            session_elapsed_ms: session_elapsed_ms.unwrap_or(0),
             starting: starting.unwrap_or(false),
             delay_left_ms: delay_left_ms.unwrap_or(0),
             deadline_left_ms: deadline_left_ms.unwrap_or(0),
@@ -977,14 +994,19 @@ impl Status {
 
 struct Inner {
     enabled: bool,
+    paused: bool,
     quit: bool,
     settings: Settings,
     version: u64,
     clicks: u64,
     session_clicks: u64,
+    session_active: Duration,
+    active_since: Option<Instant>,
     click_times: VecDeque<Instant>,
     delay_until: Option<Instant>,
     deadline: Option<Instant>,
+    paused_delay: Option<Duration>,
+    paused_deadline: Option<Duration>,
     pending_duration: Option<Duration>,
     stop_reason: Option<StopReason>,
     hold_active: bool,
@@ -1006,8 +1028,9 @@ pub struct SharedState {
 
 impl SharedState {
     pub fn new(settings: Settings, enabled: bool) -> Self {
+        let now = Instant::now();
         let delay_until = if enabled && !settings.delay.is_zero() {
-            Some(Instant::now() + settings.delay)
+            Some(now + settings.delay)
         } else {
             None
         };
@@ -1015,14 +1038,19 @@ impl SharedState {
         Self {
             inner: Mutex::new(Inner {
                 enabled,
+                paused: false,
                 quit: false,
                 settings,
                 version: 0,
                 clicks: 0,
                 session_clicks: 0,
+                session_active: Duration::ZERO,
+                active_since: enabled.then_some(now),
                 click_times: VecDeque::new(),
                 delay_until,
                 deadline: None,
+                paused_delay: None,
+                paused_deadline: None,
                 pending_duration: None,
                 stop_reason: None,
                 hold_active: false,
@@ -1053,7 +1081,9 @@ impl SharedState {
     pub fn toggle(&self) -> bool {
         let enabled = {
             let mut inner = self.inner.lock().unwrap();
-            if inner.enabled {
+            if inner.paused {
+                Self::resume_locked(&mut inner)
+            } else if inner.enabled {
                 Self::stop_locked(&mut inner, StopReason::Manual);
                 false
             } else {
@@ -1063,6 +1093,76 @@ impl SharedState {
         };
         self.changed.notify_all();
         enabled
+    }
+
+    /// Suspend a running session without losing its click count or timer.
+    /// The scheduler releases a held button while paused.
+    pub fn pause(&self) -> bool {
+        let paused = {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner.enabled || inner.paused || inner.quit {
+                false
+            } else if inner
+                .deadline
+                .is_some_and(|deadline| deadline <= Instant::now())
+            {
+                Self::stop_locked(&mut inner, StopReason::Timer);
+                false
+            } else {
+                let now = Instant::now();
+                Self::accumulate_active_locked(&mut inner, now);
+                inner.paused_delay = inner
+                    .delay_until
+                    .take()
+                    .map(|until| until.saturating_duration_since(now))
+                    .filter(|left| !left.is_zero());
+                inner.paused_deadline = inner
+                    .deadline
+                    .take()
+                    .map(|deadline| deadline.saturating_duration_since(now))
+                    .filter(|left| !left.is_zero());
+                inner.enabled = false;
+                inner.paused = true;
+                inner.stop_reason = None;
+                inner.hold_active = false;
+                inner.version = inner.version.wrapping_add(1);
+                inner.click_times.clear();
+                true
+            }
+        };
+        self.changed.notify_all();
+        paused
+    }
+
+    /// Continue a paused session from the point where it stopped.
+    pub fn resume(&self) -> bool {
+        let resumed = {
+            let mut inner = self.inner.lock().unwrap();
+            Self::resume_locked(&mut inner)
+        };
+        self.changed.notify_all();
+        resumed
+    }
+
+    fn resume_locked(inner: &mut Inner) -> bool {
+        let now = Instant::now();
+        if !inner.paused || inner.quit {
+            return false;
+        }
+        if inner.settings.limit > 0 && inner.session_clicks >= inner.settings.limit {
+            Self::stop_locked(inner, StopReason::Limit);
+            return false;
+        }
+        inner.enabled = true;
+        inner.paused = false;
+        inner.version = inner.version.wrapping_add(1);
+        inner.active_since = Some(now);
+        inner.delay_until = inner.paused_delay.take().map(|left| now + left);
+        inner.deadline = inner.paused_deadline.take().map(|left| now + left);
+        inner.stop_reason = None;
+        inner.hold_active = false;
+        inner.click_times.clear();
+        true
     }
 
     pub fn on(&self, settings: Settings) {
@@ -1086,7 +1186,10 @@ impl SharedState {
                 // A new time limit replaces a one-shot STOP_AFTER override and
                 // restarts the countdown for a running session.
                 inner.pending_duration = None;
-                if inner.enabled {
+                if inner.paused {
+                    inner.paused_deadline =
+                        (!inner.settings.duration.is_zero()).then_some(inner.settings.duration);
+                } else if inner.enabled {
                     inner.deadline = (!inner.settings.duration.is_zero())
                         .then(|| Instant::now() + inner.settings.duration);
                 }
@@ -1126,24 +1229,48 @@ impl SharedState {
             let mut inner = self.inner.lock().unwrap();
             match duration.filter(|duration| !duration.is_zero()) {
                 Some(duration) => {
-                    inner.pending_duration = Some(duration);
-                    if inner.enabled {
-                        inner.deadline = Some(Instant::now() + duration);
+                    if inner.paused {
+                        inner.pending_duration = None;
+                        inner.paused_deadline = Some(duration);
+                    } else {
+                        inner.pending_duration = Some(duration);
+                        if inner.enabled {
+                            inner.deadline = Some(Instant::now() + duration);
+                        }
                     }
                 }
                 None => {
                     inner.pending_duration = None;
                     inner.deadline = None;
+                    inner.paused_deadline = None;
                 }
             }
         }
         self.changed.notify_all();
     }
 
+    fn accumulate_active_locked(inner: &mut Inner, now: Instant) {
+        if let Some(since) = inner.active_since.take() {
+            inner.session_active += now.saturating_duration_since(since);
+        }
+    }
+
+    fn session_elapsed_locked(inner: &Inner, now: Instant) -> Duration {
+        inner.session_active
+            + inner
+                .active_since
+                .map(|since| now.saturating_duration_since(since))
+                .unwrap_or_default()
+    }
+
     fn stop_locked(inner: &mut Inner, reason: StopReason) {
+        Self::accumulate_active_locked(inner, Instant::now());
         inner.enabled = false;
+        inner.paused = false;
         inner.delay_until = None;
         inner.deadline = None;
+        inner.paused_delay = None;
+        inner.paused_deadline = None;
         inner.pending_duration = None;
         inner.stop_reason = Some(reason);
         inner.hold_active = false;
@@ -1164,20 +1291,26 @@ impl SharedState {
     }
 
     fn begin_session_locked(inner: &mut Inner) {
+        let now = Instant::now();
         inner.enabled = true;
+        inner.paused = false;
         inner.version = inner.version.wrapping_add(1);
         inner.session_clicks = 0;
+        inner.session_active = Duration::ZERO;
+        inner.active_since = Some(now);
         inner.click_times.clear();
         inner.delay_until = if inner.settings.delay.is_zero() {
             None
         } else {
-            Some(Instant::now() + inner.settings.delay)
+            Some(now + inner.settings.delay)
         };
+        inner.paused_delay = None;
+        inner.paused_deadline = None;
         inner.deadline = inner
             .pending_duration
             .take()
             .or_else(|| (!inner.settings.duration.is_zero()).then_some(inner.settings.duration))
-            .map(|duration| Instant::now() + duration);
+            .map(|duration| now + duration);
         inner.stop_reason = None;
         inner.hold_active = false;
         inner.last_error = None;
@@ -1195,7 +1328,7 @@ impl SharedState {
     pub fn hold_press(&self) -> bool {
         let started = {
             let mut inner = self.inner.lock().unwrap();
-            if inner.quit {
+            if inner.quit || inner.paused {
                 false
             } else if inner.enabled {
                 // A repeated key-down (or a hotkey repeat) must not detach the
@@ -1438,18 +1571,36 @@ impl SharedState {
         }
 
         let starting = inner.enabled && inner.delay_until.is_some();
-        let delay_left_ms = inner
-            .delay_until
-            .map(|until| until.saturating_duration_since(now).as_millis() as u64)
-            .unwrap_or(0);
-        let deadline_left_ms = inner
-            .deadline
-            .map(|deadline| deadline.saturating_duration_since(now).as_millis() as u64)
-            .unwrap_or(0);
+        let delay_left_ms = if inner.paused {
+            inner
+                .paused_delay
+                .map(|left| left.as_millis() as u64)
+                .unwrap_or(0)
+        } else {
+            inner
+                .delay_until
+                .map(|until| until.saturating_duration_since(now).as_millis() as u64)
+                .unwrap_or(0)
+        };
+        let deadline_left_ms = if inner.paused {
+            inner
+                .paused_deadline
+                .map(|left| left.as_millis() as u64)
+                .unwrap_or(0)
+        } else {
+            inner
+                .deadline
+                .map(|deadline| deadline.saturating_duration_since(now).as_millis() as u64)
+                .unwrap_or(0)
+        };
+        let session_elapsed_ms =
+            u64::try_from(Self::session_elapsed_locked(&inner, now).as_millis())
+                .unwrap_or(u64::MAX);
 
         Status {
             protocol: PROTOCOL,
             enabled: inner.enabled,
+            paused: inner.paused,
             settings: inner.settings,
             actual_cps: if inner.enabled && !starting {
                 inner.click_times.len() as f64
@@ -1458,6 +1609,7 @@ impl SharedState {
             },
             clicks: inner.clicks,
             session_clicks: inner.session_clicks,
+            session_elapsed_ms,
             starting,
             delay_left_ms,
             deadline_left_ms,
@@ -1729,10 +1881,12 @@ mod tests {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
+            paused: false,
             settings,
             actual_cps: 99.9,
             clicks: 42,
             session_clicks: 17,
+            session_elapsed_ms: 1234,
             starting: true,
             delay_left_ms: 123,
             deadline_left_ms: 456,
@@ -1770,10 +1924,12 @@ mod tests {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
+            paused: false,
             settings,
             actual_cps: 99.9,
             clicks: 42,
             session_clicks: 17,
+            session_elapsed_ms: 1234,
             starting: true,
             delay_left_ms: 123,
             deadline_left_ms: 456,
@@ -1811,10 +1967,12 @@ mod tests {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
+            paused: false,
             settings,
             actual_cps: 99.9,
             clicks: 42,
             session_clicks: 17,
+            session_elapsed_ms: 1234,
             starting: false,
             delay_left_ms: 0,
             deadline_left_ms: 0,
@@ -1844,10 +2002,12 @@ mod tests {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
+            paused: false,
             settings,
             actual_cps: 0.0,
             clicks: 0,
             session_clicks: 0,
+            session_elapsed_ms: 0,
             starting: false,
             delay_left_ms: 0,
             deadline_left_ms: 0,
@@ -2080,6 +2240,7 @@ mod tests {
         let status = Status {
             protocol: PROTOCOL,
             enabled: true,
+            paused: false,
             settings: Settings::new(12.5, Button::Right, 7.0, 3.0)
                 .unwrap()
                 .with_duration_secs(30)
@@ -2087,6 +2248,7 @@ mod tests {
             actual_cps: 12.0,
             clicks: 42,
             session_clicks: 17,
+            session_elapsed_ms: 1234,
             starting: false,
             delay_left_ms: 0,
             deadline_left_ms: 456,
@@ -2104,6 +2266,8 @@ mod tests {
         let json = status.to_json();
         assert!(json.starts_with("{\"running\":true,"), "{json}");
         assert!(json.contains("\"cps\":12.5"), "{json}");
+        assert!(json.contains("\"paused\":false"), "{json}");
+        assert!(json.contains("\"session_elapsed_ms\":1234"), "{json}");
         assert!(json.contains("\"duration_secs\":30"), "{json}");
         assert!(json.contains("\"deadline_left_ms\":456"), "{json}");
         assert!(json.contains("\"stop_reason\":\"timer\""), "{json}");
@@ -2118,5 +2282,123 @@ mod tests {
     fn timer_stop_reason_round_trips_on_the_wire() {
         assert_eq!(StopReason::from_wire("timer"), Some(StopReason::Timer));
         assert_eq!(StopReason::Timer.as_str(), "timer");
+        assert_eq!(StopReason::parse("limit"), Some(StopReason::Limit));
+        assert_eq!(StopReason::parse("warp"), None);
+    }
+
+    #[test]
+    fn pause_freezes_delay_deadline_and_elapsed_time() {
+        let settings = Settings::default()
+            .with_limit(5)
+            .unwrap()
+            .with_duration_secs(30)
+            .unwrap()
+            .with_delay_ms(500.0)
+            .unwrap();
+        let shared = SharedState::new(settings, false);
+        assert!(!shared.pause());
+        assert!(!shared.resume());
+
+        shared.toggle();
+        let running = shared.status();
+        assert!(running.enabled);
+        assert!(running.starting);
+        assert!(running.delay_left_ms > 0);
+        assert!(running.deadline_left_ms > 0);
+
+        assert!(shared.pause());
+        let paused = shared.status();
+        assert!(!paused.enabled);
+        assert!(paused.paused);
+        assert!(!paused.starting);
+        assert_eq!(paused.stop_reason, None);
+        let frozen_elapsed = paused.session_elapsed_ms;
+        let frozen_delay = paused.delay_left_ms;
+        let frozen_deadline = paused.deadline_left_ms;
+        assert!(frozen_delay > 0);
+        assert!(frozen_deadline > 0);
+
+        std::thread::sleep(Duration::from_millis(30));
+        let still = shared.status();
+        assert_eq!(still.session_elapsed_ms, frozen_elapsed);
+        assert_eq!(still.delay_left_ms, frozen_delay);
+        assert_eq!(still.deadline_left_ms, frozen_deadline);
+
+        // Pausing twice is a no-op and toggle resumes instead of stopping.
+        assert!(!shared.pause());
+        assert!(shared.toggle());
+        let resumed = shared.status();
+        assert!(resumed.enabled);
+        assert!(!resumed.paused);
+        assert!(resumed.delay_left_ms <= frozen_delay);
+        assert!(resumed.deadline_left_ms <= frozen_deadline);
+        assert!(!shared.resume());
+
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(shared.status().session_elapsed_ms > frozen_elapsed);
+
+        shared.off();
+        let stopped = shared.status();
+        assert!(!stopped.enabled);
+        assert!(!stopped.paused);
+        assert_eq!(stopped.stop_reason, Some(StopReason::Manual));
+        assert!(stopped.session_elapsed_ms > frozen_elapsed);
+    }
+
+    #[test]
+    fn changing_the_duration_while_paused_updates_the_frozen_deadline() {
+        let settings = Settings::default().with_duration_secs(30).unwrap();
+        let shared = SharedState::new(settings, false);
+        shared.toggle();
+        assert!(shared.pause());
+
+        let updated = shared.status().settings.with_duration_secs(60).unwrap();
+        shared.set_settings(updated);
+        let paused = shared.status();
+        assert!(paused.paused);
+        assert!(paused.deadline_left_ms > 59_000);
+
+        shared.stop_after(Some(Duration::from_millis(500)));
+        let overridden = shared.status();
+        assert!(overridden.paused);
+        assert!(overridden.deadline_left_ms <= 500);
+
+        shared.stop_after(None);
+        assert_eq!(shared.status().deadline_left_ms, 0);
+
+        assert!(shared.resume());
+        assert!(shared.status().enabled);
+        assert_eq!(shared.status().deadline_left_ms, 0);
+        shared.off();
+    }
+
+    #[test]
+    fn resume_checks_the_limit_after_it_was_lowered_while_paused() {
+        let settings = Settings::default().with_limit(5).unwrap();
+        let shared = SharedState::new(settings, false);
+        shared.toggle();
+        assert!(!shared.record_click());
+        assert!(shared.pause());
+
+        let updated = shared.status().settings.with_limit(1).unwrap();
+        shared.set_settings(updated);
+        assert!(shared.status().paused);
+
+        assert!(!shared.resume());
+        let status = shared.status();
+        assert!(!status.enabled);
+        assert!(!status.paused);
+        assert_eq!(status.stop_reason, Some(StopReason::Limit));
+        assert_eq!(status.session_clicks, 1);
+    }
+
+    #[test]
+    fn hold_press_does_not_start_while_paused() {
+        let settings = Settings::default();
+        let shared = SharedState::new(settings, false);
+        shared.toggle();
+        shared.pause();
+        assert!(!shared.hold_press());
+        assert!(shared.status().paused);
     }
 }

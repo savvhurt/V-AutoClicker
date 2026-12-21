@@ -629,6 +629,8 @@ pub enum Icon {
     Delete,
     Chat,
     Reset,
+    Pause,
+    Play,
 }
 
 /// Small square action button with a painted icon and a tooltip. Used where a
@@ -869,6 +871,25 @@ fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                 ],
                 thin,
             );
+        }
+        Icon::Pause => {
+            let bar = Stroke::new(2.4_f32, color);
+            let offset = rect.width() * 0.22;
+            for dx in [-offset, offset] {
+                let x = rect.center().x + dx;
+                painter.line_segment(
+                    [pos2(x, rect.top() + 2.0), pos2(x, rect.bottom() - 2.0)],
+                    bar,
+                );
+            }
+        }
+        Icon::Play => {
+            let points = vec![
+                pos2(rect.left() + 3.0, rect.top() + 2.0),
+                pos2(rect.right() - 2.0, rect.center().y),
+                pos2(rect.left() + 3.0, rect.bottom() - 2.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
         }
     }
 }

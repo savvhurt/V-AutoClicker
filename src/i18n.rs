@@ -2259,6 +2259,101 @@ define_strings! {
         "Copiar diagnóstico",
         "Copiar diagnóstico"
     ],
+    Pause: ["Pause", "Пауза", "Pause", "Pause", "Pausa", "Pausar"],
+    Resume: ["Resume", "Продолжить", "Fortsetzen", "Reprendre", "Reanudar", "Continuar"],
+    HeroPausedTitle: ["Paused", "Пауза", "Pausiert", "En pause", "En pausa", "Pausado"],
+    HeroPausedText: [
+        "Session suspended. Resume to continue from the same timer and count.",
+        "Сессия приостановлена. Продолжите с тем же таймером и счётчиком.",
+        "Sitzung pausiert. Setze mit demselben Timer und Zähler fort.",
+        "Session suspendue. Reprenez avec le même minuteur et compteur.",
+        "Sesión suspendida. Reanuda con el mismo temporizador y contador.",
+        "Sessão suspensa. Continue com o mesmo temporizador e contagem."
+    ],
+    WorkerPauseClicks: [
+        "Could not pause clicking: {}",
+        "Не удалось поставить клики на паузу: {}",
+        "Klicken konnte nicht pausiert werden: {}",
+        "Impossible de mettre les clics en pause : {}",
+        "No se pudo pausar el clicado: {}",
+        "Não foi possível pausar os cliques: {}"
+    ],
+    WorkerResumeClicks: [
+        "Could not resume clicking: {}",
+        "Не удалось продолжить клики: {}",
+        "Klicken konnten nicht fortgesetzt werden: {}",
+        "Impossible de reprendre les clics : {}",
+        "No se pudo reanudar el clicado: {}",
+        "Não foi possível retomar os cliques: {}"
+    ],
+    RowDurationPresets: [
+        "Presets",
+        "Пресеты",
+        "Vorlagen",
+        "Préréglages",
+        "Ajustes",
+        "Predefinições"
+    ],
+    HintDurationPresets: [
+        "Quick time limit presets",
+        "Быстрые пресеты лимита времени",
+        "Schnellvorlagen für das Zeitlimit",
+        "Préréglages rapides de la limite de temps",
+        "Ajustes rápidos del límite de tiempo",
+        "Predefinições rápidas do limite de tempo"
+    ],
+    PresetDuration30: ["30 s", "30 с", "30 s", "30 s", "30 s", "30 s"],
+    PresetDuration60: ["1 min", "1 мин", "1 Min.", "1 min", "1 min", "1 min"],
+    PresetDuration300: ["5 min", "5 мин", "5 Min.", "5 min", "5 min", "5 min"],
+    PresetDuration900: ["15 min", "15 мин", "15 Min.", "15 min", "15 min", "15 min"],
+    MetricEta: ["ETA", "ДО КОНЦА", "GESCHÄTZT", "ESTIMÉ", "ESTIMADO", "ESTIMADO"],
+    SessionSummaryTitle: [
+        "RECENT SESSIONS",
+        "ПОСЛЕДНИЕ СЕССИИ",
+        "LETZTE SITZUNGEN",
+        "SESSIONS RÉCENTES",
+        "SESIONES RECIENTES",
+        "SESSÕES RECENTES"
+    ],
+    SessionEmpty: [
+        "No finished sessions yet.",
+        "Завершённых сессий пока нет.",
+        "Noch keine beendeten Sitzungen.",
+        "Aucune session terminée pour l'instant.",
+        "Aún no hay sesiones terminadas.",
+        "Ainda não há sessões concluídas."
+    ],
+    SessionCopy: ["COPY", "КОПИРОВАТЬ", "KOPIEREN", "COPIER", "COPIAR", "COPIAR"],
+    SessionCopyHint: [
+        "Copy the session summary to the clipboard",
+        "Скопировать сводку сессий в буфер обмена",
+        "Sitzungsübersicht in die Zwischenablage kopieren",
+        "Copier le résumé des sessions dans le presse-papiers",
+        "Copiar el resumen de sesiones al portapapeles",
+        "Copiar o resumo das sessões para a área de transferência"
+    ],
+    SessionCopied: [
+        "Session summary copied.",
+        "Сводка сессий скопирована.",
+        "Sitzungsübersicht kopiert.",
+        "Résumé des sessions copié.",
+        "Resumen de sesiones copiado.",
+        "Resumo das sessões copiado."
+    ],
+    SessionRow: [
+        "{} clicks · {} · {} CPS · {}",
+        "{} кликов · {} · {} CPS · {}",
+        "{} Klicks · {} · {} CPS · {}",
+        "{} clics · {} · {} CPS · {}",
+        "{} clics · {} · {} CPS · {}",
+        "{} cliques · {} · {} CPS · {}"
+    ],
+    SessionReasonManual: ["manual", "вручную", "manuell", "manuel", "manual", "manual"],
+    SessionReasonLimit: ["limit", "лимит", "Limit", "limite", "límite", "limite"],
+    SessionReasonHold: ["hold", "удержание", "Halten", "maintien", "mantenido", "retenção"],
+    SessionReasonQuit: ["quit", "выход", "Beenden", "arrêt", "salida", "saída"],
+    SessionReasonError: ["error", "ошибка", "Fehler", "erreur", "error", "erro"],
+    SessionReasonTimer: ["timer", "таймер", "Timer", "minuteur", "temporizador", "temporizador"],
 }
 
 #[cfg(test)]

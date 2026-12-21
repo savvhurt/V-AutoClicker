@@ -11,7 +11,7 @@ use crate::hotkey::{DEFAULT as DEFAULT_HOTKEY, Hotkey};
 use crate::i18n::{Key, Language};
 use crate::state::{
     Button, ClickMode, DEFAULT_POINT_INTERVAL_MS, DEFAULT_RANDOM_INTERVAL_MS,
-    MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings,
+    MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, StopReason,
 };
 
 use super::profiles::{ActiveProfile, Preset, Profile};
@@ -369,6 +369,45 @@ pub fn format_hex_color(rgb: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
 
+/// How many finished sessions are kept for the recent-session summary.
+pub const MAX_SESSION_HISTORY: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionRecord {
+    #[serde(default)]
+    pub clicks: u64,
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    #[serde(default = "default_session_reason")]
+    pub reason: String,
+}
+
+fn default_session_reason() -> String {
+    StopReason::Manual.as_str().to_string()
+}
+
+impl SessionRecord {
+    pub fn new(clicks: u64, elapsed_ms: u64, reason: StopReason) -> Self {
+        Self {
+            clicks,
+            elapsed_ms,
+            reason: reason.as_str().to_string(),
+        }
+    }
+
+    pub fn reason(&self) -> StopReason {
+        StopReason::parse(&self.reason).unwrap_or(StopReason::Manual)
+    }
+
+    pub fn average_cps(&self) -> f64 {
+        if self.elapsed_ms == 0 {
+            0.0
+        } else {
+            self.clicks as f64 / (self.elapsed_ms as f64 / 1000.0)
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub settings: Settings,
@@ -389,6 +428,7 @@ pub struct Config {
     pub chat_experimental: bool,
     pub profiles: Vec<Profile>,
     pub active_profile: ActiveProfile,
+    pub sessions: Vec<SessionRecord>,
 }
 
 impl Default for Config {
@@ -412,6 +452,7 @@ impl Default for Config {
             chat_experimental: false,
             profiles: Vec::new(),
             active_profile: ActiveProfile::Preset(Preset::Default),
+            sessions: Vec::new(),
         }
     }
 }
@@ -541,6 +582,8 @@ struct PersistedSettings {
     #[serde(default)]
     profiles: Vec<PersistedProfile>,
     #[serde(default)]
+    sessions: Vec<SessionRecord>,
+    #[serde(default)]
     themes: Vec<PersistedCustomTheme>,
 }
 
@@ -564,6 +607,7 @@ impl PersistedSettings {
             chat_experimental: config.chat_experimental,
             active_profile: config.active_profile.encode(),
             profiles: config.profiles.iter().map(PersistedProfile::new).collect(),
+            sessions: config.sessions.clone(),
             themes: config
                 .custom_themes
                 .iter()
@@ -937,6 +981,17 @@ fn parse_config(text: &str) -> Result<Loaded> {
         }
     };
 
+    let mut sessions = persisted.sessions;
+    if sessions.len() > MAX_SESSION_HISTORY {
+        let excess = sessions.len() - MAX_SESSION_HISTORY;
+        sessions.drain(..excess);
+    }
+    for record in &mut sessions {
+        if StopReason::parse(&record.reason).is_none() {
+            record.reason = default_session_reason();
+        }
+    }
+
     let config = Config {
         settings,
         hotkey,
@@ -956,6 +1011,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         chat_experimental: persisted.chat_experimental,
         profiles,
         active_profile,
+        sessions,
     };
 
     Ok(Loaded {
@@ -1346,7 +1402,44 @@ mod tests {
                 ),
             ],
             active_profile: ActiveProfile::User("Работа".to_string()),
+            sessions: vec![
+                SessionRecord::new(210, 12_500, StopReason::Limit),
+                SessionRecord::new(45, 1_500, StopReason::Manual),
+            ],
         }
+    }
+
+    #[test]
+    fn session_history_keeps_the_latest_ten_and_sanitizes_reasons() {
+        let mut config = sample_config();
+        config.sessions = (0..12)
+            .map(|index| {
+                SessionRecord::new(
+                    index,
+                    index * 100,
+                    if index % 2 == 0 {
+                        StopReason::Timer
+                    } else {
+                        StopReason::Manual
+                    },
+                )
+            })
+            .collect();
+        let text = serialize(&config).unwrap();
+        let loaded = parse_config(&text).unwrap();
+        assert_eq!(loaded.config.sessions.len(), MAX_SESSION_HISTORY);
+        assert_eq!(loaded.config.sessions[0].clicks, 2);
+        assert_eq!(loaded.config.sessions[9].clicks, 11);
+
+        config.sessions = vec![SessionRecord {
+            clicks: 4,
+            elapsed_ms: 2000,
+            reason: "warp".to_string(),
+        }];
+        let text = serialize(&config).unwrap();
+        let loaded = parse_config(&text).unwrap();
+        assert_eq!(loaded.config.sessions[0].reason(), StopReason::Manual);
+        assert!((loaded.config.sessions[0].average_cps() - 2.0).abs() < 1e-9);
     }
 
     #[test]
@@ -1376,7 +1469,10 @@ mod tests {
         assert!(!parsed.check_updates);
         assert_eq!(parsed.profiles.len(), 2);
         assert_eq!(parsed.active_profile, "user:Работа");
+        assert_eq!(parsed.sessions.len(), 2);
+        assert_eq!(parsed.sessions[0].clicks, 210);
         assert!(text.contains("[[profiles]]"));
+        assert!(text.contains("[[sessions]]"));
         assert!(text.contains("interface_scale = 1.25"));
         assert!(!text.contains("ui_scale"));
 

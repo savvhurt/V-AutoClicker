@@ -36,6 +36,10 @@ Native input, six click modes, fifteen themes, one small binary.
 
 - **0.2-1000 CPS** with hold duration, jitter, start delay, a per-session click
   limit and a time limit with a live countdown.
+- **Pause and resume** keeps the current session, click count and frozen
+  countdown, releasing a held button while paused. Quick time presets
+  (30 s, 1 min, 5 min, 15 min), an optional ETA for click limits and a compact
+  summary of the last 10 finished sessions round out session control.
 - **Cursor, Point, Sequence, Random and Keys modes** - click where the mouse
   is, at fixed coordinates, through up to 16 points in order, at random points
   across the whole desktop, or repeat a key with optional modifiers.
@@ -196,6 +200,8 @@ v-autoclicker toggle          # start the daemon if needed and toggle clicking
 v-autoclicker on              # start clicking
 v-autoclicker off             # stop clicking
 v-autoclicker status          # state, measured CPS and hotkeys
+v-autoclicker pause           # suspend the running session
+v-autoclicker resume          # continue a paused session
 v-autoclicker status --json   # same state as JSON for scripts
 v-autoclicker profiles        # presets and custom profiles from gui.toml
 v-autoclicker quit            # stop the daemon
@@ -268,13 +274,27 @@ control is hidden there instead of silently doing nothing.
 Settings apply live, including while clicking.
 
 **Time limit** on the **Clicks** tab stops the session after the chosen number
-of seconds (`0` disables it). It is saved as `duration_secs` in `gui.toml` and
-applies to every mode, including Hold, where the button or key is released on
-time. The countdown starts with the session, including the start delay, and is
-shown with a progress bar in Advanced metrics or compactly in the Simple hero
-line. Changing it while a session runs restarts the countdown from that
-moment; setting it to `0` removes the deadline. `--duration-secs` on `on`/`run`
-overrides the saved limit for that one session.
+of seconds (`0` disables it). Four quick presets (**30 s**, **1 min**,
+**5 min**, **15 min**) fill it in one click. It is saved as `duration_secs` in
+`gui.toml` and applies to every mode, including Hold, where the button or key
+is released on time. The countdown starts with the session, including the start
+delay, and is shown with a progress bar in Advanced metrics or compactly in the
+Simple hero line. Changing it while a session runs restarts the countdown from
+that moment; setting it to `0` removes the deadline. `--duration-secs` on
+`on`/`run` overrides the saved limit for that one session. When no time limit
+is set but a click limit is, Advanced metrics and the Simple line show an
+optional **ETA** estimated from the current or configured CPS.
+
+The header pause button (or `v-autoclicker pause`) suspends a running session
+without ending it: the countdown, remaining start delay and click count are
+frozen, and a held button or key is released until you resume. Resuming
+continues the same session from the frozen point; changing the time limit while
+paused applies the new duration to the remaining time, and the click limit is
+checked again on resume. The pause button becomes a play button while paused;
+**Stop** or `off` still ends the session completely. The **Clicks** tab also
+lists the last 10 finished sessions with clicks, elapsed time, average CPS and
+the stop reason, plus a **Copy** action for the summary. Session history is
+stored as `[[sessions]]` in `gui.toml`.
 
 **Interface scale** in **System > Interface** offers Auto and presets from 75%
 to 150%. Auto fits the window to small screens while keeping the usual DPI

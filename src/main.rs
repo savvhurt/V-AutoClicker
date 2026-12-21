@@ -122,6 +122,20 @@ fn run() -> Result<()> {
             Ok(())
         }
 
+        Command::Pause => {
+            let response = ipc::send_or_spawn("PAUSE")?;
+            ipc::ensure_ok(&response)?;
+            println!("v-autoclicker: paused");
+            Ok(())
+        }
+
+        Command::Resume => {
+            let response = ipc::send_or_spawn("RESUME")?;
+            ipc::ensure_ok(&response)?;
+            println!("v-autoclicker: resumed");
+            Ok(())
+        }
+
         Command::Off => {
             match ipc::send("OFF") {
                 Ok(response) => {

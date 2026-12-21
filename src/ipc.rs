@@ -194,6 +194,14 @@ fn process(line: &str, shared: &SharedState) -> String {
 
     match command.to_ascii_uppercase().as_str() {
         "TOGGLE" => format!("OK enabled={}\n", shared.toggle()),
+        "PAUSE" => {
+            shared.pause();
+            "OK\n".to_string()
+        }
+        "RESUME" => {
+            shared.resume();
+            "OK\n".to_string()
+        }
         "ON" => handle_on(parts, shared),
         "SET" => handle_set(parts, shared),
         "HOTKEY" => handle_hotkey(parts, shared),

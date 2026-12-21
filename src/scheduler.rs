@@ -926,4 +926,117 @@ mod tests {
         shared.quit();
         handle.join().unwrap();
     }
+
+    #[test]
+    fn pausing_hold_mode_releases_the_button_and_resume_presses_it_again() {
+        let settings = Settings::default().with_mode(ClickMode::Hold);
+        let (shared, presses, releases, _moves, handle) = spawn_clicker(settings);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while presses.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 1);
+
+        assert!(shared.pause());
+        while releases.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        let paused = shared.status();
+        assert!(paused.paused);
+        assert!(!paused.enabled);
+
+        // While paused the scheduler must not press again spontaneously.
+        thread::sleep(Duration::from_millis(40));
+        assert_eq!(presses.load(Ordering::SeqCst), 1);
+
+        assert!(shared.resume());
+        while presses.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 2);
+        assert!(!shared.status().hold_active);
+
+        shared.off();
+        while releases.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 2);
+        assert_eq!(releases.load(Ordering::SeqCst), 2);
+
+        shared.quit();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn pausing_during_the_start_delay_freezes_the_countdown() {
+        let settings = Settings::new(1000.0, Button::Left, 0.2, 0.0)
+            .unwrap()
+            .with_limit(1)
+            .unwrap()
+            .with_delay_ms(400.0)
+            .unwrap();
+        let (shared, presses, releases, _moves, handle) = spawn_clicker(settings);
+
+        assert!(shared.pause());
+        let paused = shared.status();
+        assert!(paused.paused);
+        assert!(paused.delay_left_ms > 200);
+
+        thread::sleep(Duration::from_millis(450));
+        assert_eq!(presses.load(Ordering::SeqCst), 0);
+        assert_eq!(shared.status().delay_left_ms, paused.delay_left_ms);
+
+        assert!(shared.resume());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while presses.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        while releases.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(presses.load(Ordering::SeqCst), 1);
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+
+        shared.quit();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn pause_and_resume_preserve_the_limit_count() {
+        let settings = Settings::new(5.0, Button::Left, 1.0, 0.0)
+            .unwrap()
+            .with_limit(2)
+            .unwrap();
+        let (shared, presses, releases, _moves, handle) = spawn_clicker(settings);
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while shared.status().session_clicks == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(shared.pause());
+        let paused_clicks = shared.status().session_clicks;
+        assert!(paused_clicks >= 1);
+        assert_eq!(presses.load(Ordering::SeqCst), paused_clicks as usize);
+
+        thread::sleep(Duration::from_millis(300));
+        let still = shared.status();
+        assert_eq!(still.session_clicks, paused_clicks);
+        assert_eq!(presses.load(Ordering::SeqCst), paused_clicks as usize);
+
+        assert!(shared.resume());
+        while shared.status().enabled && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let finished = shared.status();
+        assert!(!finished.enabled);
+        assert_eq!(finished.stop_reason, Some(StopReason::Limit));
+        assert_eq!(finished.session_clicks, 2);
+        assert_eq!(presses.load(Ordering::SeqCst), 2);
+        assert_eq!(releases.load(Ordering::SeqCst), 2);
+
+        shared.quit();
+        handle.join().unwrap();
+    }
 }

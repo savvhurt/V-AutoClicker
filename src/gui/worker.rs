@@ -27,6 +27,8 @@ const EVENT_QUEUE: usize = 32;
 pub enum Command {
     Start(Settings),
     Stop,
+    Pause,
+    Resume,
     Apply(Settings),
     SetHotkey(String),
     SetHoldHotkey(String),
@@ -172,7 +174,7 @@ fn poll_interval(session: &Session) -> Duration {
     let busy = session
         .last_status
         .as_ref()
-        .is_some_and(|status| status.enabled || status.starting);
+        .is_some_and(|status| status.enabled || status.starting || status.paused);
     if busy {
         ACTIVE_POLL_INTERVAL
     } else {
@@ -231,6 +233,28 @@ fn handle_command(
                 );
             }
         },
+        Command::Pause => {
+            if session.online {
+                apply_result(
+                    send_checked("PAUSE"),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerPauseClicks,
+                );
+            }
+        }
+        Command::Resume => {
+            if session.online {
+                apply_result(
+                    send_checked("RESUME"),
+                    events,
+                    ctx,
+                    session,
+                    Key::WorkerResumeClicks,
+                );
+            }
+        }
         Command::Apply(settings) => {
             if session.online {
                 let command = settings.to_wire_command("SET");
