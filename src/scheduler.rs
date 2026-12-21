@@ -89,7 +89,9 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
         let outcome = match settings.mode {
             ClickMode::Cursor | ClickMode::Point => {
                 let target = if settings.mode == ClickMode::Point {
-                    settings.target
+                    settings
+                        .target
+                        .map(|point| spread_point(point, settings.spread_px, None, rng))
                 } else {
                     None
                 };
@@ -113,7 +115,9 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
                     shared.off();
                     break;
                 }
-                let point = settings.point_at(sequence_index % count);
+                let point = settings
+                    .point_at(sequence_index % count)
+                    .map(|point| spread_point(point, settings.spread_px, None, rng));
                 sequence_index = (sequence_index + 1) % count;
                 if !move_to_target(shared, backend, point) {
                     break;
@@ -140,6 +144,7 @@ fn click_series(shared: &SharedState, backend: &mut dyn Backend, initial: Snapsh
                         }
                     },
                 };
+                let point = spread_point(point, settings.spread_px, bounds, rng);
                 if !move_to_target(shared, backend, Some(point)) {
                     break;
                 }
@@ -283,6 +288,30 @@ fn jittered_period(settings: Settings, rng: &mut Rng) -> Duration {
         }
     };
     jittered_interval(base, settings.jitter_pct, rng)
+}
+
+/// Offset a target by a random vector inside +/- `spread_px` on each axis.
+/// Random-mode points are clamped to the desktop bounds after spreading.
+fn spread_point(
+    point: Point,
+    spread_px: u32,
+    bounds: Option<ScreenBounds>,
+    rng: &mut Rng,
+) -> Point {
+    if spread_px == 0 {
+        return point;
+    }
+    let span = 2.0 * f64::from(spread_px) + 1.0;
+    let offset = |rng: &mut Rng| (rng.next_f64() * span).floor() as i32 - spread_px as i32;
+    let mut x = point.x.saturating_add(offset(rng));
+    let mut y = point.y.saturating_add(offset(rng));
+    if let Some(bounds) = bounds.filter(|bounds| !bounds.is_empty()) {
+        let margin_x = RANDOM_MARGIN.min((bounds.width - 1).max(0) / 2);
+        let margin_y = RANDOM_MARGIN.min((bounds.height - 1).max(0) / 2);
+        x = x.clamp(bounds.x + margin_x, bounds.x + bounds.width - margin_x - 1);
+        y = y.clamp(bounds.y + margin_y, bounds.y + bounds.height - margin_y - 1);
+    }
+    Point::new(x, y)
 }
 
 fn random_point(bounds: ScreenBounds, rng: &mut Rng) -> Point {
@@ -1036,6 +1065,65 @@ mod tests {
         assert_eq!(presses.load(Ordering::SeqCst), 2);
         assert_eq!(releases.load(Ordering::SeqCst), 2);
 
+        shared.quit();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn spread_point_stays_inside_the_requested_offsets() {
+        let mut rng = Rng::new();
+        let base = Point::new(100, -50);
+        assert_eq!(spread_point(base, 0, None, &mut rng), base);
+        for _ in 0..200 {
+            let point = spread_point(base, 12, None, &mut rng);
+            assert!((point.x - base.x).abs() <= 12);
+            assert!((point.y - base.y).abs() <= 12);
+        }
+    }
+
+    #[test]
+    fn spread_point_clamps_random_clicks_to_the_screen() {
+        let bounds = ScreenBounds {
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+        };
+        let mut rng = Rng::new();
+        for _ in 0..100 {
+            let corner = spread_point(Point::new(0, 0), 100, Some(bounds), &mut rng);
+            assert!((0..10).contains(&corner.x));
+            assert!((0..10).contains(&corner.y));
+            let far = spread_point(Point::new(9, 9), 100, Some(bounds), &mut rng);
+            assert!((0..10).contains(&far.x));
+            assert!((0..10).contains(&far.y));
+        }
+    }
+
+    #[test]
+    fn spread_offsets_point_targets_and_keeps_cursor_mode_unmoved() {
+        let target = Point::new(500, 400);
+        let settings = Settings::new(200.0, Button::Left, 0.2, 0.0)
+            .unwrap()
+            .with_mode(ClickMode::Point)
+            .with_target(Some(target))
+            .unwrap()
+            .with_spread_px(20)
+            .unwrap()
+            .with_limit(4)
+            .unwrap();
+        let (shared, _presses, _releases, moves, handle) = spawn_clicker(settings);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while shared.status().enabled && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let moved = moves.lock().unwrap().clone();
+        assert_eq!(moved.len(), 4);
+        assert!(moved.iter().any(|point| *point != target));
+        for point in &moved {
+            assert!((point.x - target.x).abs() <= 20);
+            assert!((point.y - target.y).abs() <= 20);
+        }
         shared.quit();
         handle.join().unwrap();
     }

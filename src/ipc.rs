@@ -489,6 +489,16 @@ fn parse_settings(
             .map_err(|_| "ERR invalid duration\n".to_string())?,
         None => 0,
     };
+    let spread_px = if explicit_mode {
+        match parts.next() {
+            Some(value) => value
+                .parse::<u32>()
+                .map_err(|_| "ERR invalid spread_px\n".to_string())?,
+            None => 0,
+        }
+    } else {
+        0
+    };
 
     if parts.next().is_some() {
         return Err(format!("ERR too many arguments for {command}\n"));
@@ -510,6 +520,7 @@ fn parse_settings(
         .and_then(|settings| settings.with_points(&points))
         .and_then(|settings| settings.with_point_interval_ms(interval_ms))
         .and_then(|settings| settings.with_random_interval_ms(random_interval_ms))
+        .and_then(|settings| settings.with_spread_px(spread_px))
         .map_err(|error| format!("ERR {error}\n"))
 }
 
@@ -560,6 +571,40 @@ mod tests {
         assert_eq!(status.settings.button, Button::Right);
         assert!((status.settings.hold_ms() - 5.0).abs() < 1e-9);
         assert_eq!(status.settings.jitter_pct, 10.0);
+    }
+
+    #[test]
+    fn commands_accept_side_buttons_and_spread() {
+        let shared = SharedState::new(Settings::default(), false);
+
+        assert_eq!(
+            process("SET 50 back 10 0 0 0 1 point 10 20", &shared),
+            "OK\n"
+        );
+        let status = Status::from_wire(&process("STATUS", &shared)).unwrap();
+        assert_eq!(status.settings.button, Button::Back);
+        assert_eq!(status.settings.spread_px, 0);
+
+        assert_eq!(
+            process("SET 50 forward 10 0 0 0 1 point -10 20 0 15", &shared),
+            "OK\n"
+        );
+        let status = Status::from_wire(&process("STATUS", &shared)).unwrap();
+        assert_eq!(status.settings.button, Button::Forward);
+        assert_eq!(status.settings.spread_px, 15);
+        assert_eq!(status.settings.target, Some(Point::new(-10, 20)));
+        assert!(status.to_json().contains("\"spread_px\":15"));
+
+        assert_eq!(
+            process("ON 50 left 10 0 0 0 1 random 250 10 40", &shared),
+            "OK\n"
+        );
+        let status = shared.status();
+        assert_eq!(status.settings.duration_secs(), 10);
+        assert_eq!(status.settings.spread_px, 40);
+
+        assert!(process("SET 50 left 10 0 0 0 1 cursor 0 501", &shared).starts_with("ERR "));
+        assert!(process("SET 50 left 10 0 0 0 1 cursor 10 nope", &shared).starts_with("ERR "));
     }
 
     #[test]
@@ -624,7 +669,7 @@ mod tests {
 
         assert!(process("SET 50 left 10 0 0 0 1 cursor nope", &shared).starts_with("ERR "));
         assert!(process("SET 50 left 10 0 0 0 1 cursor 86401", &shared).starts_with("ERR "));
-        assert!(process("SET 50 left 10 0 0 0 1 cursor 10 20", &shared).starts_with("ERR "));
+        assert!(process("SET 50 left 10 0 0 0 1 cursor 10 20 30", &shared).starts_with("ERR "));
     }
 
     #[test]

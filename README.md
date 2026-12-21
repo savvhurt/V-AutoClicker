@@ -43,8 +43,12 @@ Native input, six click modes, fifteen themes, one small binary.
 - **Cursor, Point, Sequence, Random and Keys modes** - click where the mouse
   is, at fixed coordinates, through up to 16 points in order, at random points
   across the whole desktop, or repeat a key with optional modifiers.
-- **Hold mode** - press down the left, right or middle button and keep it held
-  until you press the hotkey or stop, then release it.
+- **Hold mode** - press down the left, right, middle, back or forward button
+  and keep it held until you press the hotkey or stop, then release it.
+- **Side buttons and position spread** - click with the mouse Back/Forward
+  buttons (`BTN_SIDE`/`BTN_EXTRA` on Linux, `XBUTTON1`/`XBUTTON2` on Windows),
+  and add a random pixel offset around each target in Point, Sequence and
+  Random modes (`--spread-px`, `0-500`).
 - **Quick targets** - fill the point from the screen centre, the centre of the
   previously active window, or coordinates copied to the clipboard; copy the
   current point back with one click.
@@ -132,12 +136,20 @@ Do not use `Mod+Shift+C` in niri: it is already bound to `center-column`.
 
 Point, sequence and random modes use `XWarpPointer`. They work on X11 and
 XWayland but not in native Wayland windows; the GUI shows a notice on Wayland.
+Their **Spread** slider (0-500 px, `spread_px` in `gui.toml` and profiles)
+adds an independent random offset on each axis around every target before
+clicking. In random mode the offset is clamped so points still stay away from
+screen edges.
 
 Random mode ignores CPS, hold, jitter and multi-click: it simply waits for the
 **Random interval** (10-60000 ms) and clicks once at a random point. The button,
 session limit, time limit and start delay still apply. Points are kept 8 px
 away from the edges and cover every monitor, including negative virtual-desktop
 coordinates.
+
+The mouse **Back** and **Forward** buttons are available everywhere a button is
+chosen (including Hold mode and profiles). On Linux they emit `BTN_SIDE` and
+`BTN_EXTRA`; on Windows they use `XBUTTON1` and `XBUTTON2` through `SendInput`.
 
 Under the point coordinates, **Screen** and **Window** fill the point with the
 centre of the virtual desktop or of the topmost non-V-AutoClicker window.
@@ -233,7 +245,8 @@ v-autoclicker run --profile default --duration-secs 10
 |---|---:|---|
 | `--profile NAME` | - | Load all click settings from `gui.toml`; conflicts with the click flags below |
 | `--cps N` | `50` | Clicks per second, `0.2-1000` |
-| `--button left\|right\|middle` | `left` | Mouse button |
+| `--button left\|right\|middle\|back\|forward` | `left` | Mouse button |
+| `--spread-px PX` | `0` | Random offset around Point/Sequence/Random targets, `0-500` |
 | `--hold-ms MS` | `10` | Button hold time, `0.1-5000` |
 | `--jitter-pct PCT` | `0` | Random interval deviation, `0-100` |
 | `--limit N` | `0` | Clicks per session; `0` means unlimited |

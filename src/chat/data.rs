@@ -312,7 +312,13 @@ fn add_numeric(samples: &mut Vec<Sample>, lang: Lang, intent: Intent) {
 }
 
 fn add_buttons(samples: &mut Vec<Sample>, lang: Lang) {
-    for button in [Button::Left, Button::Right, Button::Middle] {
+    for button in [
+        Button::Left,
+        Button::Right,
+        Button::Middle,
+        Button::Back,
+        Button::Forward,
+    ] {
         let word = intent::button_label(lang, button);
         let raw = pick(
             lang,
@@ -335,7 +341,13 @@ fn add_buttons(samples: &mut Vec<Sample>, lang: Lang) {
         Lang::Es => "botón",
         Lang::Pt => "botão",
     };
-    for button in [Button::Left, Button::Right, Button::Middle] {
+    for button in [
+        Button::Left,
+        Button::Right,
+        Button::Middle,
+        Button::Back,
+        Button::Forward,
+    ] {
         samples.push(Sample::new(
             format!("{label} {}", intent::button_label(lang, button)),
             Intent::Button,

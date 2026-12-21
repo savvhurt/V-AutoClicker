@@ -296,7 +296,7 @@ pub fn file_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::ClickMode;
+    use crate::state::{Button, ClickMode};
 
     #[test]
     fn presets_are_valid_and_distinct() {
@@ -379,7 +379,17 @@ mod tests {
 
     #[test]
     fn export_and_import_round_trip() {
-        let settings = Preset::Default.settings();
+        let settings = Preset::Default
+            .settings()
+            .with_mode(ClickMode::Point)
+            .with_target(Some(crate::state::Point::new(12, 34)))
+            .unwrap()
+            .with_spread_px(18)
+            .unwrap();
+        let settings = Settings {
+            button: Button::Forward,
+            ..settings
+        };
         let directory =
             std::env::temp_dir().join(format!("v-autoclicker-profile-test-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
@@ -393,6 +403,8 @@ mod tests {
         let imported = import_file(&written).unwrap();
         assert_eq!(imported.name, "My profile");
         assert!(imported.settings.equivalent(&settings));
+        assert_eq!(imported.settings.button, Button::Forward);
+        assert_eq!(imported.settings.spread_px, 18);
 
         let _ = fs::remove_dir_all(&directory);
     }

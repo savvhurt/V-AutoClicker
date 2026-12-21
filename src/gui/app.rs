@@ -25,8 +25,8 @@ use crate::chat::{
 use crate::i18n::{self, Key, Lang, Language};
 use crate::state::{
     Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_DURATION_SECS, MAX_LIMIT, MAX_POINT_INTERVAL_MS,
-    MAX_POINTS, MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, Status,
-    StopReason, format_decimal,
+    MAX_POINTS, MAX_RANDOM_INTERVAL_MS, MAX_SPREAD_PX, MIN_RANDOM_INTERVAL_MS, Point, Settings,
+    Status, StopReason, format_decimal,
 };
 use crate::update::{self, Release};
 
@@ -294,6 +294,7 @@ struct DraftSettings {
     points: [Option<Point>; MAX_POINTS],
     point_interval_ms: f64,
     random_interval_ms: f64,
+    spread_px: f64,
     key: KeyCombo,
 }
 
@@ -316,6 +317,7 @@ impl From<Settings> for DraftSettings {
             points: settings.points,
             point_interval_ms: settings.point_interval_ms().round(),
             random_interval_ms: settings.random_interval_ms().round(),
+            spread_px: f64::from(settings.spread_px),
             key: settings.key,
         }
     }
@@ -382,6 +384,10 @@ impl DraftSettings {
             .and_then(|settings| settings.with_points(&points))
             .and_then(|settings| settings.with_point_interval_ms(interval))
             .and_then(|settings| settings.with_random_interval_ms(random_interval))
+            .and_then(|settings| {
+                settings
+                    .with_spread_px(self.spread_px.round().clamp(0.0, MAX_SPREAD_PX as f64) as u32)
+            })
             .map_err(|error| format!("{error:#}"))
     }
 }
@@ -3364,6 +3370,7 @@ impl GuiApp {
                 Key::RowInterval,
                 Key::RowPoints,
                 Key::RowCoords,
+                Key::RowSpread,
                 Key::RowMulti,
             ],
         );
@@ -3730,6 +3737,25 @@ impl GuiApp {
             }
         }
 
+        if matches!(
+            draft.mode,
+            ClickMode::Point | ClickMode::Sequence | ClickMode::Random
+        ) {
+            ui.add_space(6.0);
+            changed |= compact_slider_row(
+                ui,
+                &self.row_title(Key::RowSpread),
+                self.t(Key::HintSpread),
+                &mut draft.spread_px,
+                SliderSpec {
+                    range: 0.0..=MAX_SPREAD_PX as f64,
+                    logarithmic: false,
+                    step: 1.0,
+                    decimals: 0,
+                },
+            );
+        }
+
         if !matches!(
             draft.mode,
             ClickMode::Random | ClickMode::Hold | ClickMode::Keys
@@ -3809,6 +3835,8 @@ impl GuiApp {
             (Button::Left, Key::ButtonLeft),
             (Button::Right, Key::ButtonRight),
             (Button::Middle, Key::ButtonMiddle),
+            (Button::Back, Key::ButtonBack),
+            (Button::Forward, Key::ButtonForward),
         ]
         .into_iter()
         .map(|(button, key)| (button, i18n::title_case(self.t(key))))
@@ -3820,6 +3848,8 @@ impl GuiApp {
             Button::Left => Key::ButtonLeft,
             Button::Right => Key::ButtonRight,
             Button::Middle => Key::ButtonMiddle,
+            Button::Back => Key::ButtonBack,
+            Button::Forward => Key::ButtonForward,
         })
     }
 

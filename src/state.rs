@@ -11,6 +11,7 @@ pub const MAX_LIMIT: u64 = 1_000_000_000;
 pub const MAX_DELAY_MS: f64 = 10_000.0;
 pub const MAX_DURATION_SECS: u64 = 86_400;
 pub const MAX_MULTI_CLICK: u8 = 3;
+pub const MAX_SPREAD_PX: u32 = 500;
 pub const MAX_POINTS: usize = 16;
 pub const MAX_POINT_INTERVAL_MS: u32 = 60_000;
 pub const DEFAULT_POINT_INTERVAL_MS: u32 = 100;
@@ -25,6 +26,8 @@ pub enum Button {
     Left,
     Right,
     Middle,
+    Back,
+    Forward,
 }
 
 impl Button {
@@ -33,6 +36,8 @@ impl Button {
             Self::Left => "left",
             Self::Right => "right",
             Self::Middle => "middle",
+            Self::Back => "back",
+            Self::Forward => "forward",
         }
     }
 }
@@ -51,7 +56,9 @@ impl FromStr for Button {
             "left" => Ok(Self::Left),
             "right" => Ok(Self::Right),
             "middle" => Ok(Self::Middle),
-            _ => bail!("unknown button `{value}` (expected left, right or middle)"),
+            "back" => Ok(Self::Back),
+            "forward" => Ok(Self::Forward),
+            _ => bail!("unknown button `{value}` (expected left, right, middle, back or forward)"),
         }
     }
 }
@@ -315,6 +322,7 @@ pub struct Settings {
     pub points: [Option<Point>; MAX_POINTS],
     pub point_interval: Duration,
     pub random_interval: Duration,
+    pub spread_px: u32,
     pub key: KeyCombo,
 }
 
@@ -334,6 +342,7 @@ impl Default for Settings {
             points: [None; MAX_POINTS],
             point_interval: Duration::from_millis(DEFAULT_POINT_INTERVAL_MS as u64),
             random_interval: Duration::from_millis(DEFAULT_RANDOM_INTERVAL_MS as u64),
+            spread_px: 0,
             key: KeyCombo::default(),
         }
     }
@@ -453,6 +462,14 @@ impl Settings {
         self.random_interval.as_secs_f64() * 1000.0
     }
 
+    pub fn with_spread_px(mut self, spread_px: u32) -> Result<Self> {
+        if spread_px > MAX_SPREAD_PX {
+            bail!("spread must be between 0 and {MAX_SPREAD_PX} px");
+        }
+        self.spread_px = spread_px;
+        Ok(self)
+    }
+
     /// Compare click settings with the tolerance used by the daemon sync.
     /// Stored durations are exact, but the UI works with fractional
     /// milliseconds, so the numeric fields need a small epsilon.
@@ -466,6 +483,7 @@ impl Settings {
             && self.points == other.points
             && self.point_interval == other.point_interval
             && self.random_interval == other.random_interval
+            && self.spread_px == other.spread_px
             && self.key == other.key
             && (self.cps - other.cps).abs() < 0.001
             && (self.hold_ms() - other.hold_ms()).abs() < 0.001
@@ -551,11 +569,15 @@ impl Settings {
             }
         }
 
-        // Optional trailing field. Older daemons that predate the time limit
+        // Optional trailing fields. Older daemons that predate the time limit
         // never receive it because zero is the default when the token is
-        // missing.
-        if !self.duration.is_zero() {
+        // missing. Spread needs the duration placeholder when no time limit
+        // is set so it stays unambiguous.
+        if !self.duration.is_zero() || self.spread_px > 0 {
             wire.push_str(&format!(" {}", self.duration.as_secs()));
+            if self.spread_px > 0 {
+                wire.push_str(&format!(" {}", self.spread_px));
+            }
         }
 
         wire
@@ -686,7 +708,7 @@ impl Status {
         };
 
         format!(
-            "OK\nprotocol: {}\nenabled: {}\npaused: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nsession_elapsed_ms: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
+            "OK\nprotocol: {}\nenabled: {}\npaused: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\nspread_px: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nsession_elapsed_ms: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
             self.protocol,
             self.enabled,
             self.paused,
@@ -703,6 +725,7 @@ impl Status {
             target,
             format_number(self.settings.point_interval_ms()),
             format_number(self.settings.random_interval_ms()),
+            self.settings.spread_px,
             points,
             self.actual_cps,
             self.clicks,
@@ -749,7 +772,7 @@ impl Status {
                 "\"actual_cps\":{},\"button\":\"{}\",\"hold_ms\":{},\"jitter_pct\":{},",
                 "\"limit\":{},\"duration_secs\":{},\"delay_ms\":{},\"multi_click\":{},\"mode\":\"{}\",",
                 "\"key\":{},\"target\":{},\"points\":[{}],\"point_interval_ms\":{},",
-                "\"random_interval_ms\":{},\"clicks\":{},\"session_clicks\":{},",
+                "\"random_interval_ms\":{},\"spread_px\":{},\"clicks\":{},\"session_clicks\":{},",
                 "\"session_elapsed_ms\":{},\"starting\":{},\"delay_left_ms\":{},",
                 "\"deadline_left_ms\":{},",
                 "\"stop_reason\":{},\"hotkey\":{},\"hotkey_active\":{},",
@@ -774,6 +797,7 @@ impl Status {
             points,
             format_number(self.settings.point_interval_ms()),
             format_number(self.settings.random_interval_ms()),
+            self.settings.spread_px,
             self.clicks,
             self.session_clicks,
             self.session_elapsed_ms,
@@ -820,6 +844,7 @@ impl Status {
         let mut target = None;
         let mut interval_ms = None;
         let mut random_interval_ms = None;
+        let mut spread_px = None;
         let mut points = Vec::new();
         let mut actual_cps = None;
         let mut clicks = None;
@@ -879,6 +904,7 @@ impl Status {
                 }
                 "interval_ms" => interval_ms = Some(value.parse::<u32>()?),
                 "random_interval_ms" => random_interval_ms = Some(value.parse::<u32>()?),
+                "spread_px" => spread_px = Some(value.parse::<u32>()?),
                 "points" => {
                     points.clear();
                     if !value.is_empty() && !value.eq_ignore_ascii_case("none") {
@@ -964,7 +990,8 @@ impl Status {
         .with_target(target)?
         .with_points(&points)?
         .with_point_interval_ms(interval_ms.unwrap_or(DEFAULT_POINT_INTERVAL_MS))?
-        .with_random_interval_ms(random_interval_ms.unwrap_or(DEFAULT_RANDOM_INTERVAL_MS))?;
+        .with_random_interval_ms(random_interval_ms.unwrap_or(DEFAULT_RANDOM_INTERVAL_MS))?
+        .with_spread_px(spread_px.unwrap_or(0))?;
 
         Ok(Self {
             protocol: protocol.unwrap_or(0),
@@ -1741,6 +1768,36 @@ mod tests {
             keys.to_wire_command("ON"),
             "ON 125 left 10 0 0 0 1 keys ctrl+shift+a"
         );
+
+        let spread = target.with_spread_px(25).unwrap();
+        assert_eq!(
+            spread.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 point -10 20 0 25"
+        );
+        let timed_spread = spread.with_duration_secs(12).unwrap();
+        assert_eq!(
+            timed_spread.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 point -10 20 12 25"
+        );
+        let spread_sequence = sequence.with_spread_px(8).unwrap();
+        assert_eq!(
+            spread_sequence.to_wire_command("ON"),
+            "ON 125 left 10 0 0 0 1 sequence 250 2 1 2 -3 4 0 8"
+        );
+    }
+
+    #[test]
+    fn side_buttons_and_spread_are_parsed_and_validated() {
+        assert_eq!("back".parse::<Button>().unwrap(), Button::Back);
+        assert_eq!("forward".parse::<Button>().unwrap(), Button::Forward);
+        assert_eq!(Button::Back.to_string(), "back");
+        assert_eq!(Button::Forward.to_string(), "forward");
+        assert!("side".parse::<Button>().is_err());
+
+        let settings = Settings::default();
+        assert!(settings.with_spread_px(0).is_ok());
+        assert!(settings.with_spread_px(MAX_SPREAD_PX).is_ok());
+        assert!(settings.with_spread_px(MAX_SPREAD_PX + 1).is_err());
     }
 
     #[test]

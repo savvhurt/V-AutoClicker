@@ -294,11 +294,7 @@ impl LinuxBackend {
     }
 
     fn send(&mut self, button: Button, value: i32) -> Result<()> {
-        let code = match button {
-            Button::Left => KeyCode::BTN_LEFT,
-            Button::Right => KeyCode::BTN_RIGHT,
-            Button::Middle => KeyCode::BTN_MIDDLE,
-        };
+        let code = button_code(button);
 
         self.device
             .emit(&[
@@ -321,6 +317,16 @@ impl LinuxBackend {
         self.x11
             .as_ref()
             .context("clicking at a fixed point is not available on this display")
+    }
+}
+
+fn button_code(button: Button) -> KeyCode {
+    match button {
+        Button::Left => KeyCode::BTN_LEFT,
+        Button::Right => KeyCode::BTN_RIGHT,
+        Button::Middle => KeyCode::BTN_MIDDLE,
+        Button::Back => KeyCode::BTN_SIDE,
+        Button::Forward => KeyCode::BTN_EXTRA,
     }
 }
 
@@ -647,4 +653,16 @@ pub fn is_wayland() -> bool {
 
 fn has_display() -> bool {
     env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn side_buttons_map_to_back_and_forward_evdev_codes() {
+        assert_eq!(button_code(Button::Back), KeyCode::BTN_SIDE);
+        assert_eq!(button_code(Button::Forward), KeyCode::BTN_EXTRA);
+        assert_eq!(button_code(Button::Middle), KeyCode::BTN_MIDDLE);
+    }
 }

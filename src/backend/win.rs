@@ -9,13 +9,14 @@ use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOD_NOREPEAT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
-    MOUSEINPUT, RegisterHotKey, SendInput, UnregisterHotKey,
+    INPUT, INPUT_0, INPUT_MOUSE, MOD_NOREPEAT, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, RegisterHotKey, SendInput,
+    UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-    SetCursorPos, SetTimer, WM_HOTKEY, WM_TIMER,
+    SetCursorPos, SetTimer, WM_HOTKEY, WM_TIMER, XBUTTON1, XBUTTON2,
 };
 
 use crate::hotkey::Hotkey;
@@ -236,22 +237,30 @@ fn move_cursor(point: Point) -> Result<()> {
     unsafe { SetCursorPos(point.x, point.y) }.context("SetCursorPos failed")
 }
 
+fn button_event(button: Button, down: bool) -> (MOUSE_EVENT_FLAGS, u32) {
+    match (button, down) {
+        (Button::Left, true) => (MOUSEEVENTF_LEFTDOWN, 0),
+        (Button::Left, false) => (MOUSEEVENTF_LEFTUP, 0),
+        (Button::Right, true) => (MOUSEEVENTF_RIGHTDOWN, 0),
+        (Button::Right, false) => (MOUSEEVENTF_RIGHTUP, 0),
+        (Button::Middle, true) => (MOUSEEVENTF_MIDDLEDOWN, 0),
+        (Button::Middle, false) => (MOUSEEVENTF_MIDDLEUP, 0),
+        (Button::Back, true) => (MOUSEEVENTF_XDOWN, u32::from(XBUTTON1)),
+        (Button::Back, false) => (MOUSEEVENTF_XUP, u32::from(XBUTTON1)),
+        (Button::Forward, true) => (MOUSEEVENTF_XDOWN, u32::from(XBUTTON2)),
+        (Button::Forward, false) => (MOUSEEVENTF_XUP, u32::from(XBUTTON2)),
+    }
+}
+
 fn send(button: Button, down: bool) -> Result<()> {
-    let flags = match (button, down) {
-        (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
-        (Button::Left, false) => MOUSEEVENTF_LEFTUP,
-        (Button::Right, true) => MOUSEEVENTF_RIGHTDOWN,
-        (Button::Right, false) => MOUSEEVENTF_RIGHTUP,
-        (Button::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
-        (Button::Middle, false) => MOUSEEVENTF_MIDDLEUP,
-    };
+    let (flags, mouse_data) = button_event(button, down);
     let input = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
                 dx: 0,
                 dy: 0,
-                mouseData: 0,
+                mouseData: mouse_data,
                 dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
@@ -838,5 +847,19 @@ fn other_hold_id(id: i32) -> i32 {
         HOTKEY_ID_HOLD_B
     } else {
         HOTKEY_ID_HOLD_A
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn side_buttons_use_xbutton_events() {
+        assert_eq!(button_event(Button::Back, true), (MOUSEEVENTF_XDOWN, 1));
+        assert_eq!(button_event(Button::Back, false), (MOUSEEVENTF_XUP, 1));
+        assert_eq!(button_event(Button::Forward, true), (MOUSEEVENTF_XDOWN, 2));
+        assert_eq!(button_event(Button::Forward, false), (MOUSEEVENTF_XUP, 2));
+        assert_eq!(button_event(Button::Left, true), (MOUSEEVENTF_LEFTDOWN, 0));
     }
 }

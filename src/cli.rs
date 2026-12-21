@@ -71,6 +71,7 @@ pub struct ClickArgs {
             "multi_click",
             "x",
             "y",
+            "spread_px",
             "hold_button"
         ]
     )]
@@ -103,6 +104,10 @@ pub struct ClickArgs {
     /// Clicks per pulse: 1, 2 (double) or 3 (triple)
     #[arg(long, default_value_t = 1, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=3))]
     pub multi_click: u8,
+
+    /// Random pixel offset around each target (Point, Sequence and Random)
+    #[arg(long, default_value_t = 0, value_name = "PX")]
+    pub spread_px: u32,
 
     /// Click at this X coordinate instead of the current cursor position
     #[arg(long, value_name = "X", requires = "y", conflicts_with = "hold_button")]
@@ -157,6 +162,8 @@ pub enum ButtonArg {
     Left,
     Right,
     Middle,
+    Back,
+    Forward,
 }
 
 impl From<ButtonArg> for Button {
@@ -165,6 +172,8 @@ impl From<ButtonArg> for Button {
             ButtonArg::Left => Self::Left,
             ButtonArg::Right => Self::Right,
             ButtonArg::Middle => Self::Middle,
+            ButtonArg::Back => Self::Back,
+            ButtonArg::Forward => Self::Forward,
         }
     }
 }
@@ -201,6 +210,7 @@ impl ClickArgs {
                 .with_limit(self.limit)?
                 .with_delay_ms(self.delay_ms)?
                 .with_multi_click(self.multi_click)?
+                .with_spread_px(self.spread_px)?
                 .with_target(target)?
                 .with_mode(if self.hold_button {
                     ClickMode::Hold
@@ -262,6 +272,7 @@ mod tests {
             vec!["--limit", "10"],
             vec!["--delay-ms", "100"],
             vec!["--multi-click", "2"],
+            vec!["--spread-px", "20"],
             vec!["--x", "10", "--y", "20"],
             vec!["--hold-button"],
         ] {
@@ -295,5 +306,43 @@ mod tests {
             duration_from_secs(1.5).unwrap(),
             Duration::from_millis(1500)
         );
+    }
+
+    #[test]
+    fn cli_accepts_side_buttons_and_spread() {
+        let cli = Cli::try_parse_from([
+            "v-autoclicker",
+            "on",
+            "--button",
+            "back",
+            "--spread-px",
+            "12",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::On(args) => {
+                let settings = args.click.to_settings().unwrap();
+                assert_eq!(settings.button, Button::Back);
+                assert_eq!(settings.spread_px, 12);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = Cli::try_parse_from(["v-autoclicker", "on", "--button", "forward"]).unwrap();
+        match cli.command {
+            Command::On(args) => {
+                assert_eq!(args.click.to_settings().unwrap().button, Button::Forward);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(
+            Cli::try_parse_from(["v-autoclicker", "on", "--spread-px", "501"]).is_ok(),
+            "raw CLI parsing passes values through; validation rejects them later"
+        );
+        let cli = Cli::try_parse_from(["v-autoclicker", "on", "--spread-px", "501"]).unwrap();
+        match cli.command {
+            Command::On(args) => assert!(args.click.to_settings().is_err()),
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 }

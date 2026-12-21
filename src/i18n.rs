@@ -691,6 +691,17 @@ define_strings! {
     ButtonLeft: ["LEFT", "ЛЕВАЯ", "LINKS", "GAUCHE", "IZQ.", "ESQ."],
     ButtonRight: ["RIGHT", "ПРАВАЯ", "RECHTS", "DROITE", "DER.", "DIR."],
     ButtonMiddle: ["MIDDLE", "СРЕДНЯЯ", "MITTE", "MILIEU", "MEDIO", "MEIO"],
+    ButtonBack: ["BACK", "НАЗАД", "ZURÜCK", "PRÉC.", "ATRÁS", "VOLTAR"],
+    ButtonForward: ["FORWARD", "ВПЕРЁД", "VOR", "SUIV.", "ADELANTE", "AVANÇAR"],
+    RowSpread: ["Spread", "Разброс", "Streuung", "Dispersion", "Dispersión", "Dispersão"],
+    HintSpread: [
+        "Random pixel offset around each target (Point, Sequence and Random modes)",
+        "Случайное смещение в пикселях вокруг каждой цели (режимы точки, последовательности и случайный)",
+        "Zufälliger Pixelversatz um jedes Ziel (Punkt-, Sequenz- und Zufallsmodus)",
+        "Décalage aléatoire en pixels autour de chaque cible (modes point, séquence et aléatoire)",
+        "Desplazamiento aleatorio en píxeles alrededor de cada objetivo (modos punto, secuencia y aleatorio)",
+        "Deslocamento aleatório em pixels ao redor de cada alvo (modos ponto, sequência e aleatório)"
+    ],
     RowHold: ["Hold", "Удержание", "Haltezeit", "Maintien", "Mantener", "Duração"],
     HintHold: [
         "Press duration; limited by the interval",

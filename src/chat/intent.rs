@@ -1019,6 +1019,42 @@ fn detect_button(lower: &str) -> Option<Button> {
         ],
     ) {
         Some(Button::Middle)
+    } else if has_word(
+        lower,
+        &[
+            "back",
+            "side",
+            "xbutton1",
+            "назад",
+            "zurück",
+            "zuruck",
+            "retour",
+            "précédent",
+            "precedent",
+            "atrás",
+            "atras",
+            "voltar",
+        ],
+    ) {
+        Some(Button::Back)
+    } else if has_word(
+        lower,
+        &[
+            "forward",
+            "extra",
+            "xbutton2",
+            "вперёд",
+            "вперед",
+            "vor",
+            "vorwärts",
+            "vorwarts",
+            "suivant",
+            "adelante",
+            "avançar",
+            "avancar",
+        ],
+    ) {
+        Some(Button::Forward)
     } else {
         None
     }
@@ -1188,21 +1224,33 @@ pub fn button_label(lang: Lang, button: Button) -> &'static str {
         (Lang::En, Button::Left) => "left",
         (Lang::En, Button::Right) => "right",
         (Lang::En, Button::Middle) => "middle",
+        (Lang::En, Button::Back) => "back",
+        (Lang::En, Button::Forward) => "forward",
         (Lang::Ru, Button::Left) => "левая",
         (Lang::Ru, Button::Right) => "правая",
         (Lang::Ru, Button::Middle) => "средняя",
+        (Lang::Ru, Button::Back) => "назад",
+        (Lang::Ru, Button::Forward) => "вперёд",
         (Lang::De, Button::Left) => "linke",
         (Lang::De, Button::Right) => "rechte",
         (Lang::De, Button::Middle) => "mittlere",
+        (Lang::De, Button::Back) => "zurück",
+        (Lang::De, Button::Forward) => "vor",
         (Lang::Fr, Button::Left) => "gauche",
         (Lang::Fr, Button::Right) => "droit",
         (Lang::Fr, Button::Middle) => "milieu",
+        (Lang::Fr, Button::Back) => "précédent",
+        (Lang::Fr, Button::Forward) => "suivant",
         (Lang::Es, Button::Left) => "izquierdo",
         (Lang::Es, Button::Right) => "derecho",
         (Lang::Es, Button::Middle) => "central",
+        (Lang::Es, Button::Back) => "atrás",
+        (Lang::Es, Button::Forward) => "adelante",
         (Lang::Pt, Button::Left) => "esquerdo",
         (Lang::Pt, Button::Right) => "direito",
         (Lang::Pt, Button::Middle) => "meio",
+        (Lang::Pt, Button::Back) => "voltar",
+        (Lang::Pt, Button::Forward) => "avançar",
     }
 }
 
@@ -2391,6 +2439,33 @@ mod tests {
         let slots = extract(text);
         let intent = rule_intent(text, &slots);
         (slots, intent)
+    }
+
+    #[test]
+    fn detects_back_and_forward_buttons_in_every_language() {
+        let cases = [
+            ("use the back button", Button::Back),
+            ("forward mouse button", Button::Forward),
+            ("назад", Button::Back),
+            ("вперёд", Button::Forward),
+            ("zurück", Button::Back),
+            ("vorwärts", Button::Forward),
+            ("précédent", Button::Back),
+            ("suivant", Button::Forward),
+            ("atrás", Button::Back),
+            ("adelante", Button::Forward),
+            ("voltar", Button::Back),
+            ("avançar", Button::Forward),
+        ];
+        for (text, expected) in cases {
+            let (slots, _) = parsed(text);
+            assert_eq!(slots.button, Some(expected), "{text}");
+        }
+        for lang in [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt] {
+            for button in [Button::Back, Button::Forward] {
+                assert!(!button_label(lang, button).is_empty());
+            }
+        }
     }
 
     #[test]

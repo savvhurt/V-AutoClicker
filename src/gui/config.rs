@@ -11,7 +11,7 @@ use crate::hotkey::{DEFAULT as DEFAULT_HOTKEY, Hotkey};
 use crate::i18n::{Key, Language};
 use crate::state::{
     Button, ClickMode, DEFAULT_POINT_INTERVAL_MS, DEFAULT_RANDOM_INTERVAL_MS,
-    MAX_RANDOM_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point, Settings, StopReason,
+    MAX_RANDOM_INTERVAL_MS, MAX_SPREAD_PX, MIN_RANDOM_INTERVAL_MS, Point, Settings, StopReason,
 };
 
 use super::profiles::{ActiveProfile, Preset, Profile};
@@ -511,6 +511,8 @@ pub(super) struct PersistedClickSettings {
     point_interval_ms: u32,
     #[serde(default = "default_random_interval")]
     random_interval_ms: u32,
+    #[serde(default)]
+    spread_px: u32,
     #[serde(default = "default_key")]
     key: String,
 }
@@ -536,6 +538,7 @@ impl PersistedClickSettings {
                 .collect(),
             point_interval_ms: settings.point_interval_ms().round() as u32,
             random_interval_ms: settings.random_interval_ms().round() as u32,
+            spread_px: settings.spread_px,
             key: settings.key.to_string(),
         }
     }
@@ -1079,6 +1082,7 @@ fn parse_settings(persisted: &PersistedClickSettings) -> Result<Settings> {
     .with_points(&points)?
     .with_point_interval_ms(interval)
     .and_then(|settings| settings.with_random_interval_ms(random_interval))
+    .and_then(|settings| settings.with_spread_px(persisted.spread_px.min(MAX_SPREAD_PX)))
 }
 
 /// Folder that stores imported background images next to `gui.toml`.
@@ -1375,6 +1379,8 @@ mod tests {
                 .with_points(&[Point::new(10, -20), Point::new(30, 40)])
                 .unwrap()
                 .with_point_interval_ms(175)
+                .unwrap()
+                .with_spread_px(24)
                 .unwrap(),
             hotkey: "f8".to_string(),
             hold_hotkey: "alt+space".to_string(),
@@ -1463,6 +1469,7 @@ mod tests {
         assert_eq!(parsed.click.points.len(), 2);
         assert_eq!(parsed.click.point_interval_ms, 175);
         assert_eq!(parsed.click.random_interval_ms, DEFAULT_RANDOM_INTERVAL_MS);
+        assert_eq!(parsed.click.spread_px, 24);
         assert!(parsed.simple_mode);
         assert!(parsed.always_on_top);
         assert!(parsed.minimize_to_tray);
@@ -1485,6 +1492,7 @@ mod tests {
         assert_eq!(settings.point_count(), 2);
         assert_eq!(settings.point_at(0), Some(Point::new(10, -20)));
         assert!((settings.point_interval_ms() - 175.0).abs() < 1e-9);
+        assert_eq!(settings.spread_px, 24);
     }
 
     #[test]
@@ -1499,6 +1507,7 @@ mod tests {
         assert_eq!(settings.target, None);
         assert_eq!(settings.point_count(), 0);
         assert!((settings.random_interval_ms() - DEFAULT_RANDOM_INTERVAL_MS as f64).abs() < 1e-9);
+        assert_eq!(settings.spread_px, 0);
 
         let persisted: PersistedSettings = toml::from_str(text).unwrap();
         assert!(!persisted.simple_mode);
