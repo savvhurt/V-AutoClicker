@@ -10,4 +10,7 @@ mod widgets;
 mod worker;
 
 pub use app::run;
-pub use config::{CliProfileInfo, cli_profile_list, cli_profile_settings};
+pub use config::{
+    BackupSummary, CONFIG_DIR_ENV, backup_to, cli_profile_list, cli_profile_settings,
+    default_backup_dir, restore_from,
+};

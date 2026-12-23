@@ -84,6 +84,8 @@ pub fn dataset() -> Vec<Sample> {
                 | Intent::Jitter
                 | Intent::Delay
                 | Intent::Limit
+                | Intent::Duration
+                | Intent::InterfaceScale
                 | Intent::PointInterval
                 | Intent::RandomInterval => {
                     add_numeric(&mut local, lang, intent);
@@ -141,6 +143,28 @@ pub fn dataset() -> Vec<Sample> {
                     "más lento|un poco más lento|baja la velocidad|desacelera",
                     "mais lento|um pouco mais lento|reduz a velocidade|desacelera",
                 ),
+                Intent::Pause => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Pause,
+                    "pause|pause clicking|suspend clicking|take a break",
+                    "пауза|поставь на паузу|приостанови клики|сделай паузу",
+                    "pause|klicken pausieren|pausiere das klicken|sitzung pausieren",
+                    "pause|mets en pause|pause les clics|suspendre les clics",
+                    "pausa|pausa los clics|pausar|pon en pausa",
+                    "pausa|pausa os cliques|pausar|coloque em pausa",
+                ),
+                Intent::Resume => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::Resume,
+                    "resume|resume clicking|continue clicking|unpause",
+                    "продолжи|продолжи клики|возобнови|сними с паузы",
+                    "fortsetzen|weiter klicken|setze fort|klicken fortsetzen",
+                    "reprendre|reprends les clics|continue les clics|reprise",
+                    "reanudar|reanuda los clics|continuar|continúa los clics",
+                    "continuar|continue os cliques|retomar|retoma os cliques",
+                ),
                 Intent::Start => add_phrases(
                     &mut local,
                     lang,
@@ -156,12 +180,12 @@ pub fn dataset() -> Vec<Sample> {
                     &mut local,
                     lang,
                     Intent::Stop,
-                    "stop|stop clicking|pause|halt",
-                    "стоп|останови|останови клики|пауза",
-                    "stopp|stoppe das klicken|anhalten|pause",
-                    "arrête|arrête les clics|pause|stop",
-                    "detener|detén los clics|para|pausa",
-                    "parar|pare os cliques|pausa|pare",
+                    "stop|stop clicking|halt|end clicking",
+                    "стоп|останови|останови клики|прекрати клики",
+                    "stopp|stoppe das klicken|anhalten|klicken beenden",
+                    "arrête|arrête les clics|stop|terminer les clics",
+                    "detener|detén los clics|para|terminar los clics",
+                    "parar|pare os cliques|terminar os cliques",
                 ),
                 Intent::Help => add_phrases(
                     &mut local,
@@ -253,6 +277,24 @@ fn add_numeric(samples: &mut Vec<Sample>, lang: Lang, intent: Intent) {
             "límite {v} clics|detener después de {v} clics|ajusta el límite a {v}",
             "limite {v} cliques|parar após {v} cliques|defina o limite para {v}",
         ),
+        Intent::Duration => pick(
+            lang,
+            "time limit {v} seconds|set the time limit to {v}|session duration {v} seconds|stop after {v} seconds",
+            "лимит времени {v} секунд|установи лимит времени {v}|длительность сессии {v} секунд|останови через {v} секунд",
+            "zeitlimit {v} sekunden|stelle das zeitlimit auf {v}|sitzungsdauer {v} sekunden|stoppe nach {v} sekunden",
+            "limite de temps {v} secondes|règle la limite de temps à {v}|durée de session {v} secondes|arrête après {v} secondes",
+            "límite de tiempo {v} segundos|ajusta el límite de tiempo a {v}|duración de la sesión {v} segundos|detén después de {v} segundos",
+            "limite de tempo {v} segundos|defina o limite de tempo para {v}|duração da sessão {v} segundos|para após {v} segundos",
+        ),
+        Intent::InterfaceScale => pick(
+            lang,
+            "interface scale {v}%|set interface scale to {v} percent|scale {v}%|ui scale {v}%",
+            "масштаб интерфейса {v}%|установи масштаб интерфейса {v}%|масштаб {v}%",
+            "oberflächenskalierung {v}%|stelle die oberflächenskalierung auf {v}%|skalierung {v}%",
+            "échelle de l'interface {v}%|règle l'échelle de l'interface à {v}%|échelle {v}%",
+            "escala de la interfaz {v}%|ajusta la escala de la interfaz a {v}%|escala {v}%",
+            "escala da interface {v}%|defina a escala da interface para {v}%|escala {v}%",
+        ),
         Intent::PointInterval => pick(
             lang,
             "point interval {v} ms|interval between points {v} ms",
@@ -280,6 +322,8 @@ fn add_numeric(samples: &mut Vec<Sample>, lang: Lang, intent: Intent) {
         Intent::Jitter => Key::RowJitter,
         Intent::Delay => Key::RowDelay,
         Intent::Limit => Key::RowLimit,
+        Intent::Duration => Key::RowDuration,
+        Intent::InterfaceScale => Key::RowInterfaceScale,
         Intent::PointInterval => Key::RowInterval,
         Intent::RandomInterval => Key::RowRandomInterval,
         _ => unreachable!(),
@@ -292,6 +336,8 @@ fn add_numeric(samples: &mut Vec<Sample>, lang: Lang, intent: Intent) {
         Intent::Jitter => &[5.0, 10.0, 50.0],
         Intent::Delay => &[0.0, 250.0, 1000.0, 5000.0],
         Intent::Limit => &[0.0, 10.0, 100.0, 1000.0],
+        Intent::Duration => &[0.0, 10.0, 30.0, 60.0, 300.0],
+        Intent::InterfaceScale => &[75.0, 90.0, 100.0, 110.0, 125.0, 150.0],
         Intent::PointInterval => &[50.0, 100.0, 500.0],
         Intent::RandomInterval => &[200.0, 750.0, 3000.0],
         _ => unreachable!(),

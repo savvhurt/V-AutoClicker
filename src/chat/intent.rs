@@ -1,10 +1,11 @@
 //! Intent classes, slot extraction and the mapping from a request to a
 //! concrete settings change.
 
+use crate::gui::config::{MAX_INTERFACE_SCALE, MIN_INTERFACE_SCALE};
 use crate::i18n::{self, Key, Lang};
 use crate::state::{
-    Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_LIMIT, MAX_MULTI_CLICK, MAX_POINT_INTERVAL_MS,
-    MIN_RANDOM_INTERVAL_MS, Point,
+    Button, ClickMode, KeyCombo, MAX_DELAY_MS, MAX_DURATION_SECS, MAX_LIMIT, MAX_MULTI_CLICK,
+    MAX_POINT_INTERVAL_MS, MIN_RANDOM_INTERVAL_MS, Point,
 };
 
 const LANGS: [Lang; 6] = [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt];
@@ -18,6 +19,8 @@ pub enum Intent {
     Jitter,
     Delay,
     Limit,
+    Duration,
+    InterfaceScale,
     PointInterval,
     RandomInterval,
     Button,
@@ -33,6 +36,8 @@ pub enum Intent {
     RandomTheme,
     Faster,
     Slower,
+    Pause,
+    Resume,
     Start,
     Stop,
     /// A read-only question about the current state.
@@ -42,12 +47,14 @@ pub enum Intent {
 }
 
 impl Intent {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 29] = [
         Self::Speed,
         Self::Hold,
         Self::Jitter,
         Self::Delay,
         Self::Limit,
+        Self::Duration,
+        Self::InterfaceScale,
         Self::PointInterval,
         Self::RandomInterval,
         Self::Button,
@@ -63,6 +70,8 @@ impl Intent {
         Self::RandomTheme,
         Self::Faster,
         Self::Slower,
+        Self::Pause,
+        Self::Resume,
         Self::Start,
         Self::Stop,
         Self::Query,
@@ -90,6 +99,8 @@ impl Intent {
             Self::Jitter => Key::RowJitter,
             Self::Delay => Key::RowDelay,
             Self::Limit => Key::RowLimit,
+            Self::Duration => Key::RowDuration,
+            Self::InterfaceScale => Key::RowInterfaceScale,
             Self::PointInterval => Key::RowInterval,
             Self::RandomInterval => Key::RowRandomInterval,
             Self::Button => Key::RowButton,
@@ -103,6 +114,8 @@ impl Intent {
             Self::Profile => Key::RowProfile,
             Self::Simple => Key::ModeSimple,
             Self::RandomTheme => Key::RowRandomTheme,
+            Self::Pause => Key::Pause,
+            Self::Resume => Key::Resume,
             Self::Start => Key::NoticeStart,
             Self::Stop => Key::ChatStop,
             Self::Help => Key::ChatHelpTitle,
@@ -157,6 +170,7 @@ pub struct Slots {
     pub simple: Option<bool>,
     pub random_theme: Option<bool>,
     pub multi: Option<u8>,
+    pub auto: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +180,8 @@ pub enum Change {
     Jitter(f64),
     DelayMs(f64),
     Limit(u64),
+    DurationSecs(u64),
+    InterfaceScale(f32),
     PointInterval(u32),
     RandomInterval(u32),
     Button(Button),
@@ -191,6 +207,8 @@ impl Change {
             Self::Jitter(_) => Intent::Jitter,
             Self::DelayMs(_) => Intent::Delay,
             Self::Limit(_) => Intent::Limit,
+            Self::DurationSecs(_) => Intent::Duration,
+            Self::InterfaceScale(_) => Intent::InterfaceScale,
             Self::PointInterval(_) => Intent::PointInterval,
             Self::RandomInterval(_) => Intent::RandomInterval,
             Self::Button(_) => Intent::Button,
@@ -225,6 +243,7 @@ pub fn extract(text: &str) -> Slots {
         simple: detect_simple(&lower),
         random_theme: detect_random_theme(&lower),
         multi: detect_multi(&lower),
+        auto: scale_auto_word(&lower),
         ..Slots::default()
     };
     slots.hotkey = if hotkey_word(&lower) || key_word(&lower) {
@@ -259,6 +278,34 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     }
     if slots.number.is_none() && slower_word(&lower) {
         return Some(Intent::Slower);
+    }
+    if slots.number.is_none() && resume_word(&lower) {
+        return Some(Intent::Resume);
+    }
+    if slots.number.is_none() && pause_word(&lower) {
+        return Some(Intent::Pause);
+    }
+    if scale_word(&lower) {
+        return Some(Intent::InterfaceScale);
+    }
+    if time_limit_word(&lower) {
+        return Some(Intent::Duration);
+    }
+    if slots.number.is_some() && limit_word(&lower) && matches!(slots.unit, Some(Unit::Seconds)) {
+        return Some(Intent::Duration);
+    }
+    if slots.number.is_some()
+        && stop_word(&lower)
+        && after_word(&lower)
+        && matches!(slots.unit, Some(Unit::Seconds))
+    {
+        return Some(Intent::Duration);
+    }
+    if slots.number.is_some()
+        && duration_modal_word(&lower)
+        && matches!(slots.unit, Some(Unit::Seconds))
+    {
+        return Some(Intent::Duration);
     }
     if slots.theme.is_some() || theme_word(&lower) {
         return Some(Intent::Theme);
@@ -308,7 +355,7 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     if delay_word(&lower) {
         return Some(Intent::Delay);
     }
-    if hold_word(&lower) {
+    if hold_word(&lower) || duration_modal_word(&lower) {
         return Some(Intent::Hold);
     }
     if matches!(slots.unit, Some(Unit::Cps)) || speed_word(&lower) {
@@ -347,6 +394,27 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
         Intent::Limit => {
             let value = slots.number.ok_or(Intent::Limit)?.max(0.0).round();
             Ok(Change::Limit((value as u64).min(MAX_LIMIT)))
+        }
+        Intent::Duration => {
+            let value = duration_seconds(slots).ok_or(Intent::Duration)?;
+            Ok(Change::DurationSecs((value as u64).min(MAX_DURATION_SECS)))
+        }
+        Intent::InterfaceScale => {
+            if slots.auto && slots.number.is_none() {
+                return Ok(Change::InterfaceScale(0.0));
+            }
+            let value = scale_ratio(slots).ok_or(Intent::InterfaceScale)?;
+            let scale = if value <= 0.0 {
+                0.0
+            } else {
+                value.clamp(
+                    f64::from(MIN_INTERFACE_SCALE),
+                    f64::from(MAX_INTERFACE_SCALE),
+                )
+            };
+            Ok(Change::InterfaceScale(
+                ((scale * 100.0).round().clamp(75.0, 150.0) / 100.0) as f32,
+            ))
         }
         Intent::PointInterval => {
             let value = milliseconds(slots).ok_or(Intent::PointInterval)?;
@@ -391,9 +459,13 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
         )),
         Intent::Faster => Ok(Change::Faster),
         Intent::Slower => Ok(Change::Slower),
-        Intent::Start | Intent::Stop | Intent::Query | Intent::Help | Intent::Unknown => {
-            Err(intent)
-        }
+        Intent::Start
+        | Intent::Stop
+        | Intent::Pause
+        | Intent::Resume
+        | Intent::Query
+        | Intent::Help
+        | Intent::Unknown => Err(intent),
     }
 }
 
@@ -416,6 +488,13 @@ pub fn clamped(intent: Intent, slots: &Slots) -> bool {
         Intent::Limit => slots
             .number
             .is_some_and(|value| value < 0.0 || value.round() > MAX_LIMIT as f64),
+        Intent::Duration => duration_seconds_raw(slots)
+            .is_some_and(|value| value < 0.0 || value.round() > MAX_DURATION_SECS as f64),
+        Intent::InterfaceScale => scale_ratio(slots).is_some_and(|value| {
+            value > 0.0
+                && !(f64::from(MIN_INTERFACE_SCALE)..=f64::from(MAX_INTERFACE_SCALE))
+                    .contains(&value)
+        }),
         Intent::PointInterval => milliseconds(slots)
             .is_some_and(|value| !(1.0..=MAX_POINT_INTERVAL_MS as f64).contains(&value)),
         Intent::RandomInterval => milliseconds(slots).is_some_and(|value| {
@@ -438,6 +517,34 @@ fn milliseconds(slots: &Slots) -> Option<f64> {
     } else {
         value
     })
+}
+
+/// Raw session duration in seconds before clamping; milliseconds are accepted
+/// as well so “time limit 5000 ms” means five seconds.
+fn duration_seconds_raw(slots: &Slots) -> Option<f64> {
+    let value = slots.number?;
+    Some(if matches!(slots.unit, Some(Unit::Ms)) {
+        value / 1000.0
+    } else {
+        value
+    })
+}
+
+fn duration_seconds(slots: &Slots) -> Option<f64> {
+    Some(duration_seconds_raw(slots)?.max(0.0).round())
+}
+
+/// Interface scale as a ratio. Values above 3 or with a percent sign are read
+/// as percentages, so “125%” and “125” both become 1.25 while “1.25” stays 1.25.
+fn scale_ratio(slots: &Slots) -> Option<f64> {
+    let value = slots.number?;
+    Some(
+        if matches!(slots.unit, Some(Unit::Percent)) || value > 3.0 {
+            value / 100.0
+        } else {
+            value
+        },
+    )
 }
 
 fn has_phrase(text: &str, phrase: &str) -> bool {
@@ -1890,8 +1997,148 @@ fn hold_word(text: &str) -> bool {
             "maintenir",
             "mantener",
             "segurar",
+        ],
+    )
+}
+
+/// A bare “duration” word is ambiguous: Spanish “duración” and Portuguese
+/// “duração” also name the hold setting. With a seconds unit it means the
+/// session time limit; otherwise it keeps the existing hold behaviour.
+fn duration_modal_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
             "duración",
+            "duracion",
+            "duração",
             "duracao",
+            "duration",
+            "durée",
+            "duree",
+            "dauer",
+            "длительность",
+        ],
+    )
+}
+
+/// Explicit session time-limit phrases, including the row label in every
+/// language, always mean the session duration.
+fn time_limit_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "time limit",
+            "time-limit",
+            "session time",
+            "session duration",
+            "session length",
+            "duration limit",
+            "лимит времени",
+            "ограничение времени",
+            "время сессии",
+            "длительность сессии",
+            "zeitlimit",
+            "zeit-limit",
+            "sitzungsdauer",
+            "dauer der sitzung",
+            "limite de temps",
+            "durée de session",
+            "durée de la session",
+            "límite de tiempo",
+            "limite de tiempo",
+            "duración de sesión",
+            "duración de la sesión",
+            "limite de tempo",
+            "duração da sessão",
+            "duracao da sessao",
+            "duração da sessao",
+        ],
+    )
+}
+
+fn scale_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "interface scale",
+            "ui scale",
+            "scale",
+            "масштаб",
+            "skalierung",
+            "oberflächenskalierung",
+            "oberflaechenskalierung",
+            "échelle",
+            "echelle",
+            "escala",
+        ],
+    )
+}
+
+fn scale_auto_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "auto",
+            "automatic",
+            "automatically",
+            "авто",
+            "автоматически",
+            "automatisch",
+            "automatique",
+            "automático",
+            "automatico",
+            "automática",
+        ],
+    )
+}
+
+fn pause_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "pause",
+            "pausing",
+            "paused",
+            "pause clicking",
+            "пауза",
+            "паузу",
+            "приостанов",
+            "на паузу",
+            "pausier",
+            "pausa",
+            "pausar",
+            "pon en pausa",
+            "en pause",
+            "mets en pause",
+            "mettre en pause",
+        ],
+    )
+}
+
+fn resume_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "resume",
+            "unpause",
+            "continue",
+            "continue clicking",
+            "продолж",
+            "возобнов",
+            "сними с паузы",
+            "fortsetz",
+            "fortfahren",
+            "weiter klicken",
+            "reprend",
+            "reprendre",
+            "continuer",
+            "reanud",
+            "continuar",
+            "continúa",
+            "continua",
+            "retomar",
+            "retoma",
+            "seguir",
         ],
     )
 }
@@ -2027,19 +2274,15 @@ fn stop_word(text: &str) -> bool {
             "stops",
             "stopped",
             "stopping",
-            "pause",
             "halt",
             "стоп",
             "останов",
-            "пауза",
             "stopp",
             "anhalten",
-            "pausier",
             "arrête",
             "arrete",
             "arrêter",
             "detener",
-            "pausa",
             "parar",
             "pare",
         ],
@@ -2072,6 +2315,11 @@ pub fn has_control_hint(text: &str) -> bool {
         || point_word(&lower)
         || interval_word(&lower)
         || random_word(&lower)
+        || scale_word(&lower)
+        || time_limit_word(&lower)
+        || duration_modal_word(&lower)
+        || pause_word(&lower)
+        || resume_word(&lower)
         || start_word(&lower)
         || stop_word(&lower)
         || help_word(&lower)
@@ -2153,6 +2401,8 @@ pub fn is_numeric(intent: Intent) -> bool {
             | Intent::Jitter
             | Intent::Delay
             | Intent::Limit
+            | Intent::Duration
+            | Intent::InterfaceScale
             | Intent::PointInterval
             | Intent::RandomInterval
             | Intent::MultiClick
@@ -2516,6 +2766,77 @@ mod tests {
     }
 
     #[test]
+    fn session_duration_and_scale_are_distinct_from_hold_and_jitter() {
+        let (slots, intent) = parsed("time limit 60 seconds");
+        assert_eq!(intent, Some(Intent::Duration));
+        assert_eq!(
+            change_for(Intent::Duration, &slots),
+            Ok(Change::DurationSecs(60))
+        );
+
+        let (slots, intent) = parsed("duración 30 s");
+        assert_eq!(intent, Some(Intent::Duration));
+        assert_eq!(
+            change_for(Intent::Duration, &slots),
+            Ok(Change::DurationSecs(30))
+        );
+
+        // The existing Spanish/Portuguese hold behaviour is preserved.
+        let (slots, intent) = parsed("duración 80 ms");
+        assert_eq!(intent, Some(Intent::Hold));
+        assert_eq!(change_for(Intent::Hold, &slots), Ok(Change::HoldMs(80.0)));
+        let (slots, intent) = parsed("duração 80");
+        assert_eq!(intent, Some(Intent::Hold));
+        assert_eq!(change_for(Intent::Hold, &slots), Ok(Change::HoldMs(80.0)));
+
+        let (slots, intent) = parsed("interface scale 125%");
+        assert_eq!(intent, Some(Intent::InterfaceScale));
+        assert_eq!(
+            change_for(Intent::InterfaceScale, &slots),
+            Ok(Change::InterfaceScale(1.25))
+        );
+        let (slots, _) = parsed("scale 90");
+        assert_eq!(
+            change_for(Intent::InterfaceScale, &slots),
+            Ok(Change::InterfaceScale(0.9))
+        );
+        let (slots, _) = parsed("interface scale auto");
+        assert_eq!(
+            change_for(Intent::InterfaceScale, &slots),
+            Ok(Change::InterfaceScale(0.0))
+        );
+        // A plain percentage is still jitter.
+        let (_, intent) = parsed("jitter 10%");
+        assert_eq!(intent, Some(Intent::Jitter));
+    }
+
+    #[test]
+    fn pause_and_resume_are_separate_from_stop() {
+        for (text, expected) in [
+            ("pause", Intent::Pause),
+            ("pause clicking", Intent::Pause),
+            ("пауза", Intent::Pause),
+            ("klicken pausieren", Intent::Pause),
+            ("mets en pause", Intent::Pause),
+            ("pausa los clics", Intent::Pause),
+            ("pausa os cliques", Intent::Pause),
+            ("resume", Intent::Resume),
+            ("continue clicking", Intent::Resume),
+            ("продолжи клики", Intent::Resume),
+            ("fortsetzen", Intent::Resume),
+            ("reprends les clics", Intent::Resume),
+            ("reanuda los clics", Intent::Resume),
+            ("retoma os cliques", Intent::Resume),
+            ("stop clicking", Intent::Stop),
+            ("останови клики", Intent::Stop),
+            ("halt", Intent::Stop),
+        ] {
+            let (_, intent) = parsed(text);
+            assert_eq!(intent, Some(expected), "{text}");
+        }
+    }
+
+    #[test]
     fn understands_buttons_modes_and_points() {
         let (slots, intent) = parsed("use the right button");
         assert_eq!(intent, Some(Intent::Button));
@@ -2597,6 +2918,10 @@ mod tests {
         assert!(clamped(Intent::Limit, &slots));
         let slots = extract("delay 2 s");
         assert!(!clamped(Intent::Delay, &slots));
+        let slots = extract("time limit 90000 s");
+        assert!(clamped(Intent::Duration, &slots));
+        let slots = extract("interface scale 200%");
+        assert!(clamped(Intent::InterfaceScale, &slots));
     }
 
     #[test]

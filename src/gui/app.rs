@@ -143,8 +143,15 @@ struct Confirmation<'a> {
 
 enum ProfileDialog {
     SaveAs { name: String },
+    Rename { original: String, name: String },
+    Duplicate { name: String },
     Export { path: String },
     Import { path: String },
+}
+
+enum ConfigDialog {
+    Backup { path: String },
+    Restore { path: String },
 }
 
 enum ThemeDialog {
@@ -199,6 +206,7 @@ struct ChatSnapshot {
     random_theme_on_start: bool,
     language: Language,
     simple_mode: bool,
+    interface_scale: f32,
     active_profile: ActiveProfile,
 }
 
@@ -636,6 +644,7 @@ pub struct GuiApp {
     /// the transition back to stopped can be recorded exactly once.
     session_open: bool,
     profile_dialog: Option<ProfileDialog>,
+    config_dialog: Option<ConfigDialog>,
     confirm_profile_delete: bool,
     confirm_defaults: bool,
     autostart_enabled: bool,
@@ -765,6 +774,7 @@ impl GuiApp {
             sessions: config.sessions,
             session_open: false,
             profile_dialog: None,
+            config_dialog: None,
             confirm_profile_delete: false,
             confirm_defaults: false,
             autostart_enabled,
@@ -4046,6 +4056,24 @@ impl GuiApp {
                     reply = chat::not_running(self.lang);
                 }
             }
+            ChatAction::Pause => {
+                if self.paused {
+                    reply = chat::paused(self.lang);
+                } else if self.online && (self.enabled || self.starting) {
+                    self.request_pause_resume();
+                } else {
+                    reply = chat::not_running(self.lang);
+                }
+                self.chat.confirm_start = false;
+            }
+            ChatAction::Resume => {
+                if self.paused {
+                    self.request_pause_resume();
+                } else {
+                    reply = chat::not_paused(self.lang);
+                }
+                self.chat.confirm_start = false;
+            }
             ChatAction::Unknown {
                 suggestions: ranked,
             } => suggestions = ranked.clone(),
@@ -4106,6 +4134,7 @@ impl GuiApp {
             random_theme_on_start: self.random_theme_on_start,
             language: self.language,
             simple_mode: self.simple_mode,
+            interface_scale: self.interface_scale,
             active_profile: self.active_profile.clone(),
         });
         if self.chat.undo.len() > MAX_UNDO {
@@ -4151,6 +4180,10 @@ impl GuiApp {
         if self.simple_mode != snapshot.simple_mode {
             self.set_simple_mode(ctx, snapshot.simple_mode);
         }
+        if (self.interface_scale - snapshot.interface_scale).abs() > 0.001 {
+            self.interface_scale = snapshot.interface_scale;
+            self.apply_auto_scale(ctx);
+        }
         if self.theme != snapshot.theme {
             self.apply_theme(ctx, snapshot.theme);
         }
@@ -4171,6 +4204,7 @@ impl GuiApp {
                 self.lang,
                 self.enabled,
                 self.starting || self.start_guard.is_some(),
+                self.paused,
                 self.settings.cps,
                 self.session_clicks,
             ),
@@ -4206,8 +4240,10 @@ impl GuiApp {
             language: self.language.native_label().to_string(),
             simple: self.simple_mode,
             high_contrast: self.high_contrast,
+            interface_scale: self.interface_scale,
             running: self.enabled,
             starting: self.starting || self.start_guard.is_some(),
+            paused: self.paused,
             session_clicks: self.session_clicks,
         }
     }
@@ -4249,6 +4285,19 @@ impl GuiApp {
                 self.settings.delay_ms = value.clamp(0.0, MAX_DELAY_MS).round()
             }
             ChatChange::Limit(value) => self.settings.limit = (*value).min(MAX_LIMIT),
+            ChatChange::DurationSecs(value) => {
+                self.settings.duration_secs = (*value).min(MAX_DURATION_SECS);
+            }
+            ChatChange::InterfaceScale(scale) => {
+                self.interface_scale = if *scale <= 0.0 {
+                    0.0
+                } else {
+                    scale.clamp(config::MIN_INTERFACE_SCALE, config::MAX_INTERFACE_SCALE)
+                };
+                self.save_config();
+                self.apply_auto_scale(ctx);
+                return None;
+            }
             ChatChange::PointInterval(value) => self.settings.point_interval_ms = f64::from(*value),
             ChatChange::RandomInterval(value) => {
                 self.settings.random_interval_ms = f64::from(*value)
@@ -4744,17 +4793,17 @@ impl GuiApp {
         self.save_config();
     }
 
+    fn profile_name_reserved(&self, name: &str) -> bool {
+        Preset::ALL.iter().any(|preset| {
+            self.t(preset.label_key()).eq_ignore_ascii_case(name)
+                || preset.id().eq_ignore_ascii_case(name)
+        })
+    }
+
     fn unique_profile_name(&self, base: &str) -> String {
-        let name = profiles::unique_name(base, &self.profiles);
-        let reserved = Preset::ALL.iter().any(|preset| {
-            self.t(preset.label_key()).eq_ignore_ascii_case(&name)
-                || preset.id().eq_ignore_ascii_case(&name)
-        });
-        if reserved {
-            profiles::unique_name(&format!("{name} (2)"), &self.profiles)
-        } else {
-            name
-        }
+        profiles::unique_profile_name(base, &self.profiles, |name| {
+            self.profile_name_reserved(name)
+        })
     }
 
     fn open_save_as(&mut self) {
@@ -4763,6 +4812,25 @@ impl GuiApp {
             ActiveProfile::User(name) => name.clone(),
         };
         self.profile_dialog = Some(ProfileDialog::SaveAs { name });
+    }
+
+    fn open_rename(&mut self) {
+        let ActiveProfile::User(original) = self.active_profile.clone() else {
+            return;
+        };
+        self.profile_dialog = Some(ProfileDialog::Rename {
+            name: original.clone(),
+            original,
+        });
+    }
+
+    fn open_duplicate(&mut self) {
+        let base = match &self.active_profile {
+            ActiveProfile::Preset(preset) => self.t(preset.label_key()).to_string(),
+            ActiveProfile::User(name) => name.clone(),
+        };
+        let name = self.unique_profile_name(&base);
+        self.profile_dialog = Some(ProfileDialog::Duplicate { name });
     }
 
     fn open_export(&mut self) {
@@ -4791,6 +4859,85 @@ impl GuiApp {
         self.profiles.push(Profile::new(name.clone(), settings));
         self.active_profile = ActiveProfile::User(name.clone());
         self.notice = Some(self.fill(Key::ProfileSavedAs, &[name]));
+        self.save_config();
+        true
+    }
+
+    fn profile_name_error(&mut self, error: profiles::NameError) -> bool {
+        match error {
+            profiles::NameError::Empty => {
+                self.notice = Some(self.t(Key::ProfileNameEmpty).to_string());
+                false
+            }
+            profiles::NameError::TooLong => {
+                self.notice = Some(self.t(Key::ProfileNameTooLong).to_string());
+                false
+            }
+            profiles::NameError::Taken | profiles::NameError::Reserved => {
+                self.notice = Some(self.t(Key::ProfileNameTaken).to_string());
+                false
+            }
+            profiles::NameError::Missing => true,
+        }
+    }
+
+    fn commit_rename(&mut self, original: &str, name: &str) -> bool {
+        let Some(original) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.name.eq_ignore_ascii_case(original))
+            .map(|profile| profile.name.clone())
+        else {
+            return true;
+        };
+        let reserved_names: Vec<String> = Preset::ALL
+            .iter()
+            .flat_map(|preset| {
+                [
+                    self.t(preset.label_key()).to_string(),
+                    preset.id().to_string(),
+                ]
+            })
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        let reserved = |candidate: &str| {
+            reserved_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(candidate))
+        };
+        match profiles::rename(
+            &mut self.profiles,
+            &mut self.active_profile,
+            &original,
+            name,
+            reserved,
+        ) {
+            Ok(new_name) => {
+                self.notice = Some(self.fill(Key::ProfileRenamed, &[new_name]));
+                self.save_config();
+                true
+            }
+            Err(error) => self.profile_name_error(error),
+        }
+    }
+
+    fn commit_duplicate(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            self.notice = Some(self.t(Key::ProfileNameEmpty).to_string());
+            return false;
+        }
+        if name.chars().count() > profiles::MAX_PROFILE_NAME_CHARS {
+            self.notice = Some(self.t(Key::ProfileNameTooLong).to_string());
+            return false;
+        }
+        let Ok(settings) = self.settings.to_settings() else {
+            return false;
+        };
+        let name = self.unique_profile_name(name);
+        self.profiles.push(Profile::new(name.clone(), settings));
+        self.active_profile = ActiveProfile::User(name.clone());
+        self.notice = Some(self.fill(Key::ProfileDuplicated, &[name]));
         self.save_config();
         true
     }
@@ -4878,13 +5025,16 @@ impl GuiApp {
         }
 
         let is_user = matches!(self.active_profile, ActiveProfile::User(_));
+        let can_duplicate = self.settings.to_settings().is_ok();
         let mut save = false;
         let mut save_as = false;
+        let mut rename = false;
+        let mut duplicate = false;
         let mut export = false;
         let mut import = false;
         let mut delete = false;
 
-        let actions_width = 5.0 * widgets::ICON_BUTTON_SIZE + 4.0 * 6.0;
+        let actions_width = 7.0 * widgets::ICON_BUTTON_SIZE + 6.0 * 6.0;
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -4976,6 +5126,30 @@ impl GuiApp {
                 {
                     export = true;
                 }
+                ui.add_enabled_ui(can_duplicate, |ui| {
+                    if widgets::icon_button(
+                        ui,
+                        widgets::Icon::Duplicate,
+                        self.t(Key::ProfileDuplicate),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        duplicate = true;
+                    }
+                });
+                ui.add_enabled_ui(is_user, |ui| {
+                    if widgets::icon_button(
+                        ui,
+                        widgets::Icon::Rename,
+                        self.t(Key::ProfileRename),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        rename = true;
+                    }
+                });
                 if widgets::icon_button(
                     ui,
                     widgets::Icon::SaveAs,
@@ -5000,6 +5174,12 @@ impl GuiApp {
         if save_as {
             self.open_save_as();
         }
+        if rename {
+            self.open_rename();
+        }
+        if duplicate {
+            self.open_duplicate();
+        }
         if export {
             self.open_export();
         }
@@ -5023,6 +5203,24 @@ impl GuiApp {
                 "profile_save_as",
                 Key::ProfileSaveAsTitle,
                 Key::ProfileSaveAsQuestion,
+                Key::ProfileSaveAsText,
+                Key::ProfileNameLabel,
+                Key::ProfileDialogSave,
+                self.t(Key::ProfileNameHint),
+            ),
+            ProfileDialog::Rename { .. } => (
+                "profile_rename",
+                Key::ProfileRenameTitle,
+                Key::ProfileRenameQuestion,
+                Key::ProfileRenameText,
+                Key::ProfileNameLabel,
+                Key::ProfileDialogSave,
+                self.t(Key::ProfileNameHint),
+            ),
+            ProfileDialog::Duplicate { .. } => (
+                "profile_duplicate",
+                Key::ProfileDuplicateTitle,
+                Key::ProfileDuplicateQuestion,
                 Key::ProfileSaveAsText,
                 Key::ProfileNameLabel,
                 Key::ProfileDialogSave,
@@ -5081,6 +5279,8 @@ impl GuiApp {
 
             let response = match &mut dialog {
                 ProfileDialog::SaveAs { name }
+                | ProfileDialog::Rename { name, .. }
+                | ProfileDialog::Duplicate { name }
                 | ProfileDialog::Export { path: name }
                 | ProfileDialog::Import { path: name } => widgets::text_field(ui, name, hint),
             };
@@ -5131,6 +5331,8 @@ impl GuiApp {
         if confirmed {
             keep = match &dialog {
                 ProfileDialog::SaveAs { name } => !self.commit_save_as(name),
+                ProfileDialog::Rename { original, name } => !self.commit_rename(original, name),
+                ProfileDialog::Duplicate { name } => !self.commit_duplicate(name),
                 ProfileDialog::Export { path } => !self.commit_export(path),
                 ProfileDialog::Import { path } => !self.commit_import(path),
             };
@@ -5138,6 +5340,236 @@ impl GuiApp {
 
         if keep {
             self.profile_dialog = Some(dialog);
+        }
+    }
+
+    fn resolve_backup_dir(text: &str) -> anyhow::Result<PathBuf> {
+        let text = text.trim();
+        if text.is_empty() {
+            anyhow::bail!("the backup folder is empty");
+        }
+        Ok(profiles::expand_path(text))
+    }
+
+    fn commit_backup(&mut self, path: &str) -> bool {
+        let result = Self::resolve_backup_dir(path).and_then(|path| config::backup_to(&path));
+        match result {
+            Ok(summary) => {
+                self.notice = Some(self.fill(
+                    Key::ConfigBackedUp,
+                    &[
+                        summary.config.to_string_lossy().into_owned(),
+                        summary.backgrounds.to_string(),
+                    ],
+                ));
+                true
+            }
+            Err(error) => {
+                self.notice = Some(self.fill(Key::ConfigBackupFailed, &[format!("{error:#}")]));
+                false
+            }
+        }
+    }
+
+    fn commit_restore(&mut self, ctx: &egui::Context, path: &str) -> bool {
+        let result = Self::resolve_backup_dir(path).and_then(|path| config::restore_from(&path));
+        match result {
+            Ok(summary) => {
+                self.reload_config_after_restore(ctx);
+                self.notice = Some(self.fill(
+                    Key::ConfigRestored,
+                    &[
+                        summary.config.to_string_lossy().into_owned(),
+                        summary.backgrounds.to_string(),
+                    ],
+                ));
+                true
+            }
+            Err(error) => {
+                self.notice = Some(self.fill(Key::ConfigRestoreFailed, &[format!("{error:#}")]));
+                false
+            }
+        }
+    }
+
+    /// Applies a restored `gui.toml` to the running window so the old draft
+    /// cannot later overwrite the restored file.
+    fn reload_config_after_restore(&mut self, ctx: &egui::Context) {
+        let loaded = config::load();
+        let config = loaded.config;
+        let simple_changed = self.simple_mode != config.simple_mode;
+        let on_top_changed = self.always_on_top != config.always_on_top;
+        let hotkey_changed = self.hotkey != config.hotkey;
+        let hold_hotkey_changed = self.hold_hotkey != config.hold_hotkey;
+
+        self.settings = config.settings.into();
+        self.hotkey = config.hotkey;
+        self.hold_hotkey = config.hold_hotkey;
+        self.custom_themes = config.custom_themes;
+        self.random_theme_on_start = config.random_theme_on_start;
+        self.reduce_motion = config.reduce_motion;
+        self.high_contrast = config.high_contrast;
+        self.glass_opacity = config.glass_opacity;
+        self.interface_scale = config.interface_scale;
+        self.language = config.language;
+        self.lang = self.language.resolve();
+        self.simple_mode = config.simple_mode;
+        self.always_on_top = config.always_on_top;
+        self.minimize_to_tray = config.minimize_to_tray;
+        self.check_updates = config.check_updates;
+        self.chat_experimental = config.chat_experimental;
+        self.profiles = config.profiles;
+        self.active_profile = config.active_profile;
+        self.sessions = config.sessions;
+        if !self.chat_experimental {
+            self.chat.open = false;
+        }
+        self.chat.pending_plan = None;
+        self.chat.confirm_start = false;
+        self.chat.undo.clear();
+        self.chat.context.clear();
+        self.recording = None;
+        self.recording_key = false;
+        self.pipette = None;
+        self.draft_changed_at = None;
+        self.theme_editor = None;
+        self.theme_delete = None;
+        self.theme_dialog = None;
+        self.file_picker = None;
+
+        theme::set_high_contrast(config.high_contrast);
+        theme::set_reduce_motion(ctx, config.reduce_motion);
+        theme::set_glass_opacity(ctx, config.glass_opacity);
+        self.apply_theme(ctx, config.theme);
+        if simple_changed {
+            let scale = ctx.zoom_factor();
+            set_viewport_size(
+                ctx,
+                window_size(self.simple_mode),
+                min_window_size(self.simple_mode),
+                scale,
+            );
+        }
+        if on_top_changed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.always_on_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            }));
+        }
+        #[cfg(windows)]
+        {
+            super::tray::set_language(self.lang);
+            super::tray::set_close_to_tray(self.minimize_to_tray);
+        }
+        let _ = self.commands.send(Command::SetLanguage(self.language));
+        if hotkey_changed {
+            let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
+            self.last_hotkey_sync = Some(Instant::now());
+        }
+        if hold_hotkey_changed {
+            let _ = self
+                .commands
+                .send(Command::SetHoldHotkey(self.hold_hotkey.clone()));
+            self.last_hold_hotkey_sync = Some(Instant::now());
+        }
+        self.flush_settings();
+        self.apply_auto_scale(ctx);
+    }
+
+    fn draw_config_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.config_dialog.take() else {
+            return;
+        };
+        let restoring = matches!(dialog, ConfigDialog::Restore { .. });
+        let (id, title, question, text, action) = if restoring {
+            (
+                "config_restore",
+                Key::ConfigRestoreTitle,
+                Key::ConfigRestoreQuestion,
+                Key::ConfigRestoreText,
+                Key::ConfigRestoreAction,
+            )
+        } else {
+            (
+                "config_backup",
+                Key::ConfigBackupTitle,
+                Key::ConfigBackupQuestion,
+                Key::ConfigBackupText,
+                Key::ConfigBackupAction,
+            )
+        };
+        let mut confirmed = false;
+        let mut closed = false;
+        let modal = show_modal(ctx, egui::Id::new(id), |ui| {
+            ui.set_width(380.0);
+            modal_eyebrow(ui, self.t(title));
+            ui.add_space(6.0);
+            modal_heading(ui, self.t(question), 20.0);
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(RichText::new(self.t(text)).font(theme::sans(11.5)).color(
+                    if restoring {
+                        theme::warning()
+                    } else {
+                        theme::muted()
+                    },
+                ))
+                .wrap(),
+            );
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(self.t(Key::ConfigBackupLabel))
+                    .font(theme::mono_medium(8.0))
+                    .color(theme::dim()),
+            );
+            ui.add_space(4.0);
+            let path = match &mut dialog {
+                ConfigDialog::Backup { path } | ConfigDialog::Restore { path } => path,
+            };
+            let response = widgets::text_field(ui, path, self.t(Key::ConfigBackupHint));
+            if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                confirmed = true;
+            }
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let clicked = if restoring {
+                        widgets::solid_button(ui, self.t(action), theme::danger(), theme::panel())
+                            .clicked()
+                    } else {
+                        widgets::solid_button(
+                            ui,
+                            self.t(action),
+                            theme::accent(),
+                            theme::on_accent(),
+                        )
+                        .clicked()
+                    };
+                    if clicked {
+                        confirmed = true;
+                    }
+                    if widgets::text_button(ui, self.t(Key::Cancel), theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        closed = true;
+                    }
+                });
+            });
+        });
+
+        if modal.should_close() {
+            closed = true;
+        }
+        let mut keep = !confirmed && !closed;
+        if confirmed {
+            keep = match &dialog {
+                ConfigDialog::Backup { path } => !self.commit_backup(path),
+                ConfigDialog::Restore { path } => !self.commit_restore(ctx, path),
+            };
+        }
+        if keep {
+            self.config_dialog = Some(dialog);
         }
     }
 
@@ -5495,6 +5927,30 @@ impl GuiApp {
         ui.add_space(4.0);
         row_divider(ui);
         ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::text_button(ui, self.t(Key::ConfigBackup), theme::muted(), theme::text())
+                .clicked()
+            {
+                let path = config::default_backup_dir();
+                self.config_dialog = Some(ConfigDialog::Backup {
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+            if widgets::text_button(
+                ui,
+                self.t(Key::ConfigRestore),
+                theme::muted(),
+                theme::text(),
+            )
+            .clicked()
+            {
+                let path = config::default_backup_dir();
+                self.config_dialog = Some(ConfigDialog::Restore {
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
+        });
+        ui.add_space(4.0);
         let reset = widgets::text_button(
             ui,
             self.t(Key::DefaultsButton),
@@ -7238,6 +7694,7 @@ impl egui_software_backend::App for GuiApp {
         self.draw_defaults_confirmation(ui.ctx());
         self.draw_update_confirmation(ui.ctx());
         self.draw_profile_dialog(ui.ctx());
+        self.draw_config_dialog(ui.ctx());
         self.draw_profile_delete(ui.ctx());
         self.draw_theme_gallery(ui.ctx());
         self.draw_theme_editor(ui.ctx());

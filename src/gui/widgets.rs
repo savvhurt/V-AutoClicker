@@ -624,6 +624,8 @@ pub const ICON_BUTTON_SIZE: f32 = 30.0;
 pub enum Icon {
     Save,
     SaveAs,
+    Rename,
+    Duplicate,
     Export,
     Import,
     Delete,
@@ -698,6 +700,40 @@ fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             let plus = pos2(rect.right() - 1.5, rect.bottom() - 1.5);
             painter.line_segment([plus - vec2(3.0, 0.0), plus + vec2(3.0, 0.0)], stroke);
             painter.line_segment([plus - vec2(0.0, 3.0), plus + vec2(0.0, 3.0)], stroke);
+        }
+        Icon::Rename => {
+            let tip = pos2(rect.left() + 2.0, rect.bottom() - 2.0);
+            let cap = pos2(rect.right() - 2.0, rect.top() + 2.0);
+            painter.line_segment([tip, cap], stroke);
+            painter.line_segment([tip, pos2(tip.x + 4.5, tip.y - 1.0)], thin);
+            painter.line_segment([tip, pos2(tip.x + 1.0, tip.y - 4.5)], thin);
+            painter.line_segment(
+                [
+                    pos2(rect.left() + 1.0, rect.bottom() + 1.0),
+                    pos2(rect.left() + 6.0, rect.bottom() + 1.0),
+                ],
+                thin,
+            );
+        }
+        Icon::Duplicate => {
+            let back = Rect::from_min_max(
+                pos2(rect.left() + 1.0, rect.top() + 1.0),
+                pos2(rect.right() - 4.0, rect.bottom() - 4.0),
+            );
+            let front = Rect::from_min_max(
+                pos2(rect.left() + 4.0, rect.top() + 4.0),
+                pos2(rect.right() - 1.0, rect.bottom() - 1.0),
+            );
+            painter.rect_stroke(back, CornerRadius::same(2), thin, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                front,
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let plus = front.center();
+            painter.line_segment([plus - vec2(2.5, 0.0), plus + vec2(2.5, 0.0)], thin);
+            painter.line_segment([plus - vec2(0.0, 2.5), plus + vec2(0.0, 2.5)], thin);
         }
         Icon::Export | Icon::Import => {
             let tray = Rect::from_min_max(

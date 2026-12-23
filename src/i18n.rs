@@ -1331,6 +1331,86 @@ define_strings! {
         "IMPORTAR…"
     ],
     ProfileDelete: ["DELETE", "УДАЛИТЬ", "LÖSCHEN", "SUPPRIMER", "ELIMINAR", "EXCLUIR"],
+    ProfileRename: [
+        "RENAME",
+        "ПЕРЕИМЕНОВАТЬ",
+        "UMBENENNEN",
+        "RENOMMER",
+        "RENOMBRAR",
+        "RENOMEAR"
+    ],
+    ProfileDuplicate: [
+        "DUPLICATE",
+        "ДУБЛИРОВАТЬ",
+        "DUPLIZIEREN",
+        "DUPLIQUER",
+        "DUPLICAR",
+        "DUPLICAR"
+    ],
+    ProfileNameTaken: [
+        "A profile with this name already exists.",
+        "Профиль с таким именем уже существует.",
+        "Ein Profil mit diesem Namen existiert bereits.",
+        "Un profil portant ce nom existe déjà.",
+        "Ya existe un perfil con este nombre.",
+        "Já existe um perfil com este nome."
+    ],
+    ProfileRenamed: [
+        "Profile renamed to “{}”.",
+        "Профиль переименован в «{}».",
+        "Profil in „{}“ umbenannt.",
+        "Profil renommé en « {} ».",
+        "Perfil renombrado a «{}».",
+        "Perfil renomeado para “{}”."
+    ],
+    ProfileDuplicated: [
+        "Profile “{}” duplicated.",
+        "Профиль «{}» дублирован.",
+        "Profil „{}“ dupliziert.",
+        "Profil « {} » dupliqué.",
+        "Perfil «{}» duplicado.",
+        "Perfil “{}” duplicado."
+    ],
+    ProfileRenameTitle: [
+        "RENAME PROFILE",
+        "ПЕРЕИМЕНОВАТЬ ПРОФИЛЬ",
+        "PROFIL UMBENENNEN",
+        "RENOMMER LE PROFIL",
+        "RENOMBRAR PERFIL",
+        "RENOMEAR PERFIL"
+    ],
+    ProfileRenameQuestion: [
+        "Rename the saved profile",
+        "Переименовать сохранённый профиль",
+        "Gespeichertes Profil umbenennen",
+        "Renommer le profil enregistré",
+        "Renombrar el perfil guardado",
+        "Renomear o perfil salvo"
+    ],
+    ProfileRenameText: [
+        "Only the profile name changes. Stored settings and unsaved edits stay as they are.",
+        "Меняется только имя профиля. Сохранённые настройки и несохранённые правки остаются как есть.",
+        "Nur der Profilname ändert sich. Gespeicherte Einstellungen und ungespeicherte Änderungen bleiben unverändert.",
+        "Seul le nom du profil change. Les réglages enregistrés et les modifications non enregistrées restent tels quels.",
+        "Solo cambia el nombre del perfil. Los ajustes guardados y los cambios sin guardar permanecen igual.",
+        "Apenas o nome do perfil muda. As configurações salvas e as alterações não salvas permanecem como estão."
+    ],
+    ProfileDuplicateTitle: [
+        "DUPLICATE PROFILE",
+        "ДУБЛИРОВАТЬ ПРОФИЛЬ",
+        "PROFIL DUPLIZIEREN",
+        "DUPLIQUER LE PROFIL",
+        "DUPLICAR PERFIL",
+        "DUPLICAR PERFIL"
+    ],
+    ProfileDuplicateQuestion: [
+        "Save a copy of the current settings as a new profile",
+        "Сохранить копию текущих настроек как новый профиль",
+        "Kopie der aktuellen Einstellungen als neues Profil speichern",
+        "Enregistrer une copie des réglages actuels comme nouveau profil",
+        "Guardar una copia de los ajustes actuales como nuevo perfil",
+        "Salvar uma cópia das configurações atuais como novo perfil"
+    ],
     ProfilePresetDefault: ["Default", "Обычный", "Standard", "Standard", "Estándar", "Padrão"],
     ProfileSaved: [
         "Profile saved.",
@@ -1542,6 +1622,127 @@ define_strings! {
         "Impossible d'importer le profil : {:#}",
         "No se pudo importar el perfil: {:#}",
         "Não foi possível importar o perfil: {:#}"
+    ],
+    ConfigBackup: [
+        "BACK UP CONFIG…",
+        "КОПИЯ НАСТРОЕК…",
+        "KONFIG SICHERN…",
+        "SAUVER CONFIG…",
+        "COPIAR CONFIGURACIÓN…",
+        "BACKUP DA CONFIG…"
+    ],
+    ConfigRestore: [
+        "RESTORE CONFIG…",
+        "ВОССТАНОВИТЬ КОПИЮ…",
+        "KONFIG WIEDERHERSTELLEN…",
+        "RESTAURER CONFIG…",
+        "RESTAURAR CONFIGURACIÓN…",
+        "RESTAURAR CONFIG…"
+    ],
+    ConfigBackupTitle: [
+        "BACK UP CONFIGURATION",
+        "КОПИЯ КОНФИГУРАЦИИ",
+        "KONFIGURATION SICHERN",
+        "SAUVEGARDER LA CONFIGURATION",
+        "COPIAR LA CONFIGURACIÓN",
+        "FAZER BACKUP DA CONFIGURAÇÃO"
+    ],
+    ConfigBackupQuestion: [
+        "Save gui.toml and backgrounds",
+        "Сохранить gui.toml и фоны",
+        "gui.toml und Hintergründe speichern",
+        "Enregistrer gui.toml et les arrière-plans",
+        "Guardar gui.toml y los fondos",
+        "Salvar gui.toml e os fundos"
+    ],
+    ConfigBackupText: [
+        "Enter a folder. gui.toml and the backgrounds folder are copied there; nothing is deleted.",
+        "Укажите папку. В неё будут скопированы gui.toml и папка backgrounds; ничего не удаляется.",
+        "Ordner angeben. gui.toml und der Ordner backgrounds werden dorthin kopiert; nichts wird gelöscht.",
+        "Indiquez un dossier. gui.toml et le dossier backgrounds y seront copiés ; rien n'est supprimé.",
+        "Indica una carpeta. gui.toml y la carpeta backgrounds se copian allí; no se borra nada.",
+        "Informe uma pasta. gui.toml e a pasta backgrounds são copiados para ela; nada é apagado."
+    ],
+    ConfigRestoreTitle: [
+        "RESTORE CONFIGURATION",
+        "ВОССТАНОВЛЕНИЕ КОНФИГУРАЦИИ",
+        "KONFIGURATION WIEDERHERSTELLEN",
+        "RESTAURER LA CONFIGURATION",
+        "RESTAURAR LA CONFIGURACIÓN",
+        "RESTAURAR A CONFIGURAÇÃO"
+    ],
+    ConfigRestoreQuestion: [
+        "Replace the current configuration from a backup folder",
+        "Заменить текущую конфигурацию копией из папки",
+        "Aktuelle Konfiguration aus einem Sicherungsordner ersetzen",
+        "Remplacer la configuration actuelle par une sauvegarde",
+        "Reemplazar la configuración actual desde una copia",
+        "Substituir a configuração atual por um backup"
+    ],
+    ConfigRestoreText: [
+        "Enter a folder made by Back up config. Current gui.toml is replaced and same-named background files are overwritten.",
+        "Укажите папку, созданную копированием. Текущий gui.toml будет заменён, а одноимённые фоны перезаписаны.",
+        "Ordner einer Sicherung angeben. Die aktuelle gui.toml wird ersetzt und gleichnamige Hintergrunddateien überschrieben.",
+        "Indiquez un dossier créé par la sauvegarde. Le gui.toml actuel est remplacé et les arrière-plans de même nom écrasés.",
+        "Indica una carpeta creada al copiar. Se reemplaza gui.toml y se sobrescriben los fondos con el mismo nombre.",
+        "Informe uma pasta criada pelo backup. O gui.toml atual é substituído e fundos com o mesmo nome são sobrescritos."
+    ],
+    ConfigBackupLabel: [
+        "BACKUP FOLDER",
+        "ПАПКА ДЛЯ КОПИИ",
+        "SICHERUNGSORDNER",
+        "DOSSIER DE SAUVEGARDE",
+        "CARPETA DE COPIA",
+        "PASTA DE BACKUP"
+    ],
+    ConfigBackupHint: [
+        "~/Documents/v-autoclicker-backup",
+        "~/Документы/v-autoclicker-backup",
+        "~/Dokumente/v-autoclicker-backup",
+        "~/Documents/v-autoclicker-backup",
+        "~/Documentos/v-autoclicker-backup",
+        "~/Documentos/v-autoclicker-backup"
+    ],
+    ConfigBackupAction: ["BACK UP", "СОХРАНИТЬ", "SICHERN", "SAUVEGARDER", "COPIAR", "BACKUP"],
+    ConfigRestoreAction: [
+        "RESTORE",
+        "ВОССТАНОВИТЬ",
+        "WIEDERHERSTELLEN",
+        "RESTAURER",
+        "RESTAURAR",
+        "RESTAURAR"
+    ],
+    ConfigBackedUp: [
+        "Configuration backed up to {} ({} background files).",
+        "Копия конфигурации сохранена в {} (файлов фона: {}).",
+        "Konfiguration gesichert nach {} ({} Hintergrunddateien).",
+        "Configuration sauvegardée dans {} ({} arrière-plans).",
+        "Configuración copiada en {} ({} fondos).",
+        "Configuração salva em {} ({} fundos)."
+    ],
+    ConfigRestored: [
+        "Configuration restored from {} ({} background files).",
+        "Конфигурация восстановлена из {} (файлов фона: {}).",
+        "Konfiguration wiederhergestellt aus {} ({} Hintergrunddateien).",
+        "Configuration restaurée depuis {} ({} arrière-plans).",
+        "Configuración restaurada desde {} ({} fondos).",
+        "Configuração restaurada de {} ({} fundos)."
+    ],
+    ConfigBackupFailed: [
+        "Could not back up configuration: {:#}",
+        "Не удалось сохранить копию: {:#}",
+        "Konfiguration konnte nicht gesichert werden: {:#}",
+        "Impossible de sauvegarder la configuration : {:#}",
+        "No se pudo copiar la configuración: {:#}",
+        "Não foi possível fazer backup da configuração: {:#}"
+    ],
+    ConfigRestoreFailed: [
+        "Could not restore configuration: {:#}",
+        "Не удалось восстановить конфигурацию: {:#}",
+        "Konfiguration konnte nicht wiederhergestellt werden: {:#}",
+        "Impossible de restaurer la configuration : {:#}",
+        "No se pudo restaurar la configuración: {:#}",
+        "Não foi possível restaurar a configuração: {:#}"
     ],
     DefaultsButton: [
         "RESTORE DEFAULTS",

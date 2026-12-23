@@ -198,6 +198,48 @@ fn run() -> Result<()> {
             }
         }
 
+        Command::Backup(args) => {
+            #[cfg(feature = "gui")]
+            {
+                let summary = v_autoclicker::gui::backup_to(&args.path)?;
+                println!(
+                    "v-autoclicker: backed up config to {} ({} background file{})",
+                    summary.config.display(),
+                    summary.backgrounds,
+                    if summary.backgrounds == 1 { "" } else { "s" }
+                );
+                Ok(())
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                let _ = args;
+                Err(anyhow::anyhow!(
+                    "backup requires a build with the gui feature"
+                ))
+            }
+        }
+
+        Command::Restore(args) => {
+            #[cfg(feature = "gui")]
+            {
+                let summary = v_autoclicker::gui::restore_from(&args.path)?;
+                println!(
+                    "v-autoclicker: restored config to {} ({} background file{})",
+                    summary.config.display(),
+                    summary.backgrounds,
+                    if summary.backgrounds == 1 { "" } else { "s" }
+                );
+                Ok(())
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                let _ = args;
+                Err(anyhow::anyhow!(
+                    "restore requires a build with the gui feature"
+                ))
+            }
+        }
+
         Command::Quit => {
             match ipc::send("QUIT") {
                 Ok(response) => {

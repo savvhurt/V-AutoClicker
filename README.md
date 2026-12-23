@@ -60,7 +60,9 @@ Native input, six click modes, fifteen themes, one small binary.
   device maps the request to the normal controls; it works in all six
   languages, ignores filler words and small typos, accepts several changes in
   one message ("speed 20 and theme ocean") and remembers the previous question
-  and setting for short answers ("speed", then "12"). Risky changes such as
+  and setting for short answers ("speed", then "12"). It also understands
+  "time limit 60 s", "interface scale 125%" and pause/resume commands while
+  keeping stop and hold separate. Risky changes such as
   hotkeys, language, layout switches and profiles ask for confirmation first;
   click **Apply** or answer "yes"/"no" in the chat. It can also answer
   read-only questions about the current speed, status, profile, settings and
@@ -72,8 +74,10 @@ Native input, six click modes, fifteen themes, one small binary.
   copies the report. It needs no network, no administrator rights and keeps
   its weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
-- **Click profiles** with portable `.toml` export and import, and one-click
-  switching in the System tab.
+- **Click profiles** with rename and duplicate, portable `.toml` export and
+  import, and one-click switching in the System tab. Configuration backup and
+  restore copy `gui.toml` and `backgrounds/` to a plain folder, and
+  `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
 - **Global hotkeys** on Windows, compositor bindings on Linux.
 - **Hold-to-click** on Windows with a second hotkey.
 - **Autostart** on both platforms, plus optional **minimize to tray** on Windows
@@ -216,6 +220,8 @@ v-autoclicker pause           # suspend the running session
 v-autoclicker resume          # continue a paused session
 v-autoclicker status --json   # same state as JSON for scripts
 v-autoclicker profiles        # presets and custom profiles from gui.toml
+v-autoclicker backup DIR      # copy gui.toml and backgrounds/ into DIR
+v-autoclicker restore DIR     # restore gui.toml and backgrounds/ from DIR
 v-autoclicker quit            # stop the daemon
 v-autoclicker daemon --detach # background daemon
 ```
@@ -341,6 +347,11 @@ shortcut works.
 
 - One read-only **Default** preset, plus any profiles you create.
 - **Save** updates the selected user profile; **Save as…** creates a new one.
+- **Rename** changes only the saved profile name. Its stored click settings and
+  any unsaved draft edits stay untouched. The name must be non-empty, at most
+  40 characters, unique and not a built-in preset name.
+- **Duplicate** saves a copy of the current valid settings as a new profile
+  under a generated unique name and selects it.
 - **Export…** writes the current settings to any file path. A `.toml` extension
   is added automatically and an existing file is replaced after a warning.
 - **Import…** adds a profile from a file. A duplicate name gets a ` (2)` suffix.
@@ -380,6 +391,22 @@ key = "space"
 Old `gui.toml` files that still contain the flat `[[profiles]]` section from
 0.9.x are migrated on load instead of being discarded.
 
+### Configuration folder and backups
+
+By default `gui.toml` and the imported `backgrounds/` folder live inside the
+platform configuration folder (`~/.config/v-autoclicker` on Linux,
+`%APPDATA%\v-autoclicker` on Windows). Set `V_AUTOCLICKER_CONFIG_DIR` to a
+folder to use it directly instead, for example to keep settings next to the
+binary or on a removable drive. An empty value is ignored.
+
+**Back up config…** and **Restore config…** in the **System** tab, or
+`v-autoclicker backup DIR` and `v-autoclicker restore DIR`, copy `gui.toml`
+and all files in `backgrounds/` to or from a plain folder. A restore validates
+the backed-up `gui.toml` before replacing anything and writes the configuration
+atomically; using the active configuration folder itself is rejected. Because a
+backup is an ordinary folder, it can also be used directly as a
+`V_AUTOCLICKER_CONFIG_DIR`.
+
 ### Local assistant
 
 Enable **Local assistant** in **System > Experimental** (Advanced layout) to
@@ -400,7 +427,8 @@ it supports:
   bug report. The check never changes settings, uses no network and needs no
   separate CLI command.
 - **Start/Stop** and **Undo** - common runtime actions in one click; **Undo**
-  restores the state before the previous assistant change.
+  restores the state before the previous assistant change. Pause and resume
+  can also be requested in the chat.
 
 ### Themes
 

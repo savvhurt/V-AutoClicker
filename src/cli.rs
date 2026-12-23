@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -37,8 +38,19 @@ pub enum Command {
     Status(StatusArgs),
     /// List click profiles from gui.toml
     Profiles(ProfilesArgs),
+    /// Back up gui.toml and backgrounds to a folder
+    Backup(BackupArgs),
+    /// Restore gui.toml and backgrounds from a backup folder
+    Restore(BackupArgs),
     /// Stop the daemon and release the mouse button
     Quit,
+}
+
+#[derive(Args, Debug)]
+pub struct BackupArgs {
+    /// Folder that contains (backup) or receives (restore) gui.toml and backgrounds
+    #[arg(value_name = "DIR")]
+    pub path: PathBuf,
 }
 
 #[derive(Args, Debug)]
@@ -292,6 +304,21 @@ mod tests {
 
         let cli = Cli::try_parse_from(["v-autoclicker", "profiles", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::Profiles(args) if args.json));
+    }
+
+    #[test]
+    fn backup_and_restore_take_a_directory() {
+        let backup = Cli::try_parse_from(["v-autoclicker", "backup", "/tmp/backup"]).unwrap();
+        match backup.command {
+            Command::Backup(args) => assert_eq!(args.path, std::path::Path::new("/tmp/backup")),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let restore = Cli::try_parse_from(["v-autoclicker", "restore", "/tmp/backup"]).unwrap();
+        match restore.command {
+            Command::Restore(args) => assert_eq!(args.path, std::path::Path::new("/tmp/backup")),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["v-autoclicker", "backup"]).is_err());
     }
 
     #[test]

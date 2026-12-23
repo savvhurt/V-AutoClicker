@@ -148,6 +148,87 @@ pub fn unique_name(base: &str, profiles: &[Profile]) -> String {
     format!("{base} (copy)")
 }
 
+/// Like [`unique_name`], but also avoids names reserved by built-in presets
+/// (for example the localized “Default” label). Used for generated names such
+/// as Save as, Duplicate and Import.
+pub fn unique_profile_name(
+    base: &str,
+    profiles: &[Profile],
+    reserved: impl Fn(&str) -> bool,
+) -> String {
+    let name = unique_name(base, profiles);
+    if reserved(&name) {
+        unique_name(&format!("{name} (2)"), profiles)
+    } else {
+        name
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameError {
+    Empty,
+    TooLong,
+    Taken,
+    Reserved,
+    Missing,
+}
+
+/// Validates a user-chosen profile name. `ignore` skips the profile being
+/// renamed so a case-only rename remains possible. `reserved` rejects names
+/// used by built-in presets (including their localized labels).
+pub fn validate_new_name(
+    name: &str,
+    profiles: &[Profile],
+    ignore: Option<&str>,
+    reserved: impl Fn(&str) -> bool,
+) -> Result<String, NameError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(NameError::Empty);
+    }
+    if name.chars().count() > MAX_PROFILE_NAME_CHARS {
+        return Err(NameError::TooLong);
+    }
+    if reserved(name) {
+        return Err(NameError::Reserved);
+    }
+    let taken = profiles.iter().any(|profile| {
+        !ignore.is_some_and(|original| profile.name.eq_ignore_ascii_case(original))
+            && profile.name.eq_ignore_ascii_case(name)
+    });
+    if taken {
+        return Err(NameError::Taken);
+    }
+    Ok(name.to_string())
+}
+
+/// Renames a saved user profile in place, updating the active reference when
+/// it points at the renamed profile. The profile's stored click settings are
+/// left untouched so unsaved draft changes are not persisted by a rename.
+pub fn rename(
+    profiles: &mut [Profile],
+    active: &mut ActiveProfile,
+    original: &str,
+    name: &str,
+    reserved: impl Fn(&str) -> bool,
+) -> Result<String, NameError> {
+    let new_name = validate_new_name(name, profiles, Some(original), reserved)?;
+    let Some(profile) = profiles
+        .iter_mut()
+        .find(|profile| profile.name.eq_ignore_ascii_case(original))
+    else {
+        return Err(NameError::Missing);
+    };
+    let old_name = profile.name.clone();
+    profile.name.clone_from(&new_name);
+    if let ActiveProfile::User(active_name) = active {
+        if active_name.eq_ignore_ascii_case(&old_name) {
+            *active_name = new_name.clone();
+        }
+    }
+    Ok(new_name)
+}
+
 /// A portable profile file. The nested `[settings]` table keeps it readable
 /// and leaves room for future metadata.
 #[derive(Debug, Serialize, Deserialize)]
@@ -238,7 +319,7 @@ fn prepare_export_path(path: PathBuf, name: &str) -> PathBuf {
     path
 }
 
-fn expand_path(text: &str) -> PathBuf {
+pub(crate) fn expand_path(text: &str) -> PathBuf {
     let home = crate::platform::home_dir();
     if text == "~" {
         return home.unwrap_or_else(|| PathBuf::from(text));
@@ -367,6 +448,81 @@ mod tests {
         assert_eq!(unique_name("Gaming", &profiles), "Gaming (3)");
         assert_eq!(unique_name("Office", &profiles), "Office");
         assert_eq!(unique_name("  ", &profiles), "Profile");
+        assert_eq!(
+            unique_profile_name("Default", &profiles, |name| name == "Default"),
+            "Default (2)"
+        );
+        assert_eq!(
+            unique_profile_name("Gaming", &profiles, |_| false),
+            "Gaming (3)"
+        );
+    }
+
+    #[test]
+    fn validate_and_rename_profiles_safely() {
+        let mut profiles = vec![
+            Profile::new("Gaming", Preset::Default.settings()),
+            Profile::new("Work", Preset::Default.settings()),
+        ];
+        let mut active = ActiveProfile::User("Gaming".to_string());
+
+        let reserved = |name: &str| name.eq_ignore_ascii_case("Default");
+        assert_eq!(
+            validate_new_name("  ", &profiles, None, reserved),
+            Err(NameError::Empty)
+        );
+        assert_eq!(
+            validate_new_name(
+                &"x".repeat(MAX_PROFILE_NAME_CHARS + 1),
+                &profiles,
+                None,
+                reserved,
+            ),
+            Err(NameError::TooLong)
+        );
+        assert_eq!(
+            validate_new_name("default", &profiles, None, reserved),
+            Err(NameError::Reserved)
+        );
+        assert_eq!(
+            validate_new_name("work", &profiles, None, reserved),
+            Err(NameError::Taken)
+        );
+        assert_eq!(
+            validate_new_name("work", &profiles, Some("Work"), reserved),
+            Ok("work".to_string())
+        );
+
+        // A case-only rename updates the stored name and active reference.
+        assert_eq!(
+            rename(&mut profiles, &mut active, "Gaming", "gaming", reserved),
+            Ok("gaming".to_string())
+        );
+        assert_eq!(profiles[0].name, "gaming");
+        assert_eq!(active, ActiveProfile::User("gaming".to_string()));
+
+        // Renaming an inactive profile leaves the active reference alone.
+        let mut active = ActiveProfile::User("gaming".to_string());
+        assert_eq!(
+            rename(&mut profiles, &mut active, "Work", "Office", reserved),
+            Ok("Office".to_string())
+        );
+        assert_eq!(profiles[1].name, "Office");
+        assert_eq!(active, ActiveProfile::User("gaming".to_string()));
+
+        assert_eq!(
+            rename(&mut profiles, &mut active, "Office", "GAMING", reserved),
+            Err(NameError::Taken)
+        );
+        assert_eq!(
+            rename(&mut profiles, &mut active, "Office", "Default", reserved),
+            Err(NameError::Reserved)
+        );
+        assert_eq!(
+            rename(&mut profiles, &mut active, "Missing", "Fresh", reserved),
+            Err(NameError::Missing)
+        );
+        assert_eq!(profiles[1].name, "Office");
     }
 
     #[test]

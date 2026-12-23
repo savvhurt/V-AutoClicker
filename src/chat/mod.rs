@@ -62,6 +62,8 @@ pub enum Action {
     Cancel,
     Start,
     Stop,
+    Pause,
+    Resume,
     /// A read-only question; the GUI fills in the reply from its own state.
     Answer(QueryKind),
     Help,
@@ -146,7 +148,9 @@ fn remember_response(context: &mut Context, response: &Response) {
         | Action::Help
         | Action::Answer(_)
         | Action::Start
-        | Action::Stop => {
+        | Action::Stop
+        | Action::Pause
+        | Action::Resume => {
             context.pending = None;
         }
     }
@@ -315,6 +319,18 @@ impl ChatBot {
                 reply: reply::stopping(lang),
                 action: Action::Stop,
             },
+            Intent::Pause => Response {
+                intent,
+                confidence,
+                reply: reply::paused(lang),
+                action: Action::Pause,
+            },
+            Intent::Resume => Response {
+                intent,
+                confidence,
+                reply: reply::resumed(lang),
+                action: Action::Resume,
+            },
             Intent::Help => Response {
                 intent,
                 confidence,
@@ -392,10 +408,12 @@ impl ChatBot {
             };
         }
 
-        if responses
-            .iter()
-            .any(|response| matches!(response.action, Action::Start | Action::Stop | Action::Help))
-            && !changes.is_empty()
+        if responses.iter().any(|response| {
+            matches!(
+                response.action,
+                Action::Start | Action::Stop | Action::Pause | Action::Resume | Action::Help
+            )
+        }) && !changes.is_empty()
         {
             return Response {
                 intent: changes[0].kind(),
@@ -602,6 +620,18 @@ pub fn not_running(lang: Lang) -> String {
     reply::not_running(lang)
 }
 
+pub fn paused(lang: Lang) -> String {
+    reply::paused(lang)
+}
+
+pub fn resumed(lang: Lang) -> String {
+    reply::resumed(lang)
+}
+
+pub fn not_paused(lang: Lang) -> String {
+    reply::not_paused(lang)
+}
+
 pub fn applied_many(lang: Lang, changes: &[Change]) -> String {
     reply::applied_many(lang, changes)
 }
@@ -773,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn start_and_stop_are_explicit_actions() {
+    fn start_pause_resume_and_stop_are_explicit_actions() {
         let bot = trained();
         assert!(matches!(
             bot.respond("start clicking", Lang::En).action,
@@ -784,9 +814,61 @@ mod tests {
             Action::Stop
         ));
         assert!(matches!(
+            bot.respond("pause clicking", Lang::En).action,
+            Action::Pause
+        ));
+        assert!(matches!(
+            bot.respond("продолжи клики", Lang::Ru).action,
+            Action::Resume
+        ));
+        assert!(matches!(
             bot.respond("помощь", Lang::Ru).action,
             Action::Help
         ));
+    }
+
+    #[test]
+    fn assistant_sets_duration_and_interface_scale_in_all_languages() {
+        let bot = trained();
+        let durations = [
+            (Lang::En, "time limit 90 s", 90),
+            (Lang::Ru, "лимит времени 90 секунд", 90),
+            (Lang::De, "zeitlimit 90 s", 90),
+            (Lang::Fr, "limite de temps 90 secondes", 90),
+            (Lang::Es, "límite de tiempo 90 s", 90),
+            (Lang::Pt, "limite de tempo 90 s", 90),
+        ];
+        for (lang, text, expected) in durations {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::DurationSecs(value)) if value == expected
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+        let scales = [
+            (Lang::En, "interface scale 125%", 1.25),
+            (Lang::Ru, "масштаб интерфейса 125%", 1.25),
+            (Lang::De, "oberflächenskalierung 125%", 1.25),
+            (Lang::Fr, "échelle de l'interface 125%", 1.25),
+            (Lang::Es, "escala de la interfaz 125%", 1.25),
+            (Lang::Pt, "escala da interface 125%", 1.25),
+        ];
+        for (lang, text, expected) in scales {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Apply(Change::InterfaceScale(value))
+                        if (value - expected).abs() < 1e-6
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
     }
 
     #[test]
@@ -1260,15 +1342,19 @@ mod tests {
             assert!(!answer_clicks(lang, 0, 0).is_empty(), "{lang:?}");
             assert!(!answer_clicks(lang, 5, 10).is_empty(), "{lang:?}");
             assert!(
-                !answer_status(lang, true, false, 12.5, 7).is_empty(),
+                !answer_status(lang, true, false, false, 12.5, 7).is_empty(),
                 "{lang:?}"
             );
             assert!(
-                !answer_status(lang, false, false, 12.5, 7).is_empty(),
+                !answer_status(lang, false, false, false, 12.5, 7).is_empty(),
                 "{lang:?}"
             );
             assert!(
-                !answer_status(lang, false, true, 12.5, 7).is_empty(),
+                !answer_status(lang, false, true, false, 12.5, 7).is_empty(),
+                "{lang:?}"
+            );
+            assert!(
+                !answer_status(lang, false, false, true, 12.5, 7).is_empty(),
                 "{lang:?}"
             );
             assert!(!answer_profile(lang, "Gaming").is_empty(), "{lang:?}");
@@ -1294,13 +1380,18 @@ mod tests {
                 language: "English".to_string(),
                 simple: false,
                 high_contrast: true,
+                interface_scale: 1.25,
                 running: false,
                 starting: false,
+                paused: false,
                 session_clicks: 12,
             };
             let settings = answer_settings(lang, &details);
             assert!(settings.contains("12.5"), "{lang:?}: {settings}");
-            assert!(!answer_explain(lang, &details).is_empty(), "{lang:?}");
+            assert!(settings.contains("125"), "{lang:?}: {settings}");
+            let explain = answer_explain(lang, &details);
+            assert!(!explain.is_empty(), "{lang:?}");
+            assert!(explain.contains("125"), "{lang:?}: {explain}");
             let diagnostics = answer_diagnostics(
                 lang,
                 &[DiagnosticItem {

@@ -745,8 +745,8 @@ fn default_hotkey() -> String {
 const DEFAULT_GLASS_OPACITY: u8 = 55;
 const MIN_GLASS_OPACITY: u8 = 10;
 const MAX_GLASS_OPACITY: u8 = 100;
-pub(super) const MIN_INTERFACE_SCALE: f32 = 0.75;
-pub(super) const MAX_INTERFACE_SCALE: f32 = 1.5;
+pub(crate) const MIN_INTERFACE_SCALE: f32 = 0.75;
+pub(crate) const MAX_INTERFACE_SCALE: f32 = 1.5;
 
 fn default_theme() -> String {
     Theme::Paper.as_str().to_string()
@@ -1085,17 +1085,162 @@ fn parse_settings(persisted: &PersistedClickSettings) -> Result<Settings> {
     .and_then(|settings| settings.with_spread_px(persisted.spread_px.min(MAX_SPREAD_PX)))
 }
 
+/// Environment variable that overrides the application configuration folder.
+/// Point it at a folder to keep `gui.toml` and `backgrounds/` next to the
+/// executable or on a removable drive.
+pub const CONFIG_DIR_ENV: &str = "V_AUTOCLICKER_CONFIG_DIR";
+
 /// Folder that stores imported background images next to `gui.toml`.
 pub fn backgrounds_dir() -> Result<PathBuf> {
-    let directory = config_directory()
+    let directory = app_config_directory()
         .ok_or_else(|| anyhow::anyhow!("the user configuration directory is not set"))?;
-    Ok(directory.join("v-autoclicker").join("backgrounds"))
+    Ok(directory.join("backgrounds"))
 }
 
 pub fn config_path() -> Result<PathBuf> {
-    let directory = config_directory()
+    let directory = app_config_directory()
         .ok_or_else(|| anyhow::anyhow!("the user configuration directory is not set"))?;
-    Ok(directory.join("v-autoclicker").join("gui.toml"))
+    Ok(directory.join("gui.toml"))
+}
+
+/// Suggested folder for a configuration backup: `~/Documents/v-autoclicker-backup`
+/// when Documents exists, otherwise the home or current folder.
+pub fn default_backup_dir() -> PathBuf {
+    let base = crate::platform::home_dir()
+        .map(|home| {
+            let documents = home.join("Documents");
+            if documents.is_dir() { documents } else { home }
+        })
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("v-autoclicker-backup")
+}
+
+/// Summary of a configuration backup or restore operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupSummary {
+    pub config: PathBuf,
+    pub backgrounds: usize,
+}
+
+/// Copies the active `gui.toml` and every file in `backgrounds/` into
+/// `directory`. The backup is a plain folder so no archive dependency is
+/// needed and it can also be used directly by setting
+/// `V_AUTOCLICKER_CONFIG_DIR` to it.
+pub fn backup_to(directory: &Path) -> Result<BackupSummary> {
+    let config = config_path()?;
+    let backgrounds = backgrounds_dir()?;
+    backup_paths(&config, &backgrounds, directory)
+}
+
+/// Restores a backup made by [`backup_to`] and returns the number of copied
+/// background files. The backup configuration is validated before anything is
+/// replaced.
+pub fn restore_from(directory: &Path) -> Result<BackupSummary> {
+    let config = config_path()?;
+    let backgrounds = backgrounds_dir()?;
+    restore_paths(directory, &config, &backgrounds)
+}
+
+fn backup_paths(
+    source_config: &Path,
+    source_backgrounds: &Path,
+    directory: &Path,
+) -> Result<BackupSummary> {
+    if !source_config.is_file() {
+        anyhow::bail!(
+            "no configuration file at {}; open the app once to create it",
+            source_config.display()
+        );
+    }
+    let source_dir = source_config
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent directory", source_config.display()))?;
+    if same_directory(source_dir, directory) {
+        anyhow::bail!("the backup directory must differ from the configuration directory");
+    }
+    fs::create_dir_all(directory)
+        .with_context(|| format!("failed to create {}", directory.display()))?;
+    let target_config = directory.join("gui.toml");
+    fs::copy(source_config, &target_config).with_context(|| {
+        format!(
+            "failed to copy {} to {}",
+            source_config.display(),
+            target_config.display()
+        )
+    })?;
+    let target_backgrounds = directory.join("backgrounds");
+    let copied = copy_background_files(source_backgrounds, &target_backgrounds)?;
+    Ok(BackupSummary {
+        config: target_config,
+        backgrounds: copied,
+    })
+}
+
+fn restore_paths(
+    directory: &Path,
+    target_config: &Path,
+    target_backgrounds: &Path,
+) -> Result<BackupSummary> {
+    let source_config = directory.join("gui.toml");
+    let text = fs::read_to_string(&source_config)
+        .with_context(|| format!("failed to read {}", source_config.display()))?;
+    // Validate TOML and settings before touching the active configuration.
+    let _ = parse_config(&text)
+        .with_context(|| format!("{} is not a valid configuration", source_config.display()))?;
+    let target_dir = target_config
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent directory", target_config.display()))?;
+    if same_directory(target_dir, directory) {
+        anyhow::bail!("the backup directory must differ from the configuration directory");
+    }
+    let source_backgrounds = directory.join("backgrounds");
+    let backgrounds = copy_background_files(&source_backgrounds, target_backgrounds)?;
+    fs::create_dir_all(target_dir)
+        .with_context(|| format!("failed to create {}", target_dir.display()))?;
+    let temporary = target_dir.join(format!(".gui.toml.{}.tmp", std::process::id()));
+    fs::write(&temporary, text)
+        .with_context(|| format!("failed to write {}", temporary.display()))?;
+    replace_file(&temporary, target_config)?;
+    Ok(BackupSummary {
+        config: target_config.to_path_buf(),
+        backgrounds,
+    })
+}
+
+fn copy_background_files(source: &Path, target: &Path) -> Result<usize> {
+    if !source.is_dir() {
+        return Ok(0);
+    }
+    fs::create_dir_all(target).with_context(|| format!("failed to create {}", target.display()))?;
+    let mut copied = 0;
+    for entry in fs::read_dir(source)
+        .with_context(|| format!("failed to read {}", source.display()))?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let destination = target.join(&name);
+        fs::copy(&path, &destination).with_context(|| {
+            format!(
+                "failed to copy {} to {}",
+                path.display(),
+                destination.display()
+            )
+        })?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+fn same_directory(left: &Path, right: &Path) -> bool {
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
 }
 
 /// One entry printed by `v-autoclicker profiles`.
@@ -1348,15 +1493,37 @@ impl Drop for Saver {
     }
 }
 
+fn app_config_directory() -> Option<PathBuf> {
+    app_config_directory_from(
+        crate::platform::env_dir(CONFIG_DIR_ENV),
+        default_config_base(),
+    )
+}
+
+/// A non-empty `V_AUTOCLICKER_CONFIG_DIR` replaces the platform folder
+/// entirely, so `gui.toml` and `backgrounds/` live directly inside it. Without
+/// the override the usual `<base>/v-autoclicker` folder is used.
+fn app_config_directory_from(
+    override_dir: Option<PathBuf>,
+    base: Option<PathBuf>,
+) -> Option<PathBuf> {
+    override_dir.or_else(|| base.map(|base| base.join("v-autoclicker")))
+}
+
 #[cfg(unix)]
-fn config_directory() -> Option<PathBuf> {
+fn default_config_base() -> Option<PathBuf> {
     crate::platform::env_dir("XDG_CONFIG_HOME")
         .or_else(|| crate::platform::home_dir().map(|home| home.join(".config")))
 }
 
 #[cfg(windows)]
-fn config_directory() -> Option<PathBuf> {
+fn default_config_base() -> Option<PathBuf> {
     crate::platform::env_dir("APPDATA")
+}
+
+#[cfg(not(any(unix, windows)))]
+fn default_config_base() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(test)]
@@ -1880,6 +2047,72 @@ mod tests {
         let preset = cli_profile_settings("DEFAULT").unwrap();
         assert_eq!(preset.cps, Settings::default().cps);
         assert!(cli_profile_settings("preset:nope").is_err());
+    }
+
+    #[test]
+    fn portable_config_directory_override_wins() {
+        let base = PathBuf::from("/tmp/base");
+        let custom = PathBuf::from("/tmp/portable");
+        assert_eq!(
+            app_config_directory_from(Some(custom.clone()), Some(base.clone())),
+            Some(custom)
+        );
+        assert_eq!(
+            app_config_directory_from(None, Some(base)),
+            Some(PathBuf::from("/tmp/base/v-autoclicker"))
+        );
+        assert_eq!(app_config_directory_from(None, None), None);
+    }
+
+    #[test]
+    fn backup_and_restore_round_trip_config_and_backgrounds() {
+        let root = std::env::temp_dir().join(format!(
+            "v-autoclicker-config-backup-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let source = root.join("source");
+        let backup = root.join("backup");
+        let restored = root.join("restored");
+        fs::create_dir_all(source.join("backgrounds")).unwrap();
+        fs::create_dir_all(&restored).unwrap();
+
+        let config = sample_config();
+        let text = serialize(&config).unwrap();
+        let source_config = source.join("gui.toml");
+        fs::write(&source_config, &text).unwrap();
+        fs::write(source.join("backgrounds").join("night.png"), b"image").unwrap();
+
+        let summary = backup_paths(&source_config, &source.join("backgrounds"), &backup).unwrap();
+        assert_eq!(summary.config, backup.join("gui.toml"));
+        assert_eq!(summary.backgrounds, 1);
+        assert_eq!(
+            fs::read(backup.join("backgrounds").join("night.png")).unwrap(),
+            b"image"
+        );
+
+        // Restoring through the active paths is covered by the same helper
+        // with explicit destinations, so the test never touches the real
+        // user configuration folder.
+        let target_config = restored.join("gui.toml");
+        let target_backgrounds = restored.join("backgrounds");
+        let restored_summary = restore_paths(&backup, &target_config, &target_backgrounds).unwrap();
+        assert_eq!(restored_summary.backgrounds, 1);
+        assert_eq!(fs::read_to_string(&target_config).unwrap(), text);
+        assert_eq!(
+            fs::read(target_backgrounds.join("night.png")).unwrap(),
+            b"image"
+        );
+
+        // A broken backup must not replace the target.
+        fs::write(backup.join("gui.toml"), "not toml").unwrap();
+        assert!(restore_paths(&backup, &target_config, &target_backgrounds).is_err());
+        assert_eq!(fs::read_to_string(&target_config).unwrap(), text);
+
+        // Copying onto the active folder itself is rejected.
+        assert!(backup_paths(&source_config, &source.join("backgrounds"), &source).is_err());
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
