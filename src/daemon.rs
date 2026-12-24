@@ -44,31 +44,41 @@ pub fn run_foreground(args: RunArgs) -> Result<()> {
 }
 
 pub fn run_daemon(args: DaemonArgs) -> Result<()> {
-    #[cfg(windows)]
-    let hotkey = crate::hotkey::Hotkey::parse(&args.hotkey)?;
-    #[cfg(windows)]
-    let hold_hotkey = args
-        .hold_hotkey
-        .as_deref()
-        .filter(|combo| !combo.trim().is_empty())
-        .map(crate::hotkey::Hotkey::parse)
-        .transpose()?;
-    #[cfg(windows)]
-    let hotkey_combo = hotkey.to_string();
-    #[cfg(windows)]
+    let native_hotkeys = backend::hotkey_supported();
+    let hotkey: Option<crate::hotkey::Hotkey> = if native_hotkeys {
+        Some(crate::hotkey::Hotkey::parse(&args.hotkey)?)
+    } else {
+        None
+    };
+    let hold_hotkey: Option<crate::hotkey::Hotkey> = if native_hotkeys {
+        args.hold_hotkey
+            .as_deref()
+            .filter(|combo| !combo.trim().is_empty())
+            .map(crate::hotkey::Hotkey::parse)
+            .transpose()?
+    } else {
+        None
+    };
+    let hotkey_combo = hotkey
+        .as_ref()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| args.hotkey.clone());
     let hold_combo = hold_hotkey
         .as_ref()
         .map(ToString::to_string)
-        .unwrap_or_default();
-    #[cfg(not(windows))]
-    let hotkey_combo = args.hotkey.clone();
-    #[cfg(not(windows))]
-    let hold_combo = args.hold_hotkey.clone().unwrap_or_default();
+        .unwrap_or_else(|| {
+            if native_hotkeys {
+                String::new()
+            } else {
+                args.hold_hotkey.clone().unwrap_or_default()
+            }
+        });
 
     if args.detach {
         if ipc::send("STATUS").is_ok() {
-            #[cfg(windows)]
-            apply_hotkey_to_running_daemon(&hotkey_combo, &hold_combo)?;
+            if native_hotkeys {
+                apply_hotkey_to_running_daemon(&hotkey_combo, &hold_combo)?;
+            }
             println!("v-autoclicker: daemon is running");
             return Ok(());
         }
@@ -99,12 +109,11 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     }
 
     let Some(_lock) = platform::InstanceLock::acquire()? else {
-        #[cfg(windows)]
-        {
+        if native_hotkeys {
             apply_hotkey_to_running_daemon(&hotkey_combo, &hold_combo)?;
+        } else {
+            eprintln!("v-autoclicker: another daemon is already running");
         }
-        #[cfg(not(windows))]
-        eprintln!("v-autoclicker: another daemon is already running");
         return Ok(());
     };
 
@@ -117,19 +126,20 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     }
     let listener = ipc::create_listener().context("failed to create the control socket")?;
 
-    #[cfg(windows)]
-    {
-        match backend::win::spawn_hotkey(shared.clone(), hotkey, hold_hotkey) {
-            Ok(()) => {
-                if hold_combo.is_empty() {
-                    eprintln!("v-autoclicker: daemon ready, global hotkey: {hotkey_combo}");
-                } else {
-                    eprintln!(
-                        "v-autoclicker: daemon ready, global hotkeys: {hotkey_combo} / hold {hold_combo}"
-                    );
+    if native_hotkeys {
+        if let Some(toggle) = hotkey {
+            match backend::spawn_hotkey(shared.clone(), toggle, hold_hotkey) {
+                Ok(()) => {
+                    if hold_combo.is_empty() {
+                        eprintln!("v-autoclicker: daemon ready, global hotkey: {hotkey_combo}");
+                    } else {
+                        eprintln!(
+                            "v-autoclicker: daemon ready, global hotkeys: {hotkey_combo} / hold {hold_combo}"
+                        );
+                    }
                 }
+                Err(error) => eprintln!("v-autoclicker: warning: {error:#}"),
             }
-            Err(error) => eprintln!("v-autoclicker: warning: {error:#}"),
         }
     }
 
@@ -148,7 +158,7 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     install_ctrlc(shared.clone(), false)?;
 
     #[cfg(not(windows))]
-    {
+    if !native_hotkeys {
         eprintln!(
             "v-autoclicker: daemon ready; bind `v-autoclicker toggle` to a compositor shortcut (niri: Mod+Alt+C). --hotkey is ignored on Linux"
         );
@@ -175,7 +185,6 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
 fn apply_hotkey_to_running_daemon(combo: &str, hold_combo: &str) -> Result<()> {
     let response = ipc::send(&format!("HOTKEY {combo}"))
         .context("another daemon is running, but it did not accept the hotkey change")?;

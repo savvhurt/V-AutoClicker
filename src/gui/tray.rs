@@ -24,8 +24,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-    SetWindowSubclass, Shell_NotifyIconW,
+    DefSubclassProc, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, SetWindowSubclass, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -49,6 +49,7 @@ const CLOSE_SUBCLASS_ID: usize = 1;
 const MENU_SHOW: usize = 1;
 const MENU_EXIT: usize = 2;
 const MENU_TOGGLE: usize = 3;
+const MENU_PAUSE: usize = 4;
 const MENU_PROFILE_BASE: usize = 100;
 
 /// One entry of the tray profile submenu. The key is the encoded
@@ -67,6 +68,7 @@ pub struct ProfileItem {
 pub struct Snapshot {
     pub online: bool,
     pub running: bool,
+    pub paused: bool,
     pub profiles: Vec<ProfileItem>,
     pub active: String,
 }
@@ -76,6 +78,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Toggle,
+    Pause,
+    Resume,
     Profile(String),
 }
 
@@ -83,6 +87,7 @@ struct TrayState {
     id: u64,
     ctx: egui::Context,
     lang: Lang,
+    hwnd: isize,
 }
 
 #[derive(Default)]
@@ -118,7 +123,12 @@ impl Tray {
             if state.is_some() {
                 bail!("the tray icon is already running");
             }
-            *state = Some(TrayState { id, ctx, lang });
+            *state = Some(TrayState {
+                id,
+                ctx,
+                lang,
+                hwnd: 0,
+            });
         }
 
         let (sender, receiver) = mpsc::channel();
@@ -179,11 +189,23 @@ pub fn set_language(lang: Lang) {
     if let Some(state) = STATE.lock().unwrap().as_mut() {
         state.lang = lang;
     }
+    update_tooltip();
 }
 
-/// Refresh the session state shown by the tray menu.
+/// Refresh the session state shown by the tray menu. The GUI calls this every
+/// frame, so only touch the icon when the mirrored state actually changed.
 pub fn set_snapshot(snapshot: Snapshot) {
-    *SNAPSHOT.lock().unwrap() = Some(snapshot);
+    let changed = {
+        let mut current = SNAPSHOT.lock().unwrap();
+        let changed = current.as_ref() != Some(&snapshot);
+        if changed {
+            *current = Some(snapshot);
+        }
+        changed
+    };
+    if changed {
+        update_tooltip();
+    }
 }
 
 /// Take the quick actions queued by the tray menu. Called once per GUI frame.
@@ -323,6 +345,11 @@ fn run(sender: mpsc::Sender<StartResult>, id: u64) -> Result<()> {
         return Ok(());
     }
 
+    if let Some(state) = STATE.lock().unwrap().as_mut() {
+        if state.id == id {
+            state.hwnd = hwnd.0 as isize;
+        }
+    }
     let _ = sender.send(Ok(hwnd.0 as isize));
 
     let mut message = MSG::default();
@@ -363,6 +390,30 @@ fn load_app_icon() -> HICON {
     unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() }
 }
 
+fn tray_tooltip(lang: Lang, snapshot: &Snapshot) -> String {
+    let status_key = if !snapshot.online && !snapshot.running {
+        Key::TrayStatusStopped
+    } else if snapshot.paused {
+        Key::TrayStatusPaused
+    } else if snapshot.running {
+        Key::TrayStatusRunning
+    } else {
+        Key::TrayStatusStopped
+    };
+    format!("{WINDOW_TITLE} — {}", crate::i18n::tr(lang, status_key))
+}
+
+fn update_tooltip() {
+    let hwnd = STATE.lock().unwrap().as_ref().map(|state| state.hwnd);
+    let Some(hwnd) = hwnd.filter(|hwnd| *hwnd != 0) else {
+        return;
+    };
+    let data = notify_data(HWND(hwnd as *mut _));
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+}
+
 fn notify_data(hwnd: HWND) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -374,7 +425,8 @@ fn notify_data(hwnd: HWND) -> NOTIFYICONDATAW {
     data.uCallbackMessage = TRAY_CALLBACK;
     data.hIcon = load_app_icon();
 
-    let tip: Vec<u16> = WINDOW_TITLE.encode_utf16().collect();
+    let tip_text = tray_tooltip(runtime_lang(), &snapshot());
+    let tip: Vec<u16> = tip_text.encode_utf16().collect();
     let length = tip.len().min(data.szTip.len() - 1);
     data.szTip[..length].copy_from_slice(&tip[..length]);
     data
@@ -443,6 +495,12 @@ fn show_menu(hwnd: HWND) {
         Key::TrayStart
     };
     let toggle = wide(crate::i18n::tr(lang, toggle_key));
+    let pause_key = if snapshot.paused {
+        Key::TrayResume
+    } else {
+        Key::TrayPause
+    };
+    let pause = wide(crate::i18n::tr(lang, pause_key));
     let profiles_title = wide(crate::i18n::tr(lang, Key::TrayProfiles));
 
     unsafe {
@@ -458,6 +516,19 @@ fn show_menu(hwnd: HWND) {
             MF_STRING | MF_GRAYED
         };
         let _ = AppendMenuW(menu, toggle_flags, MENU_TOGGLE, PCWSTR(toggle.as_ptr()));
+
+        let pause_flags = if snapshot.paused {
+            if snapshot.online {
+                MF_STRING
+            } else {
+                MF_STRING | MF_GRAYED
+            }
+        } else if snapshot.online && snapshot.running {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        let _ = AppendMenuW(menu, pause_flags, MENU_PAUSE, PCWSTR(pause.as_ptr()));
 
         if let Ok(profiles) = CreatePopupMenu() {
             for (index, item) in snapshot.profiles.iter().enumerate() {
@@ -517,6 +588,11 @@ fn show_menu(hwnd: HWND) {
 
         match command {
             MENU_TOGGLE => push_action(Action::Toggle),
+            MENU_PAUSE => push_action(if snapshot.paused {
+                Action::Resume
+            } else {
+                Action::Pause
+            }),
             MENU_SHOW => show_window(),
             MENU_EXIT => exit_window(),
             _ => {}

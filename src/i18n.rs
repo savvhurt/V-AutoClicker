@@ -912,6 +912,14 @@ define_strings! {
         "Una tecla sin modificadores también funciona; F12 puede estar reservada por Windows.",
         "Uma tecla sem modificadores também funciona; F12 pode estar reservada pelo Windows."
     ],
+    HotkeyHintX11: [
+        "A key without modifiers also works; X11 resolves keys from the current keyboard layout.",
+        "Клавиша без модификаторов тоже работает; X11 определяет клавиши по текущей раскладке.",
+        "Eine Taste ohne Modifikatoren funktioniert auch; X11 löst Tasten über das aktuelle Tastaturlayout auf.",
+        "Une touche sans modificateur fonctionne aussi ; X11 résout les touches selon la disposition actuelle du clavier.",
+        "Una tecla sin modificadores también funciona; X11 resuelve las teclas según la distribución actual del teclado.",
+        "Uma tecla sem modificadores também funciona; o X11 resolve as teclas pelo layout atual do teclado."
+    ],
     RowGlobal: ["Global", "Глобальная", "Global", "Global", "Global", "Global"],
     HintGlobal: [
         "The compositor defines the shortcut",
@@ -946,12 +954,12 @@ define_strings! {
         "O compositor gerencia o atalho global. Clique em MOD+ALT+C para copiar um bind do niri pronto."
     ],
     HoldWindowsOnly: [
-        "Hold-to-click is available on Windows only.",
-        "Удержание доступно только в Windows.",
-        "Halten ist nur unter Windows verfügbar.",
-        "Le maintien n'est disponible que sous Windows.",
-        "El mantenimiento solo está disponible en Windows.",
-        "O modo segurar está disponível apenas no Windows."
+        "Hold-to-click and native global hotkeys are not available on Wayland. Use X11 or Windows.",
+        "Клик по удержанию и нативные горячие клавиши недоступны в Wayland. Используйте X11 или Windows.",
+        "Halten und native Tastenkürzel sind unter Wayland nicht verfügbar. X11 oder Windows verwenden.",
+        "Le maintien et les raccourcis globaux natifs ne sont pas disponibles sous Wayland. Utilisez X11 ou Windows.",
+        "El mantenimiento y los atajos globales nativos no están disponibles en Wayland. Usa X11 o Windows.",
+        "O modo segurar e atalhos globais nativos não estão disponíveis no Wayland. Use X11 ou Windows."
     ],
     BindingFailed: [
         "Could not assign the key: {}. Supported keys: A-Z, 0-9, F1-F24, Space, Tab, Enter, Esc, arrows and punctuation.",
@@ -1237,6 +1245,11 @@ define_strings! {
     ],
     TrayStart: ["Start", "Старт", "Starten", "Démarrer", "Iniciar", "Iniciar"],
     TrayStop: ["Stop", "Стоп", "Stoppen", "Arrêter", "Detener", "Parar"],
+    TrayPause: ["Pause", "Пауза", "Pausieren", "Pause", "Pausar", "Pausar"],
+    TrayResume: ["Resume", "Продолжить", "Fortsetzen", "Reprendre", "Reanudar", "Retomar"],
+    TrayStatusRunning: ["Running", "Работает", "Läuft", "En cours", "En ejecución", "Em execução"],
+    TrayStatusPaused: ["Paused", "Пауза", "Pausiert", "En pause", "En pausa", "Pausado"],
+    TrayStatusStopped: ["Stopped", "Остановлено", "Gestoppt", "Arrêté", "Detenido", "Parado"],
     TrayProfiles: ["Profiles", "Профили", "Profile", "Profils", "Perfiles", "Perfis"],
     TrayShow: ["Show", "Показать", "Anzeigen", "Afficher", "Mostrar", "Mostrar"],
     TrayExit: ["Exit", "Выход", "Beenden", "Quitter", "Salir", "Sair"],

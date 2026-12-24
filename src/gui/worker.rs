@@ -33,9 +33,7 @@ pub enum Command {
     SetHotkey(String),
     SetHoldHotkey(String),
     SetLanguage(Language),
-    #[cfg(windows)]
     PauseHotkey,
-    #[cfg(windows)]
     ResumeHotkey,
     RestartDaemon {
         hotkey: String,
@@ -300,7 +298,6 @@ fn handle_command(
         Command::SetLanguage(language) => {
             session.lang = language.resolve();
         }
-        #[cfg(windows)]
         Command::PauseHotkey => {
             if session.online {
                 apply_result(
@@ -312,7 +309,6 @@ fn handle_command(
                 );
             }
         }
-        #[cfg(windows)]
         Command::ResumeHotkey => {
             if session.online {
                 apply_result(

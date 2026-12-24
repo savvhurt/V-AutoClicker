@@ -1,8 +1,9 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 
-use crate::state::{Button, KeyCombo, Point};
+use crate::hotkey::Hotkey;
+use crate::state::{Button, KeyCombo, Point, SharedState};
 
 /// Bounding box of the whole virtual desktop in physical pixels. The origin can
 /// be negative when a secondary monitor sits left of or above the primary one.
@@ -75,6 +76,155 @@ fn platform_target_supported() -> bool {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn platform_target_supported() -> bool {
     false
+}
+
+/// Whether this display session can register global hotkeys natively.
+/// Windows always can; Linux needs an X11 display, while Wayland leaves global
+/// shortcuts to the compositor.
+pub fn hotkey_supported() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(platform_hotkey_supported)
+}
+
+#[cfg(windows)]
+fn platform_hotkey_supported() -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn platform_hotkey_supported() -> bool {
+    linux::hotkey_supported()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn platform_hotkey_supported() -> bool {
+    false
+}
+
+pub(crate) fn spawn_hotkey(
+    shared: Arc<SharedState>,
+    toggle: Hotkey,
+    hold: Option<Hotkey>,
+) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::spawn_hotkey(shared, toggle, hold)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if linux::hotkey_supported() {
+            linux::spawn_hotkey(shared, toggle, hold)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = (shared, toggle, hold);
+        Ok(())
+    }
+}
+
+pub fn request_hotkey(shared: &SharedState, combo: &str) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::request_hotkey(shared, combo)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if linux::hotkey_supported() && linux::hotkey_thread_running() {
+            linux::request_hotkey(shared, combo)
+        } else {
+            let hotkey = Hotkey::parse(combo)?;
+            shared.set_hotkey_requested(hotkey.to_string());
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let hotkey = Hotkey::parse(combo)?;
+        shared.set_hotkey_requested(hotkey.to_string());
+        Ok(())
+    }
+}
+
+pub fn request_hold_hotkey(shared: &SharedState, combo: Option<&str>) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::request_hold_hotkey(shared, combo)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if linux::hotkey_supported() && linux::hotkey_thread_running() {
+            linux::request_hold_hotkey(shared, combo)
+        } else {
+            let canonical = match combo {
+                Some(combo) => Hotkey::parse(combo)?.to_string(),
+                None => String::new(),
+            };
+            shared.set_hold_hotkey_requested(canonical);
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let canonical = match combo {
+            Some(combo) => Hotkey::parse(combo)?.to_string(),
+            None => String::new(),
+        };
+        shared.set_hold_hotkey_requested(canonical);
+        Ok(())
+    }
+}
+
+pub fn pause_hotkey(shared: &SharedState) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::pause_registration(shared)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if linux::hotkey_supported() && linux::hotkey_thread_running() {
+            linux::pause_registration(shared)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = shared;
+        Ok(())
+    }
+}
+
+pub fn resume_hotkey(shared: &SharedState) -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::resume_registration(shared)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if linux::hotkey_supported() && linux::hotkey_thread_running() {
+            linux::resume_registration(shared)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = shared;
+        Ok(())
+    }
 }
 
 /// Centre of the desktop in physical pixels.

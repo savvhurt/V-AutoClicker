@@ -123,6 +123,52 @@ impl Hotkey {
                 .all(|(enabled, _, vks)| !enabled || vks.into_iter().any(down))
     }
 
+    /// Modifier flags in the order `(ctrl, alt, shift, win)`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn x11_modifiers(&self) -> (bool, bool, bool, bool) {
+        (self.ctrl, self.alt, self.shift, self.win)
+    }
+
+    /// X11 keysym for the canonical key. Key symbols follow the US layout
+    /// values so the keycode is resolved from the active keyboard mapping
+    /// instead of assuming a fixed numeric keycode.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn x11_keysym(&self) -> Option<u32> {
+        let keysym = match self.vk {
+            0x41..=0x5A => self.vk + 0x20,
+            0x30..=0x39 => self.vk,
+            0x70..=0x87 => 0xFFBE + (self.vk - 0x70),
+            0x20 => 0x0020, // space
+            0x09 => 0xFF09, // tab
+            0x0D => 0xFF0D, // return
+            0x1B => 0xFF1B, // escape
+            0x08 => 0xFF08, // backspace
+            0x2E => 0xFFFF, // delete
+            0x2D => 0xFF63, // insert
+            0x24 => 0xFF50, // home
+            0x23 => 0xFF57, // end
+            0x21 => 0xFF55, // page up
+            0x22 => 0xFF56, // page down
+            0x25 => 0xFF51, // left
+            0x26 => 0xFF52, // up
+            0x27 => 0xFF53, // right
+            0x28 => 0xFF54, // down
+            0xBD => 0x002D, // minus
+            0xBB => 0x003D, // equals
+            0xDB => 0x005B, // bracketleft
+            0xDD => 0x005D, // bracketright
+            0xDC => 0x005C, // backslash
+            0xBA => 0x003B, // semicolon
+            0xDE => 0x0027, // apostrophe
+            0xBC => 0x002C, // comma
+            0xBE => 0x002E, // period
+            0xBF => 0x002F, // slash
+            0xC0 => 0x0060, // grave
+            _ => return None,
+        };
+        Some(keysym)
+    }
+
     /// Human-readable form used by the GUI, e.g. `CTRL + ALT + C`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub(crate) fn label(&self) -> String {
@@ -341,5 +387,34 @@ mod tests {
         assert!(Hotkey::parse("ctrl").is_err());
         assert!(Hotkey::parse("ctrl+alt+shift").is_err());
         assert!(Hotkey::parse("ctrl+alt+unknown").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn maps_hotkeys_to_x11_keysyms() {
+        for (combo, keysym) in [
+            ("ctrl+alt+c", 0x0063),
+            ("f8", 0xFFC5),
+            ("f24", 0xFFD5),
+            ("7", 0x0037),
+            ("space", 0x0020),
+            ("escape", 0xFF1B),
+            ("delete", 0xFFFF),
+            ("left", 0xFF51),
+            ("minus", 0x002D),
+            ("[", 0x005B),
+            ("'", 0x0027),
+            ("`", 0x0060),
+        ] {
+            let hotkey = Hotkey::parse(combo).unwrap();
+            assert_eq!(
+                hotkey.x11_keysym(),
+                Some(keysym),
+                "wrong keysym for {combo}"
+            );
+        }
+
+        let hotkey = Hotkey::parse("ctrl+alt+shift+win+f8").unwrap();
+        assert_eq!(hotkey.x11_modifiers(), (true, true, true, true));
     }
 }

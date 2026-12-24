@@ -78,10 +78,10 @@ Native input, six click modes, fifteen themes, one small binary.
   import, and one-click switching in the System tab. Configuration backup and
   restore copy `gui.toml` and `backgrounds/` to a plain folder, and
   `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
-- **Global hotkeys** on Windows, compositor bindings on Linux.
-- **Hold-to-click** on Windows with a second hotkey.
+- **Global hotkeys** on Windows and Linux/X11, compositor bindings on Wayland.
+- **Hold-to-click** on Windows and Linux/X11 with a second hotkey.
 - **Autostart** on both platforms, plus optional **minimize to tray** on Windows
-  with Start/Stop and profile switching from the tray menu.
+  with Start/Stop, Pause/Resume and profile switching from the tray menu.
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
@@ -124,6 +124,11 @@ Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 Enable **Start at login** in the **System** tab. The app writes
 `~/.config/autostart/v-autoclicker.desktop`, installs a launcher entry and a
 256×256 icon.
+
+On X11 the global toggle and hold-to-click hotkeys are recorded on the
+**Hotkeys** tab and applied live. Keys are resolved against the current keyboard
+layout, and a combination already claimed by another application is reported on
+the tab. `--hotkey` and `--hold-hotkey` also apply to X11.
 
 On Wayland global keys belong to the compositor. **niri** example:
 
@@ -195,8 +200,10 @@ See [INSTALLATION.md](INSTALLATION.md#windows) for SmartScreen, the optional
 - **Minimize to tray** hides the window when it is closed instead of quitting;
   the minimize button still uses the taskbar.
 - The tray menu works without opening the window: **Start**/**Stop** controls
-  the current session, **Profiles** switches presets and custom profiles, and
-  **Show** restores the window. **Exit** always stops the daemon.
+  the current session, **Pause**/**Resume** pauses or continues it, **Profiles**
+  switches presets and custom profiles, and **Show** restores the window.
+  **Exit** always stops the daemon. The tray tooltip shows whether clicking is
+  running, paused or stopped.
 - **Start at login** writes the per-user value `V-AutoClicker` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
@@ -261,8 +268,8 @@ v-autoclicker run --profile default --duration-secs 10
 | `--x X`, `--y Y` | - | Fixed point; both are required together |
 | `--hold-button` | - | Hold the selected button down until toggled off |
 | `--duration-secs SECS` | - | `on` and `run`: stop after N seconds |
-| `--hotkey COMBO` | `ctrl+alt+c` | Windows only, applied live |
-| `--hold-hotkey COMBO` | - | Windows hold-to-click key |
+| `--hotkey COMBO` | `ctrl+alt+c` | Windows and Linux/X11 global toggle hotkey, applied live |
+| `--hold-hotkey COMBO` | - | Windows and Linux/X11 hold-to-click key |
 | `--detach` | - | `daemon` only: continue in the background |
 | `--json` | - | `status` and `profiles` only: machine-readable output |
 

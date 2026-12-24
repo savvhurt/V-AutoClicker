@@ -80,7 +80,6 @@ enum Tab {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 enum RecordTarget {
     Toggle,
     Hold,
@@ -1534,19 +1533,16 @@ impl GuiApp {
             self.last_hotkey_sync = Some(Instant::now());
         }
 
-        #[cfg(windows)]
+        if status.hold_hotkey == self.hold_hotkey {
+            self.last_hold_hotkey_sync = None;
+        } else if self
+            .last_hold_hotkey_sync
+            .is_none_or(|sent_at| sent_at.elapsed() >= SYNC_GRACE)
         {
-            if status.hold_hotkey == self.hold_hotkey {
-                self.last_hold_hotkey_sync = None;
-            } else if self
-                .last_hold_hotkey_sync
-                .is_none_or(|sent_at| sent_at.elapsed() >= SYNC_GRACE)
-            {
-                let _ = self
-                    .commands
-                    .send(Command::SetHoldHotkey(self.hold_hotkey.clone()));
-                self.last_hold_hotkey_sync = Some(Instant::now());
-            }
+            let _ = self
+                .commands
+                .send(Command::SetHoldHotkey(self.hold_hotkey.clone()));
+            self.last_hold_hotkey_sync = Some(Instant::now());
         }
 
         if first_status {
@@ -2081,7 +2077,9 @@ impl GuiApp {
             running: self.enabled
                 || self.starting
                 || self.start_guard.is_some()
-                || self.pending_toggle.is_some_and(|(start, _)| start),
+                || self.pending_toggle.is_some_and(|(start, _)| start)
+                || self.paused,
+            paused: self.paused,
             profiles,
             active: self.active_profile.encode(),
         }
@@ -2100,12 +2098,23 @@ impl GuiApp {
                 super::tray::Action::Toggle => {
                     let active = self.enabled
                         || self.starting
+                        || self.paused
                         || self.start_guard.is_some()
                         || self.pending_toggle.is_some_and(|(start, _)| start);
                     if active {
                         self.request_toggle(false);
                     } else {
                         self.request_start();
+                    }
+                }
+                super::tray::Action::Pause => {
+                    if self.online && !self.paused && (self.enabled || self.starting) {
+                        self.request_pause_resume();
+                    }
+                }
+                super::tray::Action::Resume => {
+                    if self.online && self.paused {
+                        self.request_pause_resume();
                     }
                 }
                 super::tray::Action::Profile(key) => {
@@ -2135,7 +2144,6 @@ impl GuiApp {
         }
     }
 
-    #[cfg(windows)]
     fn start_recording(&mut self, target: RecordTarget) {
         self.recording = Some(target);
         self.notice = None;
@@ -2147,7 +2155,6 @@ impl GuiApp {
             return;
         }
         if resume {
-            #[cfg(windows)]
             let _ = self.commands.send(Command::ResumeHotkey);
         }
     }
@@ -2273,7 +2280,6 @@ impl GuiApp {
         self.save_config();
     }
 
-    #[cfg(windows)]
     fn clear_hold_hotkey(&mut self) {
         self.hold_hotkey.clear();
         self.daemon_hotkey_error = None;
@@ -7330,10 +7336,27 @@ impl GuiApp {
         Some(Key::TargetNoDisplay)
     }
 
-    #[cfg(windows)]
+    fn hotkey_hint(&self) -> &'static str {
+        #[cfg(target_os = "linux")]
+        if crate::backend::hotkey_supported() {
+            return self.t(Key::HotkeyHintX11);
+        }
+        self.t(Key::HotkeyHint)
+    }
+
     fn draw_hotkeys_tab(&mut self, ui: &mut Ui) {
+        #[cfg(not(windows))]
+        if !crate::backend::hotkey_supported() {
+            self.draw_wayland_hotkeys_tab(ui);
+            return;
+        }
+        self.draw_editable_hotkeys_tab(ui);
+    }
+
+    fn draw_editable_hotkeys_tab(&mut self, ui: &mut Ui) {
         self.set_row_label_width(ui, &[Key::RowToggleHotkey, Key::RowHoldHotkey]);
         let mut start = None;
+        let hotkey_hint_text = self.hotkey_hint();
 
         ui.horizontal(|ui| {
             row_surface(ui, ROW_HEIGHT);
@@ -7357,7 +7380,7 @@ impl GuiApp {
                     start = Some(RecordTarget::Toggle);
                 }
                 if self.daemon_hotkey_active.is_empty() {
-                    response.on_hover_text(self.t(Key::HotkeyHint));
+                    response.on_hover_text(hotkey_hint_text);
                 } else {
                     response.on_hover_text(
                         self.fill(Key::Registered, &[hotkey_label(&self.daemon_hotkey_active)]),
@@ -7401,7 +7424,7 @@ impl GuiApp {
                         &[hotkey_label(&self.daemon_hold_hotkey_active)],
                     ));
                 } else {
-                    let _ = response.on_hover_text(self.t(Key::HotkeyHint));
+                    let _ = response.on_hover_text(hotkey_hint_text);
                 }
             });
         });
@@ -7443,7 +7466,7 @@ impl GuiApp {
     }
 
     #[cfg(not(windows))]
-    fn draw_hotkeys_tab(&mut self, ui: &mut Ui) {
+    fn draw_wayland_hotkeys_tab(&mut self, ui: &mut Ui) {
         self.set_row_label_width(ui, &[Key::RowGlobal]);
         let bind = self.toggle_bind();
 
@@ -8808,7 +8831,6 @@ fn compact_choice_row(
     changed
 }
 
-#[cfg(windows)]
 fn hotkey_field(
     ui: &mut Ui,
     combo: &str,

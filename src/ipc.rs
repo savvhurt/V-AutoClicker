@@ -260,19 +260,9 @@ fn handle_hotkey(parts: std::str::SplitWhitespace<'_>, shared: &SharedState) -> 
     };
     let canonical = hotkey.to_string();
 
-    #[cfg(windows)]
-    {
-        match crate::backend::win::request_hotkey(shared, &canonical) {
-            Ok(()) => "OK\n".to_string(),
-            Err(error) => format!("ERR {error:#}\n"),
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = hotkey;
-        shared.set_hotkey_requested(canonical);
-        "OK\n".to_string()
+    match crate::backend::request_hotkey(shared, &canonical) {
+        Ok(()) => "OK\n".to_string(),
+        Err(error) => format!("ERR {error:#}\n"),
     }
 }
 
@@ -288,19 +278,10 @@ fn handle_hold_hotkey(parts: std::str::SplitWhitespace<'_>, shared: &SharedState
         }
     };
 
-    #[cfg(windows)]
-    {
-        let value = (!canonical.is_empty()).then_some(canonical.as_str());
-        match crate::backend::win::request_hold_hotkey(shared, value) {
-            Ok(()) => "OK\n".to_string(),
-            Err(error) => format!("ERR {error:#}\n"),
-        }
-    }
-
-    #[cfg(not(windows))]
-    {
-        shared.set_hold_hotkey_requested(canonical);
-        "OK\n".to_string()
+    let value = (!canonical.is_empty()).then_some(canonical.as_str());
+    match crate::backend::request_hold_hotkey(shared, value) {
+        Ok(()) => "OK\n".to_string(),
+        Err(error) => format!("ERR {error:#}\n"),
     }
 }
 
@@ -327,30 +308,18 @@ fn handle_stop_after(mut parts: std::str::SplitWhitespace<'_>, shared: &SharedSt
     "OK\n".to_string()
 }
 
-#[cfg(windows)]
 fn handle_hotkey_pause(shared: &SharedState) -> String {
-    match crate::backend::win::pause_registration(shared) {
+    match crate::backend::pause_hotkey(shared) {
         Ok(()) => "OK\n".to_string(),
         Err(error) => format!("ERR {error:#}\n"),
     }
 }
 
-#[cfg(not(windows))]
-fn handle_hotkey_pause(_shared: &SharedState) -> String {
-    "OK\n".to_string()
-}
-
-#[cfg(windows)]
 fn handle_hotkey_resume(shared: &SharedState) -> String {
-    match crate::backend::win::resume_registration(shared) {
+    match crate::backend::resume_hotkey(shared) {
         Ok(()) => "OK\n".to_string(),
         Err(error) => format!("ERR {error:#}\n"),
     }
-}
-
-#[cfg(not(windows))]
-fn handle_hotkey_resume(_shared: &SharedState) -> String {
-    "OK\n".to_string()
 }
 
 fn parse_settings(

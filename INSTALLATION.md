@@ -22,8 +22,8 @@ Usage, hotkeys, themes and the assistant are described in
   libraries installed separately.
 - Linux input injection uses `/dev/uinput`, which works on both Wayland and
   X11. Access to it is configured once (see below).
-- Global hotkeys work through the app on Windows. On Linux they are compositor
-  bindings (`v-autoclicker toggle`); see
+- Global hotkeys work through the app on Windows and Linux/X11. On Wayland
+  they are compositor bindings (`v-autoclicker toggle`); see
   [Autostart and hotkey](README.md#autostart-and-hotkey).
 
 ## Windows

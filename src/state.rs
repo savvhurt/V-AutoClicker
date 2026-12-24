@@ -1555,7 +1555,7 @@ impl SharedState {
         inner.hold_hotkey_reload = true;
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn take_hotkey_request(&self) -> Option<String> {
         let mut inner = self.inner.lock().unwrap();
         if inner.hotkey_reload {
@@ -1566,7 +1566,7 @@ impl SharedState {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(crate) fn take_hold_hotkey_request(&self) -> Option<String> {
         let mut inner = self.inner.lock().unwrap();
         if inner.hold_hotkey_reload {

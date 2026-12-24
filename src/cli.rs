@@ -156,11 +156,11 @@ pub struct OnArgs {
 
 #[derive(Args, Debug)]
 pub struct DaemonArgs {
-    /// Windows global toggle hotkey, e.g. ctrl+alt+c, f8 or shift+space
+    /// Global toggle hotkey on Windows and Linux/X11, e.g. ctrl+alt+c, f8 or shift+space
     #[arg(long, default_value = "ctrl+alt+c", value_name = "COMBO")]
     pub hotkey: String,
 
-    /// Windows global hold-to-click hotkey (empty disables it)
+    /// Global hold-to-click hotkey on Windows and Linux/X11 (empty disables it)
     #[arg(long, value_name = "COMBO")]
     pub hold_hotkey: Option<String>,
 
