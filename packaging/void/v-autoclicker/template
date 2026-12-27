@@ -1,6 +1,6 @@
 # Template file for 'v-autoclicker'
 pkgname=v-autoclicker
-version=0.15.1
+version=0.16.0
 revision=1
 build_style=cargo
 configure_args="--features gui"
@@ -10,7 +10,7 @@ maintainer="savvhurt <savvhurt@users.noreply.github.com>"
 license="MIT"
 homepage="https://github.com/savvhurt/V-AutoClicker"
 distfiles="https://github.com/savvhurt/V-AutoClicker/archive/refs/tags/v${version}.tar.gz"
-checksum=30f3a4a94688f74fbf1ee08155ee3dbeeb87f0724dc2561e51ad73f5d68b82e3
+checksum=4af21afc0943dca7382dc612f859ae957d47af4aac208c6674afd4a2a85756de
 wrksrc="V-AutoClicker-${version}"
 
 export V_AUTOCLICKER_DISTRO=1
