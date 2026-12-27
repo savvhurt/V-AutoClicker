@@ -300,6 +300,15 @@ define_strings! {
         "Tarjetas translúcidas sobre el fondo.",
         "Cartões translúcidos sobre o fundo."
     ],
+    ThemeTransparencyLabel: ["Transparency", "Прозрачность", "Transparenz", "Transparence", "Transparencia", "Transparência"],
+    ThemeTransparencyHint: [
+        "Makes glass panels and controls more see-through; 0 keeps the global glass density.",
+        "Делает стеклянные панели и элементы прозрачнее; 0 сохраняет общую плотность стекла.",
+        "Macht Glasflächen und Bedienelemente durchscheinender; 0 behält die globale Glasdeckkraft bei.",
+        "Rend les panneaux et contrôles en verre plus transparents ; 0 conserve la densité globale du verre.",
+        "Hace que los paneles y controles de cristal sean más transparentes; 0 conserva la densidad global del cristal.",
+        "Deixa os painéis e controles de vidro mais transparentes; 0 mantém a densidade global do vidro."
+    ],
     ThemeBgNone: ["Plain", "Обычный", "Einfach", "Simple", "Normal", "Simples"],
     ThemeBgColor: ["Color", "Цвет", "Farbe", "Couleur", "Color", "Cor"],
     ThemeBgImage: ["Image", "Картинка", "Bild", "Image", "Imagen", "Imagem"],

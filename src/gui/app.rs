@@ -15,7 +15,8 @@ use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
 use super::config::{
     self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_CUSTOM_THEMES,
-    MAX_THEME_NAME_CHARS, Theme, ThemeBackground, ThemeChoice, format_hex_color,
+    MAX_THEME_NAME_CHARS, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, ThemeChoice,
+    format_hex_color,
 };
 use super::profiles::{self, ActiveProfile, Preset, Profile};
 use super::worker::{Command, Event, Worker};
@@ -434,6 +435,7 @@ struct ThemeEditor {
     base: Theme,
     accent: Color32,
     glass: bool,
+    transparency: u8,
     background: ThemeBgKind,
     color: Color32,
     image: Option<PathBuf>,
@@ -467,6 +469,7 @@ impl ThemeEditor {
                     base: theme.base,
                     accent: Color32::from_rgb(theme.accent[0], theme.accent[1], theme.accent[2]),
                     glass: theme.glass,
+                    transparency: theme.transparency,
                     background,
                     color,
                     image,
@@ -481,6 +484,7 @@ impl ThemeEditor {
                 base,
                 accent: theme::preview(base).accent,
                 glass: false,
+                transparency: theme::default_transparency(base),
                 background: ThemeBgKind::None,
                 color: Color32::from_rgb(32, 32, 32),
                 image: None,
@@ -508,6 +512,7 @@ impl ThemeEditor {
             base: self.base,
             accent: [self.accent.r(), self.accent.g(), self.accent.b()],
             glass: self.glass,
+            transparency: self.transparency,
             background,
             fit: self.fit,
             dim: self.dim,
@@ -529,6 +534,14 @@ impl ThemeEditor {
 
     fn can_reset_glass(&self) -> bool {
         self.glass
+    }
+
+    fn default_transparency(&self) -> u8 {
+        theme::default_transparency(self.base)
+    }
+
+    fn can_reset_transparency(&self) -> bool {
+        self.transparency != self.default_transparency()
     }
 
     fn can_reset_background(&self) -> bool {
@@ -553,6 +566,10 @@ impl ThemeEditor {
 
     fn reset_glass(&mut self) {
         self.glass = false;
+    }
+
+    fn reset_transparency(&mut self) {
+        self.transparency = self.default_transparency();
     }
 
     fn reset_background(&mut self) {
@@ -6513,6 +6530,46 @@ impl GuiApp {
                         )
                         .wrap(),
                     );
+                    if editor.glass || editor.base == Theme::LiquidGlass {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let button_span = widgets::ICON_BUTTON_SIZE + 6.0;
+                            let width = (ui.available_width() - button_span).max(80.0);
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(width, ROW_HEIGHT),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.set_width(width);
+                                    ui.label(
+                                        RichText::new(self.t(Key::ThemeTransparencyLabel))
+                                            .font(theme::sans(11.0))
+                                            .color(theme::muted()),
+                                    );
+                                    let mut transparency = editor.transparency as f64;
+                                    ui.add_space(8.0);
+                                    if percent_slider(
+                                        ui,
+                                        &mut transparency,
+                                        0.0..=MAX_THEME_TRANSPARENCY as f64,
+                                        1.0,
+                                    ) {
+                                        editor.transparency = transparency.round() as u8;
+                                    }
+                                },
+                            );
+                            if reset_field_button(ui, editor.can_reset_transparency(), reset_hint) {
+                                editor.reset_transparency();
+                            }
+                        });
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(self.t(Key::ThemeTransparencyHint))
+                                    .font(theme::sans(9.5))
+                                    .color(theme::dim()),
+                            )
+                            .wrap(),
+                        );
+                    }
                     ui.add_space(10.0);
 
                     ui.horizontal(|ui| {
@@ -9219,6 +9276,8 @@ mod tests {
         assert_eq!(editor.accent, theme::preview(Theme::Ocean).accent);
         assert!(!editor.can_reset_accent());
         assert!(!editor.can_reset_glass());
+        assert_eq!(editor.transparency, 0);
+        assert!(!editor.can_reset_transparency());
         assert!(!editor.can_reset_background());
         assert!(!editor.can_reset_color());
         assert!(!editor.can_reset_fit());
@@ -9226,12 +9285,14 @@ mod tests {
 
         editor.accent = Color32::from_rgb(1, 2, 3);
         editor.glass = true;
+        editor.transparency = 25;
         editor.background = ThemeBgKind::Color;
         editor.color = Color32::from_rgb(9, 8, 7);
         editor.fit = BackgroundFit::Contain;
         editor.dim = 35;
         assert!(editor.can_reset_accent());
         assert!(editor.can_reset_glass());
+        assert!(editor.can_reset_transparency());
         assert!(editor.can_reset_background());
         assert!(editor.can_reset_color());
         assert!(editor.can_reset_fit());
@@ -9241,10 +9302,12 @@ mod tests {
         editor.reset_fit();
         editor.reset_color();
         editor.reset_background();
+        editor.reset_transparency();
         editor.reset_glass();
         editor.reset_accent();
         assert_eq!(editor.accent, theme::preview(Theme::Ocean).accent);
         assert!(!editor.glass);
+        assert_eq!(editor.transparency, 0);
         assert_eq!(editor.background, ThemeBgKind::None);
         assert_eq!(editor.color, ThemeEditor::default_color());
         assert_eq!(editor.fit, BackgroundFit::Cover);
@@ -9262,6 +9325,20 @@ mod tests {
     }
 
     #[test]
+    fn theme_editor_starts_liquid_glass_with_slight_transparency() {
+        let mut editor = ThemeEditor::new(Some(1), None, Theme::LiquidGlass);
+        assert_eq!(editor.transparency, 15);
+        assert!(!editor.can_reset_transparency());
+        editor.transparency = 40;
+        assert!(editor.can_reset_transparency());
+        editor.reset_transparency();
+        assert_eq!(editor.transparency, 15);
+
+        let custom = editor.into_theme();
+        assert_eq!(custom.transparency, 15);
+    }
+
+    #[test]
     fn shared_background_survives_while_another_theme_uses_it() {
         let directory =
             std::env::temp_dir().join(format!("v-autoclicker-shared-bg-{}", std::process::id()));
@@ -9276,6 +9353,7 @@ mod tests {
             base: Theme::Paper,
             accent: [1, 2, 3],
             glass: false,
+            transparency: 0,
             background: ThemeBackground::Image(path.to_path_buf()),
             fit: BackgroundFit::Cover,
             dim: 0,

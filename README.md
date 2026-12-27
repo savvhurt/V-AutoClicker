@@ -462,28 +462,33 @@ Available themes:
 
 The **Choose…** button opens a theme gallery with the built-in cards and a
 **My themes** section. A custom theme can be based on any built-in palette and
-gets its own name, accent colour, optional glass effect and background: a solid
-colour or a PNG/JPEG/WebP image with cover/contain/centre fit and dimming.
+gets its own name, accent colour, optional glass effect with adjustable
+transparency, and background: a solid colour or a PNG/JPEG/WebP image with
+cover/contain/centre fit and dimming.
 Images are copied into `backgrounds/` next to `gui.toml`, so moving the
 original file does not break the theme. Custom themes are local to the machine
 and are not included in profile export/import. **Duplicate** creates a copy
 that shares the same background file; the file is deleted only when no theme
 references it any more.
 
-The theme editor has reset buttons next to the accent, glass, background,
-colour, fit and dim fields. **Reset** restores just that field to the base
-palette's value or the editor default (accent from the selected base, glass
-off, plain background, default colour, fill fit, no dimming) without touching
-the other fields.
+The theme editor has reset buttons next to the accent, glass, transparency,
+background, colour, fit and dim fields. **Reset** restores just that field to
+the base palette's value or the editor default (accent from the selected base,
+glass off, transparency from the base, plain background, default colour, fill
+fit, no dimming) without touching the other fields. The **Transparency** slider
+(0–50%) makes that theme's glass panes and controls more see-through; 0 keeps
+the global **Glass opacity** from **System > Interface**, which still sets the
+base density for all glass themes. New themes based on Liquid Glass start at
+15%.
 
 **Export…** in the theme editor writes a portable TOML file and, for an image
 background, copies the image next to it with the same file stem. **Import…** in
 the gallery reads such a `.toml` file (up to 1 MiB) and copies its relative
 sidecar image (PNG, JPEG or WebP, up to 64 MiB) into `backgrounds/`, so the
-original folder is no longer needed. Base palette, accent colour, background
-type, fit and dim are validated; an imported theme with a duplicate name gets
-a ` (2)` suffix, and at most 64 custom themes can exist. An exported file is
-replaced only after a warning.
+original folder is no longer needed. Base palette, accent colour, transparency,
+background type, fit and dim are validated; an imported theme with a duplicate
+name gets a ` (2)` suffix, and at most 64 custom themes can exist. An exported
+file is replaced only after a warning.
 
 ```toml
 format = 1
@@ -491,6 +496,7 @@ name = "Night"
 base = "ocean"
 accent = "#3a7bd5"
 glass = true
+transparency = 15          # 0-50 %, extra glass transparency
 background = "image"       # none, color or image
 background_image = "Night.png"
 fit = "cover"              # cover, contain or center
@@ -499,16 +505,16 @@ dim = 20
 
 **High contrast** in **System > Interface** is saved in `gui.toml` and applies
 a solid high-contrast palette over the selected theme. It keeps the theme
-choice and custom theme settings intact while disabling glass, the glass
-backdrop/pattern, custom tint and background images/colours. Light themes use
-a light high-contrast palette, dark themes a dark one; turn it off to return to
-the original look. The built-in **Contrast** theme remains a separate entry in
+choice and custom theme settings intact while disabling glass, transparency,
+the glass backdrop/pattern, custom tint and background images/colours. Light
+themes use a light high-contrast palette, dark themes a dark one; turn it off
+to return to the original look. The built-in **Contrast** theme remains a separate entry in
 the 15-theme list.
 
 **Liquid Glass** is inspired by macOS and iOS: a bright multi-color backdrop
-with translucent cards, thin white specular edges, dark hairlines and rounded
-"pill" controls. The glass is simulated inside the app, so it does not depend on
-OS blur and looks the same on every compositor.
+with slightly more transparent translucent cards, thin white specular edges,
+dark hairlines and rounded "pill" controls. The glass is simulated inside the
+app, so it does not depend on OS blur and looks the same on every compositor.
 
 Hover a control or its row to see its description; warnings, errors and
 session status stay visible under the controls instead of hiding in a tooltip.

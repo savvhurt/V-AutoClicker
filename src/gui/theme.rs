@@ -10,7 +10,9 @@ use egui::{
     Stroke, TextStyle, Vec2,
 };
 
-use super::config::{BackgroundFit, CustomTheme, Theme, ThemeBackground, Wallpaper};
+use super::config::{
+    BackgroundFit, CustomTheme, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, Wallpaper,
+};
 
 // Each palette keeps the same signal accent for active clicks while the
 // surrounding surface changes: paper, graphite, sand, ocean, forest, contrast,
@@ -298,6 +300,7 @@ static CURRENT: AtomicUsize = AtomicUsize::new(0);
 static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
 static GLASS_OPACITY: AtomicU8 = AtomicU8::new(55);
+static GLASS_TRANSPARENCY: AtomicU8 = AtomicU8::new(0);
 static CUSTOM: Mutex<Option<RuntimeTheme>> = Mutex::new(None);
 static DECORATED: AtomicBool = AtomicBool::new(false);
 /// Incremented whenever the effective backdrop (custom image/tint or built-in
@@ -413,28 +416,55 @@ impl EffectivePalette {
 /// Refreshes the lock-free palette and backdrop flags from the currently
 /// installed built-in or custom theme. Called only when theme state changes.
 fn publish_theme_state() {
-    let (base, decorated) = match CUSTOM.lock() {
+    let (base, decorated, transparency) = match CUSTOM.lock() {
         Ok(custom) => match custom.as_ref() {
             Some(runtime) => {
                 let decorated = runtime.image.is_some()
                     || runtime.tint.is_some()
                     || runtime.wallpaper != Wallpaper::None;
-                (runtime.palette, decorated)
+                (runtime.palette, decorated, runtime.transparency)
             }
             None => {
                 let theme = current_theme();
-                (palette_for(theme), theme.wallpaper() != Wallpaper::None)
+                (
+                    palette_for(theme),
+                    theme.wallpaper() != Wallpaper::None,
+                    default_transparency(theme),
+                )
             }
         },
         Err(_) => {
             let theme = current_theme();
-            (palette_for(theme), theme.wallpaper() != Wallpaper::None)
+            (
+                palette_for(theme),
+                theme.wallpaper() != Wallpaper::None,
+                default_transparency(theme),
+            )
         }
     };
     let contrast = high_contrast_active();
     EFFECTIVE.store(high_contrast_palette(base, contrast));
     DECORATED.store(decorated && !contrast, Ordering::Relaxed);
+    GLASS_TRANSPARENCY.store(
+        if contrast {
+            0
+        } else {
+            transparency.min(MAX_THEME_TRANSPARENCY)
+        },
+        Ordering::Relaxed,
+    );
     BACKDROP_GEN.fetch_add(1, Ordering::Release);
+}
+
+/// Default extra glass transparency for a built-in palette. Custom themes
+/// carry their own value; only Liquid Glass starts with a slight effect.
+pub fn default_transparency(theme: Theme) -> u8 {
+    if theme == Theme::LiquidGlass { 15 } else { 0 }
+}
+
+/// Effective transparency of the active theme, in percent.
+pub fn transparency() -> u8 {
+    GLASS_TRANSPARENCY.load(Ordering::Relaxed)
 }
 
 const HIGH_CONTRAST_LIGHT: Palette = Palette {
@@ -497,6 +527,7 @@ struct RuntimeTheme {
     wallpaper: Wallpaper,
     tint: Option<Color32>,
     image: Option<BackgroundImage>,
+    transparency: u8,
 }
 
 #[derive(Clone)]
@@ -526,6 +557,7 @@ impl RuntimeTheme {
             wallpaper,
             tint,
             image: None,
+            transparency: custom.transparency.min(MAX_THEME_TRANSPARENCY),
         }
     }
 }
@@ -631,6 +663,7 @@ fn apply_theme(ctx: &egui::Context, theme: Theme) {
 type VisualKey = (
     Palette,
     bool,
+    u8,
     Option<(egui::TextureId, BackgroundFit, u8)>,
     Option<Color32>,
     Wallpaper,
@@ -641,7 +674,7 @@ fn visual_key() -> VisualKey {
     if high_contrast_active() {
         // High contrast suppresses every backdrop, so built-in wallpapers and
         // custom images must not count as visual changes while it is active.
-        return (palette, false, None, None, Wallpaper::None);
+        return (palette, false, 0, None, None, Wallpaper::None);
     }
     let custom = CUSTOM.lock().ok();
     let (image, tint, wallpaper) = custom
@@ -658,7 +691,7 @@ fn visual_key() -> VisualKey {
             )
         })
         .unwrap_or((None, None, current_theme().wallpaper()));
-    (palette, decorated(), image, tint, wallpaper)
+    (palette, decorated(), transparency(), image, tint, wallpaper)
 }
 
 pub fn install(ctx: &egui::Context, theme: Theme) {
@@ -767,7 +800,9 @@ pub fn set_glass_opacity(ctx: &egui::Context, value: u8) {
 
 fn glass_alpha(base: f32, scale: f32) -> u8 {
     let opacity = GLASS_OPACITY.load(Ordering::Relaxed) as f32;
-    (base + scale * opacity).round().clamp(0.0, 255.0) as u8
+    let transparency = GLASS_TRANSPARENCY.load(Ordering::Relaxed) as f32;
+    let alpha = (base + scale * opacity) * (100.0 - transparency) / 100.0;
+    alpha.round().clamp(0.0, 255.0) as u8
 }
 
 const GLASS_DARK: Color32 = Color32::from_rgb(34, 36, 42);
@@ -1784,6 +1819,7 @@ mod tests {
             HIGH_CONTRAST.store(false, Ordering::Relaxed);
             REDUCE_MOTION.store(false, Ordering::Relaxed);
             GLASS_OPACITY.store(55, Ordering::Relaxed);
+            GLASS_TRANSPARENCY.store(0, Ordering::Relaxed);
             if let Ok(mut custom) = CUSTOM.lock() {
                 *custom = None;
             }
@@ -1808,6 +1844,7 @@ mod tests {
             base: Theme::Paper,
             accent: [1, 2, 3],
             glass: false,
+            transparency: 0,
             background,
             fit: BackgroundFit::Cover,
             dim: 10,
@@ -1909,6 +1946,29 @@ mod tests {
     }
 
     #[test]
+    fn glass_transparency_scales_panels_and_liquid_glass_starts_slightly_clear() {
+        let _test = lock_theme_state();
+        let ctx = egui::Context::default();
+        install(&ctx, Theme::LiquidGlass);
+        assert_eq!(transparency(), 15);
+        let expected = ((65.0_f32 + 1.4 * 55.0) * 0.85).round() as u8;
+        assert_eq!(glass_alpha(65.0, 1.4), expected);
+
+        let mut custom = custom_theme(ThemeBackground::None);
+        custom.glass = true;
+        custom.transparency = 40;
+        assert!(install_custom(&ctx, &custom).is_none());
+        assert_eq!(transparency(), 40);
+        let expected = ((65.0_f32 + 1.4 * 55.0) * 0.60).round() as u8;
+        assert_eq!(glass_alpha(65.0, 1.4), expected);
+
+        set_high_contrast(true);
+        assert_eq!(transparency(), 0);
+        set_high_contrast(false);
+        assert_eq!(transparency(), 40);
+    }
+
+    #[test]
     fn background_texture_cache_reuses_decoded_image() {
         let _test = lock_theme_state();
         let ctx = egui::Context::default();
@@ -1974,6 +2034,7 @@ mod tests {
             base: Theme::Paper,
             accent: [1, 2, 3],
             glass: true,
+            transparency: 25,
             background: ThemeBackground::Color([20, 30, 40]),
             fit: BackgroundFit::Cover,
             dim: 10,

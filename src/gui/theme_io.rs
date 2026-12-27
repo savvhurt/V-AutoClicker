@@ -13,8 +13,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::config::{
-    self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_THEME_NAME_CHARS, Theme,
-    ThemeBackground, format_hex_color, parse_hex_color,
+    self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_THEME_NAME_CHARS,
+    MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, format_hex_color, parse_hex_color,
 };
 
 pub const THEME_FORMAT: u32 = 1;
@@ -33,6 +33,8 @@ struct ThemeFile {
     accent: String,
     #[serde(default)]
     glass: bool,
+    #[serde(default)]
+    transparency: u8,
     #[serde(default)]
     background: String,
     #[serde(default)]
@@ -96,6 +98,7 @@ pub fn export_file(path: &Path, theme: &CustomTheme) -> Result<PathBuf> {
         base: theme.base.as_str().to_string(),
         accent: format_hex_color(theme.accent),
         glass: theme.glass,
+        transparency: theme.transparency,
         background,
         background_color,
         background_image,
@@ -154,6 +157,9 @@ pub fn import_file_into(path: &Path, id: u32, backgrounds: &Path) -> Result<Cust
     if file.dim > 80 {
         anyhow::bail!("the dim value must be between 0 and 80");
     }
+    if file.transparency > MAX_THEME_TRANSPARENCY {
+        anyhow::bail!("the transparency value must be between 0 and {MAX_THEME_TRANSPARENCY}");
+    }
 
     let background = match file.background.trim().to_ascii_lowercase().as_str() {
         "" | "none" => ThemeBackground::None,
@@ -202,6 +208,7 @@ pub fn import_file_into(path: &Path, id: u32, backgrounds: &Path) -> Result<Cust
         base,
         accent,
         glass: file.glass,
+        transparency: file.transparency,
         background,
         fit: BackgroundFit::parse(&file.fit),
         dim: file.dim,
@@ -403,6 +410,7 @@ mod tests {
             base: Theme::Ocean,
             accent: [0x3a, 0x7b, 0xd5],
             glass: true,
+            transparency: 20,
             background: ThemeBackground::Color([20, 30, 40]),
             fit: BackgroundFit::Contain,
             dim: 25,
@@ -423,6 +431,7 @@ mod tests {
         assert_eq!(imported.base, Theme::Ocean);
         assert_eq!(imported.accent, [0x3a, 0x7b, 0xd5]);
         assert!(imported.glass);
+        assert_eq!(imported.transparency, 20);
         assert_eq!(imported.background, ThemeBackground::Color([20, 30, 40]));
         assert_eq!(imported.fit, BackgroundFit::Contain);
         assert_eq!(imported.dim, 25);
@@ -506,11 +515,34 @@ mod tests {
 
         fs::write(
             &path,
+            "format = 1\nname = \"Bad\"\nbase = \"ocean\"\naccent = \"#112233\"\ntransparency = 51\n",
+        )
+        .unwrap();
+        assert!(import_file_into(&path, 1, &backgrounds).is_err());
+
+        fs::write(
+            &path,
             "format = 1\nname = \"Bad\"\nbase = \"ocean\"\naccent = \"#112233\"\nbackground = \"image\"\nbackground_image = \"picture.gif\"\n",
         )
         .unwrap();
         fs::write(directory.join("picture.gif"), b"gif").unwrap();
         assert!(import_file_into(&path, 1, &backgrounds).is_err());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn legacy_theme_files_without_transparency_stay_opaque() {
+        let directory = temp_dir("legacy");
+        let backgrounds = directory.join("backgrounds");
+        let path = directory.join("legacy.toml");
+        fs::write(
+            &path,
+            "format = 1\nname = \"Legacy\"\nbase = \"ocean\"\naccent = \"#112233\"\nglass = true\n",
+        )
+        .unwrap();
+        let imported = import_file_into(&path, 3, &backgrounds).unwrap();
+        assert!(imported.glass);
+        assert_eq!(imported.transparency, 0);
         let _ = fs::remove_dir_all(directory);
     }
 

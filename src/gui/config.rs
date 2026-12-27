@@ -304,6 +304,7 @@ pub enum BackgroundFit {
 
 pub const MAX_CUSTOM_THEMES: usize = 64;
 pub const MAX_THEME_NAME_CHARS: usize = 40;
+pub const MAX_THEME_TRANSPARENCY: u8 = 50;
 pub const DEFAULT_THEME_BACKGROUND_COLOR: [u8; 3] = [32, 32, 32];
 
 impl BackgroundFit {
@@ -334,6 +335,8 @@ pub struct CustomTheme {
     pub base: Theme,
     pub accent: [u8; 3],
     pub glass: bool,
+    /// Extra transparency for glass panes, in percent.
+    pub transparency: u8,
     pub background: ThemeBackground,
     pub fit: BackgroundFit,
     pub dim: u8,
@@ -657,6 +660,8 @@ struct PersistedCustomTheme {
     #[serde(default)]
     glass: bool,
     #[serde(default)]
+    transparency: u8,
+    #[serde(default)]
     background: String,
     #[serde(default)]
     background_color: Option<String>,
@@ -687,6 +692,7 @@ impl PersistedCustomTheme {
             base: theme.base.as_str().to_string(),
             accent: Some(format_hex_color(theme.accent)),
             glass: theme.glass,
+            transparency: theme.transparency,
             background,
             background_color,
             background_image,
@@ -731,6 +737,7 @@ impl PersistedCustomTheme {
             base,
             accent,
             glass: self.glass,
+            transparency: self.transparency.min(MAX_THEME_TRANSPARENCY),
             background,
             fit: BackgroundFit::parse(&self.fit),
             dim: self.dim.clamp(0, 80),
@@ -1700,6 +1707,7 @@ mod tests {
             base: Theme::Ocean,
             accent: [1, 2, 3],
             glass: false,
+            transparency: 0,
             background: ThemeBackground::None,
             fit: BackgroundFit::Cover,
             dim: 0,
@@ -1945,6 +1953,7 @@ mod tests {
                 base: Theme::Ocean,
                 accent: [10, 20, 30],
                 glass: true,
+                transparency: 15,
                 background: ThemeBackground::Color([1, 2, 3]),
                 fit: BackgroundFit::Contain,
                 dim: 42,
@@ -1955,6 +1964,7 @@ mod tests {
                 base: Theme::Paper,
                 accent: [200, 100, 50],
                 glass: false,
+                transparency: 0,
                 background: ThemeBackground::Image(PathBuf::from("/tmp/wall.png")),
                 fit: BackgroundFit::Cover,
                 dim: 20,
@@ -1970,6 +1980,7 @@ mod tests {
         assert_eq!(loaded.custom_themes[0].base, Theme::Ocean);
         assert_eq!(loaded.custom_themes[0].accent, [10, 20, 30]);
         assert!(loaded.custom_themes[0].glass);
+        assert_eq!(loaded.custom_themes[0].transparency, 15);
         assert_eq!(
             loaded.custom_themes[0].background,
             ThemeBackground::Color([1, 2, 3])
@@ -1983,6 +1994,17 @@ mod tests {
     }
 
     #[test]
+    fn legacy_custom_themes_default_to_opaque_and_clamp_transparency() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n\
+                    theme = \"custom:7\"\n\
+                    [[themes]]\nid = 7\nname = \"Old\"\nbase = \"paper\"\nglass = true\n\
+                    [[themes]]\nid = 8\nname = \"Clear\"\nbase = \"paper\"\nglass = true\ntransparency = 99\n";
+        let loaded = parse_config(text).unwrap().config;
+        assert_eq!(loaded.custom_themes[0].transparency, 0);
+        assert_eq!(loaded.custom_themes[1].transparency, MAX_THEME_TRANSPARENCY);
+    }
+
+    #[test]
     fn high_contrast_keeps_the_selected_theme() {
         let mut config = sample_config();
         config.theme = ThemeChoice::Custom(7);
@@ -1993,6 +2015,7 @@ mod tests {
             base: Theme::Ocean,
             accent: [10, 20, 30],
             glass: true,
+            transparency: 0,
             background: ThemeBackground::Color([1, 2, 3]),
             fit: BackgroundFit::Cover,
             dim: 0,
