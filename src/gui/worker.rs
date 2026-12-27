@@ -14,6 +14,9 @@ use crate::state::{Settings, Status};
 /// a session runs and slowly when the window is only showing an idle daemon.
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+/// While the window is hidden in the tray only the coarse session state shown
+/// by the tray menu matters, so avoid waking the hidden frame for counters.
+const HIDDEN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 /// Re-send an unchanged status once a second while a session runs. This
 /// doubles as a repaint heartbeat: if the software backend misses a paint
 /// request, the window still refreshes and never shows stale "clicking
@@ -42,6 +45,7 @@ pub enum Command {
     },
     #[cfg(not(windows))]
     QuitDaemon,
+    Wake,
     Shutdown,
 }
 
@@ -83,6 +87,7 @@ impl Worker {
         hotkey: String,
         hold_hotkey: String,
         language: Language,
+        visible: Arc<AtomicBool>,
     ) -> std::io::Result<Self> {
         let (command_tx, command_rx) = channel();
         let (event_tx, event_rx) = sync_channel(EVENT_QUEUE);
@@ -101,6 +106,7 @@ impl Worker {
                     hold_hotkey,
                     lang,
                     thread_stop,
+                    visible,
                 )
             })?;
 
@@ -122,6 +128,7 @@ fn run(
     hold_hotkey: String,
     lang: Lang,
     stop: Arc<AtomicBool>,
+    visible: Arc<AtomicBool>,
 ) {
     let mut session = Session {
         online: false,
@@ -154,21 +161,24 @@ fn run(
                 break;
             }
             Ok(command) => {
-                handle_command(command, &events, &ctx, &mut session);
-                next_poll = Instant::now() + poll_interval(&session);
+                handle_command(command, &events, &ctx, &mut session, &visible);
+                next_poll = Instant::now() + poll_interval(&session, &visible);
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
         if Instant::now() >= next_poll {
-            poll(&events, &ctx, &mut session);
-            next_poll = Instant::now() + poll_interval(&session);
+            poll(&events, &ctx, &mut session, &visible);
+            next_poll = Instant::now() + poll_interval(&session, &visible);
         }
     }
 }
 
-fn poll_interval(session: &Session) -> Duration {
+fn poll_interval(session: &Session, visible: &AtomicBool) -> Duration {
+    if !visible.load(Ordering::Relaxed) {
+        return HIDDEN_POLL_INTERVAL;
+    }
     let busy = session
         .last_status
         .as_ref()
@@ -185,6 +195,7 @@ fn handle_command(
     events: &SyncSender<Event>,
     ctx: &egui::Context,
     session: &mut Session,
+    visible: &AtomicBool,
 ) {
     #[cfg(not(windows))]
     let quit_daemon = matches!(command, Command::QuitDaemon);
@@ -406,22 +417,59 @@ fn handle_command(
                 }
             }
         }
+        Command::Wake => {}
         Command::Shutdown => {}
     }
 
     if !quit_daemon {
-        poll(events, ctx, session);
+        poll(events, ctx, session, visible);
     }
     ctx.request_repaint();
 }
 
-fn poll(events: &SyncSender<Event>, ctx: &egui::Context, session: &mut Session) {
+fn coarse_status(status: &Status) -> (bool, bool, bool) {
+    (status.enabled, status.starting, status.paused)
+}
+
+/// Hidden windows only mirror the tray state, so a new status is forwarded
+/// when the coarse state changed (or when there was no previous status).
+fn hidden_status_changed(previous: Option<&Status>, status: &Status) -> bool {
+    previous.is_none_or(|previous| coarse_status(previous) != coarse_status(status))
+}
+
+fn poll(
+    events: &SyncSender<Event>,
+    ctx: &egui::Context,
+    session: &mut Session,
+    visible: &AtomicBool,
+) {
     match ipc::send("STATUS") {
         Ok(response) => match Status::from_wire(&response) {
             Ok(status) => {
                 session.online = true;
                 session.last_offline = None;
+                let hidden = !visible.load(Ordering::Relaxed);
                 let changed = session.last_status.as_ref() != Some(&status);
+                if hidden {
+                    // A hidden window only feeds the tray menu: skip counter
+                    // updates and heartbeats while the session state is the
+                    // same, so clicking in the tray does not wake the GUI ten
+                    // times a second.
+                    if hidden_status_changed(session.last_status.as_ref(), &status) {
+                        // Keep the previous status if the queue is full so the
+                        // next poll retries instead of waiting for another
+                        // session transition to forward the new state.
+                        if events
+                            .try_send(Event::Status(Box::new(status.clone())))
+                            .is_ok()
+                        {
+                            session.last_status = Some(status);
+                            session.last_status_sent = Instant::now();
+                            ctx.request_repaint();
+                        }
+                    }
+                    return;
+                }
                 // While clicking, counters change every poll and already force
                 // a repaint. An idle window shows nothing new, so skip the
                 // heartbeat and let the GUI sleep instead of redrawing once a
@@ -519,5 +567,97 @@ fn ensure_daemon(events: &SyncSender<Event>, ctx: &egui::Context, session: &mut 
             ctx,
             message(session.lang, Key::WorkerStartDaemon, format!("{error:#}")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::PROTOCOL;
+
+    fn status(enabled: bool, starting: bool, paused: bool, clicks: u64) -> Status {
+        Status {
+            protocol: PROTOCOL,
+            enabled,
+            paused,
+            settings: Settings::default(),
+            actual_cps: 12.0,
+            clicks,
+            session_clicks: clicks,
+            session_elapsed_ms: clicks * 10,
+            starting,
+            delay_left_ms: 0,
+            deadline_left_ms: 0,
+            stop_reason: None,
+            hotkey: String::new(),
+            hotkey_active: String::new(),
+            hold_hotkey: String::new(),
+            hold_hotkey_active: String::new(),
+            hold_active: false,
+            hotkey_paused: false,
+            hotkey_error: None,
+            last_error: None,
+        }
+    }
+
+    fn session_with(last: Option<Status>) -> Session {
+        Session {
+            online: last.is_some(),
+            last_offline: None,
+            last_status: last,
+            last_status_sent: Instant::now(),
+            hotkey: String::new(),
+            hold_hotkey: String::new(),
+            lang: Lang::En,
+        }
+    }
+
+    #[test]
+    fn hidden_poll_interval_ignores_active_clicking() {
+        let visible = AtomicBool::new(false);
+        let session = session_with(Some(status(true, false, false, 10)));
+        assert_eq!(poll_interval(&session, &visible), HIDDEN_POLL_INTERVAL);
+
+        visible.store(true, Ordering::Relaxed);
+        assert_eq!(poll_interval(&session, &visible), ACTIVE_POLL_INTERVAL);
+        assert_eq!(
+            poll_interval(&session_with(None), &visible),
+            IDLE_POLL_INTERVAL
+        );
+        assert_eq!(
+            poll_interval(&session_with(Some(status(false, false, true, 0))), &visible),
+            ACTIVE_POLL_INTERVAL
+        );
+
+        visible.store(false, Ordering::Relaxed);
+        assert_eq!(
+            poll_interval(
+                &session_with(Some(status(false, false, false, 0))),
+                &visible
+            ),
+            HIDDEN_POLL_INTERVAL
+        );
+    }
+
+    #[test]
+    fn hidden_status_forwards_only_coarse_state_changes() {
+        let previous = status(true, false, false, 5);
+        assert!(hidden_status_changed(None, &previous));
+        assert!(!hidden_status_changed(
+            Some(&previous),
+            &status(true, false, false, 500)
+        ));
+        assert!(hidden_status_changed(
+            Some(&previous),
+            &status(false, false, false, 5)
+        ));
+        assert!(hidden_status_changed(
+            Some(&previous),
+            &status(true, true, false, 5)
+        ));
+        assert!(hidden_status_changed(
+            Some(&previous),
+            &status(true, false, true, 5)
+        ));
     }
 }

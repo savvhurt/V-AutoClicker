@@ -25,6 +25,10 @@ Usage, hotkeys, themes and the assistant are described in
 - Global hotkeys work through the app on Windows and Linux/X11. On Wayland
   they are compositor bindings (`v-autoclicker toggle`); see
   [Autostart and hotkey](README.md#autostart-and-hotkey).
+- The Linux tray uses StatusNotifierItem and DBusMenu on the session D-Bus.
+  KDE, XFCE, GNOME with an AppIndicator/KStatusNotifierItem extension, Waybar
+  and similar hosts provide a watcher; if none is available the app disables
+  minimize-to-tray instead of hiding an unreachable window.
 
 ## Windows
 
@@ -53,8 +57,10 @@ Check the result with `v-autoclicker --version`.
 - Enable **Start at login** in the **System** tab. It writes
   `V-AutoClicker` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-- **Minimize to tray** keeps the daemon running when the window is closed. The
-  tray menu can start, stop, switch profiles and restore the window.
+- **Minimize to tray** hides the window when it is closed while the daemon
+  keeps running. The tray menu can start, stop, pause/resume, switch profiles,
+  show the window and exit. When it is enabled, **Start at login** launches
+  the app hidden in the tray.
 - The **System** tab checks GitHub, verifies SHA-256 and replaces the binary in
   place. The portable archive can be updated by extracting a newer one over
   the old files instead.
@@ -79,6 +85,17 @@ v-autoclicker
 
 For a system-wide install, use `sudo install -m 755 ... /usr/local/bin/`
 instead.
+
+### Autostart and tray
+
+Enable **Start at login** in **System** to create
+`~/.config/autostart/v-autoclicker.desktop`. When **Minimize to tray** is also
+enabled, that entry runs the app with `--hidden` so login starts directly in the
+tray. Minimize to tray hides the window on close and keeps the daemon running;
+use **Show** or click the tray icon to restore it and **Exit** to quit. The tray
+uses the session StatusNotifierItem/DBusMenu host described under
+[Requirements and compatibility](#requirements-and-compatibility). If it cannot
+be reached, the option turns itself off and reports the error.
 
 ### Allow access to `/dev/uinput`
 
@@ -403,4 +420,5 @@ time beyond the pinned `Cargo.lock` dependencies.
 | `GLIBC_2.39 not found` | The prebuilt binary is too new for the system; build from source |
 | SmartScreen blocks the Windows binary | **More info → Run anyway**; the binary is unsigned |
 | Global hotkey does nothing on Linux | Bind `v-autoclicker toggle` in the compositor or desktop settings |
+| Tray icon or minimize-to-tray is missing on Linux | Install/enable a StatusNotifierItem host (for GNOME, an AppIndicator extension) and check `~/.local/state/v-autoclicker/tray.log` |
 | Mouse button stays pressed | Run `v-autoclicker off` or `v-autoclicker quit`; the daemon releases the button |

@@ -79,6 +79,12 @@ path = "src/main.rs"
 name = "v_autoclicker"
 path = "src/lib.rs"
 
+[patch.crates-io]
+# Local fork of the software backend that forwards window close requests to
+# egui so Linux can intercept close-to-tray, and that processes tray wakeups
+# while the window is hidden without rendering invisible frames.
+egui_software_backend = { path = "vendor/egui_software_backend" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

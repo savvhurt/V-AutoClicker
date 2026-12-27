@@ -1,6 +1,8 @@
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{Context as _, Result};
 use egui::{
@@ -297,6 +299,143 @@ static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
 static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
 static GLASS_OPACITY: AtomicU8 = AtomicU8::new(55);
 static CUSTOM: Mutex<Option<RuntimeTheme>> = Mutex::new(None);
+static DECORATED: AtomicBool = AtomicBool::new(false);
+/// Incremented whenever the effective backdrop (custom image/tint or built-in
+/// wallpaper) changes. Painters keep a thread-local copy and only touch the
+/// custom-theme mutex when this generation moves.
+static BACKDROP_GEN: AtomicU64 = AtomicU64::new(1);
+
+/// Palette colours are read on almost every widget draw. They are kept as
+/// plain atomics instead of behind the custom-theme mutex so the hot path
+/// never locks.
+const fn pack_color(color: Color32) -> u32 {
+    (color.r() as u32)
+        | ((color.g() as u32) << 8)
+        | ((color.b() as u32) << 16)
+        | ((color.a() as u32) << 24)
+}
+
+const fn unpack_color(bits: u32) -> Color32 {
+    Color32::from_rgba_premultiplied(
+        (bits & 0xff) as u8,
+        ((bits >> 8) & 0xff) as u8,
+        ((bits >> 16) & 0xff) as u8,
+        ((bits >> 24) & 0xff) as u8,
+    )
+}
+
+struct CachedColor(AtomicU32);
+
+impl CachedColor {
+    const fn new(color: Color32) -> Self {
+        Self(AtomicU32::new(pack_color(color)))
+    }
+
+    #[inline]
+    fn get(&self) -> Color32 {
+        unpack_color(self.0.load(Ordering::Relaxed))
+    }
+
+    #[inline]
+    fn set(&self, color: Color32) {
+        self.0.store(pack_color(color), Ordering::Relaxed);
+    }
+}
+
+struct EffectivePalette {
+    dark: AtomicBool,
+    glass: AtomicBool,
+    bg: CachedColor,
+    panel: CachedColor,
+    input: CachedColor,
+    line: CachedColor,
+    line_soft: CachedColor,
+    text: CachedColor,
+    muted: CachedColor,
+    dim: CachedColor,
+    warning: CachedColor,
+    danger: CachedColor,
+    accent: CachedColor,
+}
+
+static EFFECTIVE: EffectivePalette = EffectivePalette {
+    dark: AtomicBool::new(PAPER.dark),
+    glass: AtomicBool::new(PAPER.glass),
+    bg: CachedColor::new(PAPER.bg),
+    panel: CachedColor::new(PAPER.panel),
+    input: CachedColor::new(PAPER.input),
+    line: CachedColor::new(PAPER.line),
+    line_soft: CachedColor::new(PAPER.line_soft),
+    text: CachedColor::new(PAPER.text),
+    muted: CachedColor::new(PAPER.muted),
+    dim: CachedColor::new(PAPER.dim),
+    warning: CachedColor::new(PAPER.warning),
+    danger: CachedColor::new(PAPER.danger),
+    accent: CachedColor::new(PAPER.accent),
+};
+
+impl EffectivePalette {
+    fn load(&self) -> Palette {
+        Palette {
+            dark: self.dark.load(Ordering::Relaxed),
+            glass: self.glass.load(Ordering::Relaxed),
+            bg: self.bg.get(),
+            panel: self.panel.get(),
+            input: self.input.get(),
+            line: self.line.get(),
+            line_soft: self.line_soft.get(),
+            text: self.text.get(),
+            muted: self.muted.get(),
+            dim: self.dim.get(),
+            warning: self.warning.get(),
+            danger: self.danger.get(),
+            accent: self.accent.get(),
+        }
+    }
+
+    fn store(&self, palette: Palette) {
+        self.dark.store(palette.dark, Ordering::Relaxed);
+        self.glass.store(palette.glass, Ordering::Relaxed);
+        self.bg.set(palette.bg);
+        self.panel.set(palette.panel);
+        self.input.set(palette.input);
+        self.line.set(palette.line);
+        self.line_soft.set(palette.line_soft);
+        self.text.set(palette.text);
+        self.muted.set(palette.muted);
+        self.dim.set(palette.dim);
+        self.warning.set(palette.warning);
+        self.danger.set(palette.danger);
+        self.accent.set(palette.accent);
+    }
+}
+
+/// Refreshes the lock-free palette and backdrop flags from the currently
+/// installed built-in or custom theme. Called only when theme state changes.
+fn publish_theme_state() {
+    let (base, decorated) = match CUSTOM.lock() {
+        Ok(custom) => match custom.as_ref() {
+            Some(runtime) => {
+                let decorated = runtime.image.is_some()
+                    || runtime.tint.is_some()
+                    || runtime.wallpaper != Wallpaper::None;
+                (runtime.palette, decorated)
+            }
+            None => {
+                let theme = current_theme();
+                (palette_for(theme), theme.wallpaper() != Wallpaper::None)
+            }
+        },
+        Err(_) => {
+            let theme = current_theme();
+            (palette_for(theme), theme.wallpaper() != Wallpaper::None)
+        }
+    };
+    let contrast = high_contrast_active();
+    EFFECTIVE.store(high_contrast_palette(base, contrast));
+    DECORATED.store(decorated && !contrast, Ordering::Relaxed);
+    BACKDROP_GEN.fetch_add(1, Ordering::Release);
+}
 
 const HIGH_CONTRAST_LIGHT: Palette = Palette {
     dark: false,
@@ -345,10 +484,6 @@ fn high_contrast_palette(palette: Palette, enabled: bool) -> Palette {
     }
 }
 
-fn with_high_contrast(palette: Palette) -> Palette {
-    high_contrast_palette(palette, high_contrast_active())
-}
-
 fn suppress_decorations(runtime: &mut RuntimeTheme, enabled: bool) {
     if enabled {
         runtime.image = None;
@@ -364,6 +499,7 @@ struct RuntimeTheme {
     image: Option<BackgroundImage>,
 }
 
+#[derive(Clone)]
 struct BackgroundImage {
     texture: egui::TextureHandle,
     size: Vec2,
@@ -412,15 +548,46 @@ fn resize_rgba(rgba: image::RgbaImage, max_side: u32) -> (u32, u32, image::RgbaI
     (new_width, new_height, resized)
 }
 
+const BACKGROUND_CACHE_ID: &str = "v-autoclicker-background-cache";
+
+#[derive(Clone)]
+struct BackgroundCache {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    texture: Option<egui::TextureHandle>,
+    size: Vec2,
+}
+
 /// Loads the custom background into a GPU texture. Images larger than 2560 px
 /// on their longest side are downscaled so a 4K wallpaper cannot stall the UI
-/// or exhaust memory.
+/// or exhaust memory. The decoded texture is cached per context so reopening
+/// the gallery or toggling high contrast does not decode the file again.
 fn load_background(
     ctx: &egui::Context,
     path: &Path,
     fit: BackgroundFit,
     dim: u8,
 ) -> Result<BackgroundImage> {
+    let metadata = std::fs::metadata(path)
+        .with_context(|| format!("could not open background {}", path.display()))?;
+    let len = metadata.len();
+    let modified = metadata.modified().ok();
+    let cached =
+        ctx.data(|data| data.get_temp::<BackgroundCache>(egui::Id::new(BACKGROUND_CACHE_ID)));
+    if let Some(cache) = cached {
+        if cache.path == path && cache.len == len && cache.modified == modified {
+            if let Some(texture) = cache.texture {
+                return Ok(BackgroundImage {
+                    texture,
+                    size: cache.size,
+                    fit,
+                    dim: dim.min(80),
+                });
+            }
+        }
+    }
+
     let image = image::open(path)
         .with_context(|| format!("could not open background {}", path.display()))?;
     let (width, height, rgba) = resize_rgba(image.to_rgba8(), 2560);
@@ -432,9 +599,18 @@ fn load_background(
         color,
         egui::TextureOptions::LINEAR,
     );
+    let size = Vec2::new(width as f32, height as f32);
+    let cache = BackgroundCache {
+        path: path.to_path_buf(),
+        len,
+        modified,
+        texture: Some(texture.clone()),
+        size,
+    };
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new(BACKGROUND_CACHE_ID), cache));
     Ok(BackgroundImage {
         texture,
-        size: Vec2::new(width as f32, height as f32),
+        size,
         fit,
         dim: dim.min(80),
     })
@@ -445,8 +621,44 @@ fn apply_theme(ctx: &egui::Context, theme: Theme) {
         *custom = None;
     }
     CURRENT.store(theme.index(), Ordering::Relaxed);
+    publish_theme_state();
     install_style(ctx);
     ctx.set_theme(theme_preference(theme));
+}
+
+/// Snapshot of the parts of theme state that affect painting. Used to avoid
+/// requesting an extra frame when the visual result did not change.
+type VisualKey = (
+    Palette,
+    bool,
+    Option<(egui::TextureId, BackgroundFit, u8)>,
+    Option<Color32>,
+    Wallpaper,
+);
+
+fn visual_key() -> VisualKey {
+    let palette = palette();
+    if high_contrast_active() {
+        // High contrast suppresses every backdrop, so built-in wallpapers and
+        // custom images must not count as visual changes while it is active.
+        return (palette, false, None, None, Wallpaper::None);
+    }
+    let custom = CUSTOM.lock().ok();
+    let (image, tint, wallpaper) = custom
+        .as_ref()
+        .and_then(|slot| slot.as_ref())
+        .map(|runtime| {
+            (
+                runtime
+                    .image
+                    .as_ref()
+                    .map(|image| (image.texture.id(), image.fit, image.dim)),
+                runtime.tint,
+                runtime.wallpaper,
+            )
+        })
+        .unwrap_or((None, None, current_theme().wallpaper()));
+    (palette, decorated(), image, tint, wallpaper)
 }
 
 pub fn install(ctx: &egui::Context, theme: Theme) {
@@ -455,8 +667,11 @@ pub fn install(ctx: &egui::Context, theme: Theme) {
 }
 
 pub fn set_theme(ctx: &egui::Context, theme: Theme) {
+    let before = visual_key();
     apply_theme(ctx, theme);
-    ctx.request_repaint();
+    if visual_key() != before {
+        ctx.request_repaint();
+    }
 }
 
 /// Applies a user-created theme. Returns a readable warning when the chosen
@@ -476,17 +691,21 @@ pub fn install_custom(ctx: &egui::Context, custom: &CustomTheme) -> Option<Strin
         }
     }
     let dark = runtime.palette.dark;
+    let before = visual_key();
     if let Ok(mut slot) = CUSTOM.lock() {
         *slot = Some(runtime);
     }
     CURRENT.store(custom.base.index(), Ordering::Relaxed);
+    publish_theme_state();
     install_style(ctx);
     ctx.set_theme(if dark {
         egui::ThemePreference::Dark
     } else {
         egui::ThemePreference::Light
     });
-    ctx.request_repaint();
+    if visual_key() != before {
+        ctx.request_repaint();
+    }
     warning
 }
 
@@ -515,14 +734,18 @@ pub fn install_choice(
 /// Enables the solid high-contrast palette over the selected theme. Callers
 /// reinstall the current theme afterwards so the style and palette refresh.
 pub fn set_high_contrast(enabled: bool) {
-    HIGH_CONTRAST.store(enabled, Ordering::Relaxed);
+    let previous = HIGH_CONTRAST.swap(enabled, Ordering::Relaxed);
+    if previous != enabled {
+        publish_theme_state();
+    }
 }
 
 /// Turns hover and transition animations on or off.
 pub fn set_reduce_motion(ctx: &egui::Context, reduce: bool) {
-    REDUCE_MOTION.store(reduce, Ordering::Relaxed);
-    install_style(ctx);
-    ctx.request_repaint();
+    if REDUCE_MOTION.swap(reduce, Ordering::Relaxed) != reduce {
+        install_style(ctx);
+        ctx.request_repaint();
+    }
 }
 
 pub fn motion_time(default: f32) -> f32 {
@@ -535,9 +758,11 @@ pub fn motion_time(default: f32) -> f32 {
 
 /// Glass opacity in percent, shared by Liquid Glass and custom glass themes.
 pub fn set_glass_opacity(ctx: &egui::Context, value: u8) {
-    GLASS_OPACITY.store(value.clamp(10, 100), Ordering::Relaxed);
-    install_style(ctx);
-    ctx.request_repaint();
+    let value = value.clamp(10, 100);
+    if GLASS_OPACITY.swap(value, Ordering::Relaxed) != value {
+        install_style(ctx);
+        ctx.request_repaint();
+    }
 }
 
 fn glass_alpha(base: f32, scale: f32) -> u8 {
@@ -550,7 +775,7 @@ const GLASS_DARK: Color32 = Color32::from_rgb(34, 36, 42);
 /// Base tone for translucent glass layers: white on light glass, deep
 /// charcoal on glass built over a dark palette.
 fn glass_base() -> Color32 {
-    if palette().dark {
+    if is_dark() {
         GLASS_DARK
     } else {
         Color32::WHITE
@@ -569,7 +794,7 @@ pub fn glass_tinted(base: f32, scale: f32, accent: Color32, mix_t: f32) -> Color
 }
 
 fn glass_border() -> Color32 {
-    if palette().dark {
+    if is_dark() {
         alpha(Color32::WHITE, 48)
     } else {
         alpha(Color32::WHITE, 220)
@@ -605,79 +830,74 @@ fn palette_for(theme: Theme) -> Palette {
 }
 
 fn palette() -> Palette {
-    let base = CUSTOM
-        .lock()
-        .ok()
-        .and_then(|custom| custom.as_ref().map(|runtime| runtime.palette))
-        .unwrap_or_else(|| palette_for(current_theme()));
-    with_high_contrast(base)
+    EFFECTIVE.load()
 }
 
 pub fn panel() -> Color32 {
-    palette().panel
+    EFFECTIVE.panel.get()
 }
 
 pub fn input() -> Color32 {
-    if palette().glass {
+    if glass() {
         glass_surface(70.0, 1.15)
     } else {
-        palette().input
+        EFFECTIVE.input.get()
     }
 }
 
 /// Slightly denser fill for editable fields and popup surfaces, where text
 /// needs a calmer base than the surrounding card glass.
 pub fn field() -> Color32 {
-    if palette().glass {
+    if glass() {
         glass_surface(95.0, 1.3)
     } else {
-        palette().input
+        EFFECTIVE.input.get()
     }
 }
 
 pub fn line() -> Color32 {
-    if palette().glass {
+    if glass() {
         // A dark hairline reads on pale glass; on dark glass the hairline has
         // to flip to white or it vanishes into the charcoal pane.
-        if palette().dark {
+        if is_dark() {
             alpha(Color32::WHITE, 36)
         } else {
             alpha(Color32::BLACK, 30)
         }
     } else {
-        palette().line
+        EFFECTIVE.line.get()
     }
 }
 
 pub fn line_soft() -> Color32 {
-    if palette().glass {
-        if palette().dark {
+    if glass() {
+        if is_dark() {
             alpha(Color32::WHITE, 24)
         } else {
             alpha(Color32::BLACK, 20)
         }
     } else {
-        palette().line_soft
+        EFFECTIVE.line_soft.get()
     }
 }
 
 pub fn glass() -> bool {
-    palette().glass
+    EFFECTIVE.glass.load(Ordering::Relaxed)
 }
 
 pub fn is_dark() -> bool {
-    palette().dark
+    EFFECTIVE.dark.load(Ordering::Relaxed)
 }
 
 /// A low-contrast inset used for stat strips and other grouped information.
 pub fn inset() -> Color32 {
-    if palette().glass {
-        if palette().dark {
+    if glass() {
+        if is_dark() {
             alpha(Color32::BLACK, glass_alpha(40.0, 0.7))
         } else {
             glass_surface(50.0, 0.7)
         }
-    } else if palette().dark {
+    } else if is_dark() {
         alpha(Color32::WHITE, 12)
     } else {
         alpha(Color32::BLACK, 8)
@@ -757,44 +977,34 @@ fn current_theme() -> Theme {
 }
 
 fn decorated() -> bool {
-    if high_contrast_active() {
-        return false;
-    }
-    if let Ok(custom) = CUSTOM.lock() {
-        if let Some(runtime) = custom.as_ref() {
-            return runtime.image.is_some()
-                || runtime.tint.is_some()
-                || runtime.wallpaper != Wallpaper::None;
-        }
-    }
-    current_theme().wallpaper() != Wallpaper::None
+    DECORATED.load(Ordering::Relaxed)
 }
 
 pub fn text() -> Color32 {
-    palette().text
+    EFFECTIVE.text.get()
 }
 
 pub fn muted() -> Color32 {
-    palette().muted
+    EFFECTIVE.muted.get()
 }
 
 pub fn dim() -> Color32 {
-    palette().dim
+    EFFECTIVE.dim.get()
 }
 
 pub fn accent() -> Color32 {
-    palette().accent
+    EFFECTIVE.accent.get()
 }
 
 /// Darker accent variant for small blue text on pale glass. The bright system
 /// blue stays reserved for fills, glyphs and focus rings.
 pub fn accent_ink() -> Color32 {
-    if palette().glass && palette().dark {
-        mix(palette().accent, Color32::WHITE, 0.35)
-    } else if palette().glass {
+    if glass() && is_dark() {
+        mix(accent(), Color32::WHITE, 0.35)
+    } else if glass() {
         Color32::from_rgb(0, 102, 204)
     } else {
-        palette().accent
+        accent()
     }
 }
 
@@ -810,15 +1020,15 @@ pub fn on_color(color: Color32) -> Color32 {
 
 /// Readable foreground for content drawn on top of [`accent`].
 pub fn on_accent() -> Color32 {
-    on_color(palette().accent)
+    on_color(accent())
 }
 
 pub fn warning() -> Color32 {
-    palette().warning
+    EFFECTIVE.warning.get()
 }
 
 pub fn danger() -> Color32 {
-    palette().danger
+    EFFECTIVE.danger.get()
 }
 
 /// Fill for the root central panel. In the glass theme it stays transparent
@@ -827,7 +1037,7 @@ pub fn backdrop_fill() -> Color32 {
     if decorated() {
         Color32::TRANSPARENT
     } else {
-        palette().bg
+        EFFECTIVE.bg.get()
     }
 }
 
@@ -860,7 +1070,7 @@ pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
 }
 
 pub fn shadow() -> Shadow {
-    shadow_for(palette().dark)
+    shadow_for(is_dark())
 }
 
 pub fn rule(ui: &mut egui::Ui) {
@@ -874,7 +1084,7 @@ pub fn rule(ui: &mut egui::Ui) {
 
 /// A soft rounded surface used to group related controls.
 pub fn card() -> egui::Frame {
-    if palette().glass {
+    if glass() {
         // The translucent pane is milkier than a plain white wash, and a soft
         // drop shadow separates it from the backdrop. The footer is its own
         // slim panel (not a card), so the shadow has room to breathe.
@@ -887,7 +1097,7 @@ pub fn card() -> egui::Frame {
                 offset: [0, 4],
                 blur: 16,
                 spread: 0,
-                color: Color32::from_black_alpha(if palette().dark { 64 } else { 22 }),
+                color: Color32::from_black_alpha(if is_dark() { 64 } else { 22 }),
             });
     }
 
@@ -900,7 +1110,7 @@ pub fn card() -> egui::Frame {
             offset: [0, 2],
             blur: 10,
             spread: 0,
-            color: Color32::from_black_alpha(if palette().dark { 44 } else { 16 }),
+            color: Color32::from_black_alpha(if is_dark() { 44 } else { 16 }),
         })
 }
 
@@ -917,7 +1127,7 @@ pub fn card_show<R>(
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), add)
             .inner
     });
-    if palette().glass {
+    if glass() {
         paint_glass_edge(ui.painter(), response.response.rect, GLASS_CARD_RADIUS);
     }
     response
@@ -930,7 +1140,7 @@ pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
     let painter = painter.with_clip_rect(rect);
     // Dark glass uses quieter highlights and a stronger lower shade so the
     // rim does not turn into a neon outline around the charcoal pane.
-    let dark = palette().dark;
+    let dark = is_dark();
     let (rim, specular, sheen, shade) = if dark {
         (84, 132, 46, 96)
     } else {
@@ -972,8 +1182,8 @@ pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
 /// Scrim painted behind modal dialogs. Glass themes keep a slightly deeper
 /// dim so the frosted pane stays clearly above the blurred-looking backdrop.
 pub fn modal_backdrop() -> Color32 {
-    Color32::from_black_alpha(if palette().glass {
-        if palette().dark { 150 } else { 120 }
+    Color32::from_black_alpha(if glass() {
+        if is_dark() { 150 } else { 120 }
     } else {
         140
     })
@@ -982,7 +1192,7 @@ pub fn modal_backdrop() -> Color32 {
 /// Frame for modal dialogs. Glass gets a denser frosted pane than a card so
 /// it stays readable over the dimmed backdrop.
 pub fn dialog() -> egui::Frame {
-    if palette().glass {
+    if glass() {
         return egui::Frame::new()
             .fill(glass_surface(160.0, 0.8))
             // The specular rim is painted once by [`paint_dialog_edge`].
@@ -993,7 +1203,7 @@ pub fn dialog() -> egui::Frame {
                 offset: [0, 18],
                 blur: 48,
                 spread: 0,
-                color: Color32::from_black_alpha(if palette().dark { 110 } else { 52 }),
+                color: Color32::from_black_alpha(if is_dark() { 110 } else { 52 }),
             });
     }
 
@@ -1007,7 +1217,7 @@ pub fn dialog() -> egui::Frame {
 
 /// Adds the dialog rim after a modal has been shown, on the modal's own layer.
 pub fn paint_dialog_edge(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
-    if palette().glass {
+    if glass() {
         paint_glass_edge(&ctx.layer_painter(layer), rect, GLASS_DIALOG_RADIUS);
     }
 }
@@ -1015,33 +1225,70 @@ pub fn paint_dialog_edge(ctx: &egui::Context, layer: egui::LayerId, rect: egui::
 /// Paints the simulated glass wallpaper. Themes without a wallpaper keep
 /// their flat fill, so this is a no-op for them.
 pub fn paint_backdrop(ui: &egui::Ui) {
-    if high_contrast_active() {
+    if high_contrast_active() || !decorated() {
         return;
     }
     let rect = ui.max_rect();
     let painter = ui.painter();
-
-    if let Ok(custom) = CUSTOM.lock() {
-        if let Some(runtime) = custom.as_ref() {
-            if let Some(image) = &runtime.image {
-                paint_image_background(painter, rect, image);
-                return;
-            }
-            if let Some(tint) = runtime.tint {
-                painter.rect_filled(rect, 0.0, tint);
-                return;
-            }
-            if runtime.wallpaper == Wallpaper::Glass {
-                glass_backdrop(painter, rect);
-            }
+    refresh_backdrop_cache();
+    BACKDROP_CACHE.with(|cell| {
+        let cell = cell.borrow();
+        let Some(cache) = cell.as_ref() else {
+            return;
+        };
+        if let Some(image) = &cache.image {
+            paint_image_background(painter, rect, image);
             return;
         }
-    }
+        if let Some(tint) = cache.tint {
+            painter.rect_filled(rect, 0.0, tint);
+            return;
+        }
+        if cache.wallpaper == Wallpaper::Glass {
+            glass_backdrop(painter, rect);
+        }
+    });
+}
 
-    match current_theme().wallpaper() {
-        Wallpaper::Glass => glass_backdrop(painter, rect),
-        Wallpaper::None => {}
-    }
+struct BackdropCache {
+    generation: u64,
+    image: Option<BackgroundImage>,
+    tint: Option<Color32>,
+    wallpaper: Wallpaper,
+}
+
+thread_local! {
+    static BACKDROP_CACHE: RefCell<Option<BackdropCache>> = const { RefCell::new(None) };
+}
+
+fn refresh_backdrop_cache() {
+    let generation = BACKDROP_GEN.load(Ordering::Acquire);
+    BACKDROP_CACHE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell
+            .as_ref()
+            .is_some_and(|cache| cache.generation == generation)
+        {
+            return;
+        }
+        let (image, tint, wallpaper) = if high_contrast_active() {
+            (None, None, Wallpaper::None)
+        } else {
+            match CUSTOM.lock() {
+                Ok(custom) => match custom.as_ref() {
+                    Some(runtime) => (runtime.image.clone(), runtime.tint, runtime.wallpaper),
+                    None => (None, None, current_theme().wallpaper()),
+                },
+                Err(_) => (None, None, current_theme().wallpaper()),
+            }
+        };
+        *cell = Some(BackdropCache {
+            generation,
+            image,
+            tint,
+            wallpaper,
+        });
+    });
 }
 
 fn paint_image_background(painter: &egui::Painter, rect: egui::Rect, image: &BackgroundImage) {
@@ -1075,31 +1322,68 @@ fn paint_image_background(painter: &egui::Painter, rect: egui::Rect, image: &Bac
     }
 }
 
+struct GlassBackdropCache {
+    rect: egui::Rect,
+    dark: bool,
+    mesh: Arc<egui::Mesh>,
+}
+
+thread_local! {
+    /// One cached glass mesh for the current window rectangle. Resizing
+    /// invalidates it; ordinary frames reuse the same `Arc<Mesh>` without
+    /// rebuilding gradients and radial blobs.
+    static GLASS_BACKDROP: RefCell<Option<GlassBackdropCache>> = const { RefCell::new(None) };
+}
+
 fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
-    let dark = palette().dark;
+    let dark = is_dark();
+    let mesh = GLASS_BACKDROP.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(cached) = cache.as_ref() {
+            if cached.rect == rect && cached.dark == dark {
+                return Arc::clone(&cached.mesh);
+            }
+        }
+        let mesh = Arc::new(build_glass_backdrop(rect, dark));
+        *cache = Some(GlassBackdropCache {
+            rect,
+            dark,
+            mesh: Arc::clone(&mesh),
+        });
+        mesh
+    });
+    painter.add(egui::Shape::Mesh(mesh));
+}
+
+fn build_glass_backdrop(rect: egui::Rect, dark: bool) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
     // A calm grey base keeps the iOS feel, while large soft colour glows put
     // something behind the translucent panes so the frosted glass reads as
     // glass instead of flat white on grey. Dark glass mirrors the same layout
     // over a deep slate gradient with richer, dimmer glows.
-    if dark {
-        quad_gradient(
-            painter,
-            rect,
+    let (top_left, top_right, bottom_right, bottom_left) = if dark {
+        (
             Color32::from_rgb(25, 27, 34),
             Color32::from_rgb(20, 22, 29),
             Color32::from_rgb(14, 16, 22),
             Color32::from_rgb(23, 25, 32),
-        );
+        )
     } else {
-        quad_gradient(
-            painter,
-            rect,
+        (
             Color32::from_rgb(238, 240, 244),
             Color32::from_rgb(226, 229, 235),
             Color32::from_rgb(213, 217, 225),
             Color32::from_rgb(233, 235, 239),
-        );
-    }
+        )
+    };
+    add_quad_gradient(
+        &mut mesh,
+        rect,
+        top_left,
+        top_right,
+        bottom_right,
+        bottom_left,
+    );
 
     let extent = rect.width().max(rect.height());
     let blobs = if dark {
@@ -1122,17 +1406,21 @@ fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
             rect.left() + rect.width() * x,
             rect.top() + rect.height() * y,
         );
-        blob(painter, center, extent * radius, alpha(color, strength));
+        add_blob(&mut mesh, center, extent * radius, alpha(color, strength));
     }
 
     // A soft top light, like a window reflecting into the glass.
-    vertical_gradient(
-        painter,
-        egui::Rect::from_min_max(
-            rect.min,
-            egui::pos2(rect.right(), rect.top() + rect.height() * 0.46),
-        ),
-        alpha(Color32::WHITE, if dark { 20 } else { 46 }),
+    let top = egui::Rect::from_min_max(
+        rect.min,
+        egui::pos2(rect.right(), rect.top() + rect.height() * 0.46),
+    );
+    let light = alpha(Color32::WHITE, if dark { 20 } else { 46 });
+    add_quad_gradient(
+        &mut mesh,
+        top,
+        light,
+        light,
+        Color32::TRANSPARENT,
         Color32::TRANSPARENT,
     );
 
@@ -1144,39 +1432,51 @@ fn glass_backdrop(painter: &egui::Painter, rect: egui::Rect) {
             rect.top() + rect.height() * 0.7,
         ),
     );
-    blob(
-        painter,
+    add_blob(
+        &mut mesh,
         sheen.center(),
         extent * 0.5,
         alpha(Color32::WHITE, if dark { 12 } else { 18 }),
     );
+    mesh
 }
 
-fn quad_gradient(
-    painter: &egui::Painter,
+fn add_quad_gradient(
+    mesh: &mut egui::Mesh,
     rect: egui::Rect,
     top_left: Color32,
     top_right: Color32,
     bottom_right: Color32,
     bottom_left: Color32,
 ) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top_left);
-    mesh.colored_vertex(rect.right_top(), top_right);
-    mesh.colored_vertex(rect.right_bottom(), bottom_right);
-    mesh.colored_vertex(rect.left_bottom(), bottom_left);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_top(),
+        uv: egui::epaint::WHITE_UV,
+        color: top_left,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_top(),
+        uv: egui::epaint::WHITE_UV,
+        color: top_right,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_bottom(),
+        uv: egui::epaint::WHITE_UV,
+        color: bottom_right,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_bottom(),
+        uv: egui::epaint::WHITE_UV,
+        color: bottom_left,
+    });
+    mesh.add_triangle(base, base + 1, base + 2);
+    mesh.add_triangle(base, base + 2, base + 3);
 }
 
-fn vertical_gradient(painter: &egui::Painter, rect: egui::Rect, top: Color32, bottom: Color32) {
-    quad_gradient(painter, rect, top, top, bottom, bottom);
-}
-
-fn blob(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+fn add_blob(mesh: &mut egui::Mesh, center: egui::Pos2, radius: f32, color: Color32) {
     const SEGMENTS: usize = 32;
-    let mut mesh = egui::Mesh::default();
+    let base = mesh.vertices.len() as u32;
     mesh.vertices.push(egui::epaint::Vertex {
         pos: center,
         uv: egui::epaint::WHITE_UV,
@@ -1191,15 +1491,14 @@ fn blob(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32
         });
     }
     for index in 1..=SEGMENTS {
-        mesh.add_triangle(0, index as u32, index as u32 + 1);
+        mesh.add_triangle(base, base + index as u32, base + index as u32 + 1);
     }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A tinted strip for the current status notice.
 pub fn notice_frame(tone: Color32) -> egui::Frame {
     egui::Frame::new()
-        .fill(alpha(tone, if palette().dark { 22 } else { 14 }))
+        .fill(alpha(tone, if is_dark() { 22 } else { 14 }))
         .stroke(Stroke::new(1.0_f32, alpha(tone, 34)))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 6))
@@ -1475,6 +1774,170 @@ fn named_family(name: &str) -> FontFamily {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static THEME_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct ThemeStateReset;
+
+    impl Drop for ThemeStateReset {
+        fn drop(&mut self) {
+            HIGH_CONTRAST.store(false, Ordering::Relaxed);
+            REDUCE_MOTION.store(false, Ordering::Relaxed);
+            GLASS_OPACITY.store(55, Ordering::Relaxed);
+            if let Ok(mut custom) = CUSTOM.lock() {
+                *custom = None;
+            }
+            CURRENT.store(Theme::Paper.index(), Ordering::Relaxed);
+            publish_theme_state();
+            BACKDROP_CACHE.with(|cell| *cell.borrow_mut() = None);
+            GLASS_BACKDROP.with(|cell| *cell.borrow_mut() = None);
+        }
+    }
+
+    fn lock_theme_state() -> (std::sync::MutexGuard<'static, ()>, ThemeStateReset) {
+        let guard = THEME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (guard, ThemeStateReset)
+    }
+
+    fn custom_theme(background: ThemeBackground) -> CustomTheme {
+        CustomTheme {
+            id: 7,
+            name: "Test".to_string(),
+            base: Theme::Paper,
+            accent: [1, 2, 3],
+            glass: false,
+            background,
+            fit: BackgroundFit::Cover,
+            dim: 10,
+        }
+    }
+
+    #[test]
+    fn published_palette_tracks_custom_theme_and_high_contrast() {
+        let _test = lock_theme_state();
+        let ctx = egui::Context::default();
+        install(&ctx, Theme::Paper);
+        assert_eq!(palette(), PAPER);
+        assert!(!decorated());
+        assert!(!glass());
+
+        let custom = custom_theme(ThemeBackground::Color([20, 30, 40]));
+        assert!(install_custom(&ctx, &custom).is_none());
+        let custom_palette = palette();
+        assert_eq!(custom_palette.accent, Color32::from_rgb(1, 2, 3));
+        assert!(decorated());
+        assert!(!glass());
+
+        let generation = BACKDROP_GEN.load(Ordering::Acquire);
+        set_high_contrast(true);
+        assert_eq!(palette(), HIGH_CONTRAST_LIGHT);
+        assert!(!decorated(), "high contrast must suppress decorations");
+        assert!(
+            BACKDROP_GEN.load(Ordering::Acquire) > generation,
+            "high contrast must invalidate the cached backdrop"
+        );
+
+        let generation = BACKDROP_GEN.load(Ordering::Acquire);
+        set_high_contrast(false);
+        assert_eq!(palette(), custom_palette);
+        assert!(decorated());
+        assert!(BACKDROP_GEN.load(Ordering::Acquire) > generation);
+
+        // Switching back to a built-in clears the custom palette and flags.
+        set_theme(&ctx, Theme::Paper);
+        assert_eq!(palette(), PAPER);
+        assert!(!decorated());
+    }
+
+    #[test]
+    fn backdrop_cache_refreshes_with_theme_generation() {
+        let _test = lock_theme_state();
+        let ctx = egui::Context::default();
+        BACKDROP_CACHE.with(|cell| *cell.borrow_mut() = None);
+
+        install(&ctx, Theme::Paper);
+        refresh_backdrop_cache();
+        let (generation, image, tint, wallpaper) = BACKDROP_CACHE.with(|cell| {
+            let cell = cell.borrow();
+            let cache = cell.as_ref().expect("backdrop cache populated");
+            (
+                cache.generation,
+                cache.image.is_some(),
+                cache.tint,
+                cache.wallpaper,
+            )
+        });
+        assert_eq!(generation, BACKDROP_GEN.load(Ordering::Acquire));
+        assert!(!image);
+        assert_eq!(tint, None);
+        assert_eq!(wallpaper, Wallpaper::None);
+
+        set_theme(&ctx, Theme::LiquidGlass);
+        let liquid_generation = BACKDROP_GEN.load(Ordering::Acquire);
+        assert!(liquid_generation > generation);
+        refresh_backdrop_cache();
+        BACKDROP_CACHE.with(|cell| {
+            let cell = cell.borrow();
+            let cache = cell.as_ref().unwrap();
+            assert_eq!(cache.generation, liquid_generation);
+            assert_eq!(cache.wallpaper, Wallpaper::Glass);
+        });
+
+        let custom = custom_theme(ThemeBackground::Color([20, 30, 40]));
+        assert!(install_custom(&ctx, &custom).is_none());
+        refresh_backdrop_cache();
+        BACKDROP_CACHE.with(|cell| {
+            let cell = cell.borrow();
+            let cache = cell.as_ref().unwrap();
+            assert_eq!(cache.generation, BACKDROP_GEN.load(Ordering::Acquire));
+            assert_eq!(cache.tint, Some(Color32::from_rgb(20, 30, 40)));
+            assert_eq!(cache.wallpaper, Wallpaper::None);
+        });
+
+        set_high_contrast(true);
+        refresh_backdrop_cache();
+        BACKDROP_CACHE.with(|cell| {
+            let cell = cell.borrow();
+            let cache = cell.as_ref().unwrap();
+            assert_eq!(cache.generation, BACKDROP_GEN.load(Ordering::Acquire));
+            assert_eq!(cache.tint, None);
+            assert_eq!(cache.wallpaper, Wallpaper::None);
+            assert!(cache.image.is_none());
+        });
+    }
+
+    #[test]
+    fn background_texture_cache_reuses_decoded_image() {
+        let _test = lock_theme_state();
+        let ctx = egui::Context::default();
+        let directory =
+            std::env::temp_dir().join(format!("v-autoclicker-bg-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("background.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+
+        let first = load_background(&ctx, &path, BackgroundFit::Cover, 0).unwrap();
+        let second = load_background(&ctx, &path, BackgroundFit::Contain, 25).unwrap();
+        assert_eq!(first.texture.id(), second.texture.id());
+        assert_eq!(second.size, Vec2::new(8.0, 8.0));
+        assert_eq!(second.fit, BackgroundFit::Contain);
+        assert_eq!(second.dim, 25);
+
+        // A changed file invalidates the per-context cache and redecodes.
+        image::RgbaImage::from_pixel(16, 8, image::Rgba([0, 255, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let third = load_background(&ctx, &path, BackgroundFit::Cover, 0).unwrap();
+        assert_ne!(third.texture.id(), first.texture.id());
+        assert_eq!(third.size, Vec2::new(16.0, 8.0));
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn high_contrast_overrides_light_and_dark_palettes() {

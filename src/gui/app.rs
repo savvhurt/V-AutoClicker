@@ -1,6 +1,8 @@
 use std::borrow::Cow;
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -627,12 +629,11 @@ pub struct GuiApp {
     auto_check_pending: bool,
     auto_check_at: Option<Instant>,
     confirm_update: bool,
-    #[cfg_attr(not(windows), allow(dead_code))]
     start_hidden: bool,
     #[cfg(windows)]
     elevated: bool,
-    #[cfg(windows)]
     tray: Option<super::tray::Tray>,
+    tray_snapshot_key: Option<u64>,
     pipette: Option<Pipette>,
     pending_paste_at: Option<Instant>,
     recording_key: bool,
@@ -688,6 +689,7 @@ pub struct GuiApp {
     events: Receiver<Event>,
     worker: Option<thread::JoinHandle<()>>,
     worker_stop: Arc<AtomicBool>,
+    visible: Arc<AtomicBool>,
     saver: config::Saver,
 }
 
@@ -706,11 +708,13 @@ impl GuiApp {
         theme::set_reduce_motion(&ctx, config.reduce_motion);
         let _theme_warning = theme::install_choice(&ctx, initial_theme, &config.custom_themes);
         theme::set_glass_opacity(&ctx, config.glass_opacity);
+        let visible = Arc::new(AtomicBool::new(!start_hidden));
         let worker = Worker::spawn(
             ctx.clone(),
             config.hotkey.clone(),
             config.hold_hotkey.clone(),
             config.language,
+            visible.clone(),
         )
         .expect("failed to start the V-AutoClicker GUI IPC worker");
         let worker_stop = worker.stop_flag();
@@ -720,7 +724,6 @@ impl GuiApp {
         // removed before the next install starts.
         update::cleanup_stale_files();
 
-        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut app = Self {
             settings: config.settings.into(),
             tab: Tab::Clicks,
@@ -763,8 +766,8 @@ impl GuiApp {
             start_hidden,
             #[cfg(windows)]
             elevated: crate::platform::is_elevated(),
-            #[cfg(windows)]
             tray: None,
+            tray_snapshot_key: None,
             pipette: None,
             pending_paste_at: None,
             recording_key: false,
@@ -815,6 +818,7 @@ impl GuiApp {
             events: worker.events,
             worker: worker.handle,
             worker_stop,
+            visible,
             saver: config::Saver::new(),
         };
         if initial_theme != saved_theme {
@@ -823,30 +827,28 @@ impl GuiApp {
             app.save_config();
         }
 
-        #[cfg(windows)]
-        {
-            // Start the icon before the first frame: an autostart launch can be
-            // hidden, and a hidden winit window does not necessarily receive a
-            // natural redraw that would otherwise create the icon.
-            app.sync_tray(&ctx);
-            if app.start_hidden {
-                if app.tray.is_some() {
-                    ctx.request_repaint();
-                } else {
-                    // The tray icon could not be created. Never leave a hidden
-                    // process without any way to open or close it.
-                    app.start_hidden = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                }
+        // Start the icon before the first frame: an autostart launch can be
+        // hidden, and a hidden winit window does not necessarily receive a
+        // natural redraw that would otherwise create the icon.
+        app.sync_tray(&ctx);
+        if app.start_hidden {
+            if app.tray.is_some() {
+                ctx.request_repaint();
+            } else {
+                // The tray icon could not be created. Never leave a hidden
+                // process without any way to open or close it.
+                app.start_hidden = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             }
+        }
 
-            if !app.elevated {
-                let warning = app.t(Key::ElevationWarn).to_string();
-                app.notice = Some(match app.notice.take() {
-                    Some(existing) => format!("{existing}\n{warning}"),
-                    None => warning,
-                });
-            }
+        #[cfg(windows)]
+        if !app.elevated {
+            let warning = app.t(Key::ElevationWarn).to_string();
+            app.notice = Some(match app.notice.take() {
+                Some(existing) => format!("{existing}\n{warning}"),
+                None => warning,
+            });
         }
 
         app
@@ -924,6 +926,7 @@ impl GuiApp {
             self.hotkey.clone(),
             self.hold_hotkey.clone(),
             self.language,
+            self.visible.clone(),
         ) {
             Ok(worker) => {
                 self.worker_stop = worker.stop_flag();
@@ -1774,7 +1777,6 @@ impl GuiApp {
     fn set_language(&mut self, language: Language) {
         self.language = language;
         self.lang = language.resolve();
-        #[cfg(windows)]
         super::tray::set_language(self.lang);
         let _ = self.commands.send(Command::SetLanguage(language));
         self.save_config();
@@ -2020,42 +2022,87 @@ impl GuiApp {
         let _ = self.commands.send(Command::SetLanguage(self.language));
         let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
         let _ = self.commands.send(Command::SetHoldHotkey(String::new()));
-        #[cfg(windows)]
         super::tray::set_language(self.lang);
         self.mark_dirty();
         self.flush_settings();
         self.notice = Some(self.t(Key::DefaultsDone).to_string());
     }
 
-    #[cfg(windows)]
+    fn tray_running(&self) -> bool {
+        self.enabled
+            || self.starting
+            || self.start_guard.is_some()
+            || self.pending_toggle.is_some_and(|(start, _)| start)
+            || self.paused
+    }
+
+    fn tray_snapshot_key(&self) -> u64 {
+        tray_state_key(
+            self.online,
+            self.tray_running(),
+            self.paused,
+            self.lang,
+            &self.active_profile,
+            &self.profiles,
+        )
+    }
+
     fn sync_tray(&mut self, ctx: &egui::Context) {
-        super::tray::set_close_to_tray(self.minimize_to_tray);
+        let mut started = false;
         if self.minimize_to_tray {
             if self.tray.is_none() {
                 match super::tray::Tray::start(ctx.clone(), self.lang) {
                     Ok(tray) => {
                         self.tray = Some(tray);
+                        started = true;
                         self.notice = Some(self.t(Key::TrayEnabled).to_string());
                     }
                     Err(error) => {
                         self.minimize_to_tray = false;
+                        self.tray_snapshot_key = None;
                         self.notice = Some(self.fill(Key::TrayFailed, &[format!("{error:#}")]));
                         self.save_config();
                     }
                 }
             }
-        } else {
+        } else if self.tray.is_some() {
             self.tray = None;
+            self.tray_snapshot_key = None;
         }
 
         if self.tray.is_some() {
-            super::tray::set_snapshot(self.tray_snapshot());
+            // Rebuild the tray mirror only when the menu can actually look
+            // different. Hashing the small profile list avoids allocating a
+            // fresh snapshot every frame.
+            let key = self.tray_snapshot_key();
+            if started || self.tray_snapshot_key != Some(key) {
+                super::tray::set_snapshot(self.tray_snapshot());
+                self.tray_snapshot_key = Some(key);
+            }
+        } else {
+            self.tray_snapshot_key = None;
+        }
+    }
+
+    /// Intercept an OS close request when the window should hide to the tray.
+    /// The backend translates the close request to an egui viewport event, so
+    /// cancelling it works on every platform with the same code path.
+    fn handle_close_requested(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.viewport().close_requested()) {
+            return;
+        }
+        // Persist the draft even if the window is closed before the next
+        // debounce tick has a chance to save it.
+        self.save_config();
+        if self.minimize_to_tray && self.tray.is_some() && !super::tray::force_exit_requested() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.visible.store(false, Ordering::Relaxed);
         }
     }
 
     /// Mirror the parts of the session the tray menu shows: whether clicking
     /// is active and which profile is selected.
-    #[cfg(windows)]
     fn tray_snapshot(&self) -> super::tray::Snapshot {
         let mut profiles = Vec::with_capacity(Preset::ALL.len() + self.profiles.len());
         for preset in Preset::ALL {
@@ -2074,11 +2121,7 @@ impl GuiApp {
 
         super::tray::Snapshot {
             online: self.online,
-            running: self.enabled
-                || self.starting
-                || self.start_guard.is_some()
-                || self.pending_toggle.is_some_and(|(start, _)| start)
-                || self.paused,
+            running: self.tray_running(),
             paused: self.paused,
             profiles,
             active: self.active_profile.encode(),
@@ -2087,7 +2130,6 @@ impl GuiApp {
 
     /// Apply the quick actions picked in the tray menu. They run on the GUI
     /// thread so they use the same paths as the window controls.
-    #[cfg(windows)]
     fn poll_tray(&mut self, ctx: &egui::Context) {
         let actions = super::tray::take_actions();
         if actions.is_empty() {
@@ -2130,7 +2172,6 @@ impl GuiApp {
         ctx.request_repaint();
     }
 
-    #[cfg(windows)]
     fn tray_profile(&self, key: &str) -> Option<ActiveProfile> {
         let (kind, value) = key.split_once(':')?;
         match kind {
@@ -2591,11 +2632,15 @@ impl GuiApp {
                     },
                 );
             } else {
-                changed |=
-                    compact_choice_row(ui, self.t(Key::RowButton), self.t(Key::HintButton), |ui| {
+                changed |= compact_stacked_choice_row(
+                    ui,
+                    self.t(Key::RowButton),
+                    self.t(Key::HintButton),
+                    |ui| {
                         let options = self.button_options();
                         widgets::segmented(ui, "simple_mouse_button", &mut draft.button, &options)
-                    });
+                    },
+                );
             }
 
             ui.add_space(4.0);
@@ -3225,11 +3270,15 @@ impl GuiApp {
 
         if draft.mode != ClickMode::Keys {
             row_divider(ui);
-            changed |=
-                compact_choice_row(ui, self.t(Key::RowButton), self.t(Key::HintButton), |ui| {
+            changed |= compact_stacked_choice_row(
+                ui,
+                self.t(Key::RowButton),
+                self.t(Key::HintButton),
+                |ui| {
                     let options = self.button_options();
                     widgets::segmented(ui, "mouse_button", &mut draft.button, &options)
-                });
+                },
+            );
         }
 
         row_divider(ui);
@@ -5463,11 +5512,7 @@ impl GuiApp {
                 egui::WindowLevel::Normal
             }));
         }
-        #[cfg(windows)]
-        {
-            super::tray::set_language(self.lang);
-            super::tray::set_close_to_tray(self.minimize_to_tray);
-        }
+        super::tray::set_language(self.lang);
         let _ = self.commands.send(Command::SetLanguage(self.language));
         if hotkey_changed {
             let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
@@ -5843,8 +5888,7 @@ impl GuiApp {
             );
         }
 
-        #[cfg(windows)]
-        {
+        if super::tray::SUPPORTED {
             let mut tray = self.minimize_to_tray;
             let changed = compact_choice_row(
                 ui,
@@ -5866,43 +5910,44 @@ impl GuiApp {
                 }
                 self.save_config();
             }
+        }
 
-            if !self.elevated {
+        #[cfg(windows)]
+        if !self.elevated {
+            ui.add_space(2.0);
+            let mut restart = false;
+            // A warning frame matches the strips used by the other tabs
+            // instead of a loose red paragraph with a floating link.
+            theme::notice_frame(theme::warning()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(self.t(Key::ElevationWarn))
+                            .font(theme::sans(10.0))
+                            .color(theme::warning()),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(2.0);
-                let mut restart = false;
-                // A warning frame matches the strips used by the other tabs
-                // instead of a loose red paragraph with a floating link.
-                theme::notice_frame(theme::warning()).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(self.t(Key::ElevationWarn))
-                                .font(theme::sans(10.0))
-                                .color(theme::warning()),
-                        )
-                        .wrap(),
-                    );
-                    ui.add_space(2.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        restart = widgets::text_button(
-                            ui,
-                            self.t(Key::ElevationRestart),
-                            theme::accent(),
-                            theme::accent(),
-                        )
-                        .clicked();
-                    });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    restart = widgets::text_button(
+                        ui,
+                        self.t(Key::ElevationRestart),
+                        theme::accent(),
+                        theme::accent(),
+                    )
+                    .clicked();
                 });
-                if restart {
-                    match crate::platform::restart_elevated() {
-                        Ok(()) => {
-                            self.notice = Some(self.t(Key::ElevationRestarting).to_string());
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        Err(error) => {
-                            self.notice =
-                                Some(self.fill(Key::ElevationFailed, &[format!("{error:#}")]));
-                        }
+            });
+            if restart {
+                match crate::platform::restart_elevated() {
+                    Ok(()) => {
+                        self.notice = Some(self.t(Key::ElevationRestarting).to_string());
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(error) => {
+                        self.notice =
+                            Some(self.fill(Key::ElevationFailed, &[format!("{error:#}")]));
                     }
                 }
             }
@@ -7603,18 +7648,18 @@ impl GuiApp {
 
 impl egui_software_backend::App for GuiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _backend: &mut SoftwareBackend) {
-        if ui.ctx().input(|input| input.viewport().close_requested()) {
-            // Persist the draft even if the window is closed before the next
-            // debounce tick has a chance to save it.
-            self.save_config();
+        if !self.visible.swap(true, Ordering::Relaxed) {
+            // Returning from the tray: refresh the worker soon instead of
+            // waiting for a hidden-interval poll, and do not mistake the
+            // deliberate quiet period for a stalled worker.
+            self.last_status_at = Some(Instant::now());
+            let _ = self.commands.send(Command::Wake);
         }
+        self.handle_close_requested(ui.ctx());
 
         self.apply_auto_scale(ui.ctx());
-        #[cfg(windows)]
         self.sync_tray(ui.ctx());
-        #[cfg(windows)]
         self.poll_tray(ui.ctx());
-        #[cfg(windows)]
         if self.start_hidden {
             // If the tray icon could not be created, never leave the app
             // running without any window to interact with.
@@ -7734,6 +7779,17 @@ impl egui_software_backend::App for GuiApp {
                 .request_repaint_after(APPLY_DEBOUNCE.saturating_sub(changed_at.elapsed()));
         }
     }
+
+    /// Hidden windows only service the tray and worker state. No tessellation
+    /// or painting runs, so hiding to the tray keeps the process light.
+    fn hidden_ui(&mut self, ui: &mut egui::Ui, _backend: &mut SoftwareBackend) {
+        self.visible.store(false, Ordering::Relaxed);
+        self.handle_close_requested(ui.ctx());
+        self.poll_tray(ui.ctx());
+        self.drain_events(ui.ctx());
+        self.poll_save_errors();
+        self.sync_tray(ui.ctx());
+    }
 }
 
 impl Drop for GuiApp {
@@ -7754,7 +7810,7 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     // read again by the app, but the visibility and the initial layout have to
     // be known before the window is created.
     let loaded = config::load();
-    let start_hidden = start_hidden && cfg!(windows) && loaded.config.minimize_to_tray;
+    let start_hidden = start_hidden && super::tray::SUPPORTED && loaded.config.minimize_to_tray;
     let window = window_size(loaded.config.simple_mode);
     let min_window = min_window_size(loaded.config.simple_mode);
 
@@ -7855,6 +7911,42 @@ fn remove_unused_background_in(themes: &[CustomTheme], path: &Path, directory: &
     if path.starts_with(&directory) && path.is_file() {
         let _ = fs::remove_file(path);
     }
+}
+
+/// Stable fingerprint of every field in the tray snapshot. The GUI compares it
+/// before rebuilding the snapshot so an open menu with unchanged state costs
+/// only a few hash operations per frame. Preset ids are hashed too because the
+/// localized preset labels change with the language.
+fn tray_state_key(
+    online: bool,
+    running: bool,
+    paused: bool,
+    lang: Lang,
+    active: &ActiveProfile,
+    profiles: &[Profile],
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    online.hash(&mut hasher);
+    running.hash(&mut hasher);
+    paused.hash(&mut hasher);
+    lang.hash(&mut hasher);
+    match active {
+        ActiveProfile::Preset(preset) => {
+            0u8.hash(&mut hasher);
+            preset.id().hash(&mut hasher);
+        }
+        ActiveProfile::User(name) => {
+            1u8.hash(&mut hasher);
+            name.hash(&mut hasher);
+        }
+    }
+    for preset in Preset::ALL {
+        preset.id().hash(&mut hasher);
+    }
+    for profile in profiles {
+        profile.name.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn window_size(simple: bool) -> [f32; 2] {
@@ -8805,6 +8897,36 @@ fn update_supported() -> bool {
     crate::update::asset_name_for(std::env::consts::OS, std::env::consts::ARCH).is_some()
 }
 
+/// Choice row whose control needs the full card width, such as the five-way
+/// mouse button selector. The label sits above the control so long localized
+/// button names never squeeze it into unreadable slivers.
+fn compact_stacked_choice_row(
+    ui: &mut Ui,
+    title: &str,
+    hint: &str,
+    add: impl FnOnce(&mut Ui) -> bool,
+) -> bool {
+    let mut changed = false;
+    let row = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let width = ui.available_width();
+        let label =
+            ui.painter()
+                .layout_no_wrap(title.to_owned(), theme::sans_medium(13.0), theme::text());
+        let row_height = label.size().y + 4.0 + 32.0;
+        row_surface(ui, row_height);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, label.size().y), Sense::hover());
+        ui.painter().galley(
+            egui::pos2(rect.left(), rect.center().y - label.size().y * 0.5),
+            label,
+            theme::text(),
+        );
+        changed = add(ui);
+    });
+    let _ = row.response.on_hover_text(hint);
+    changed
+}
+
 fn compact_choice_row(
     ui: &mut Ui,
     title: &str,
@@ -8873,9 +8995,21 @@ fn hotkey_field(
         },
     ))
     .corner_radius(egui::CornerRadius::same(8))
+    .truncate()
     .min_size(Vec2::new(width, 28.0));
 
-    ui.add(button)
+    // `Button` grows past its minimum size when the text is wider, which the
+    // long French recording prompt used to do. Constraining the child UI keeps
+    // every field exactly the same width and lets the text elide inside it.
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, 28.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_max_width(width);
+            ui.add(button)
+        },
+    )
+    .inner
 }
 
 fn hotkey_label(combo: &str) -> String {
@@ -9168,6 +9302,275 @@ mod tests {
         );
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn layout_controls_fit_all_six_languages() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, Theme::Paper);
+        let langs = [
+            (Lang::En, "en"),
+            (Lang::Ru, "ru"),
+            (Lang::De, "de"),
+            (Lang::Fr, "fr"),
+            (Lang::Es, "es"),
+            (Lang::Pt, "pt"),
+        ];
+        // Smallest supported window: 400 px wide. The central panel removes
+        // 12 px on each side and a card adds 15 px of inner margin per side.
+        let min_row_width = MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
+        let tab_inner = (MIN_WINDOW_SIZE[0] - 24.0) / 4.0 - 6.0;
+        let control_width = min_row_width - LABEL_WIDTH - 8.0;
+        let toggle_inner = widgets::LAYOUT_TOGGLE_WIDTH - 12.0 - 17.0;
+        assert!(
+            7.0 * widgets::ICON_BUTTON_SIZE + 6.0 * 6.0 + 80.0 + 8.0 <= min_row_width + 0.5,
+            "profile actions must leave room for the summary at minimum width"
+        );
+
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                Vec2::new(440.0, 580.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            for (lang, code) in langs {
+                for key in [Key::TabClicks, Key::TabMode, Key::TabHotkeys, Key::TabSystem] {
+                    let label = i18n::title_case(i18n::tr(lang, key));
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), theme::sans_medium(11.5), theme::text())
+                        .size()
+                        .x;
+                    assert!(
+                        width <= tab_inner,
+                        "{code} tab label {label:?} is {width:.1} px, only {tab_inner:.1} px fit"
+                    );
+                }
+
+                for key in [Key::ModeSimple, Key::ModeAdvanced] {
+                    let label = i18n::title_case(i18n::tr(lang, key));
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), theme::sans_medium(11.0), theme::text())
+                        .size()
+                        .x;
+                    assert!(
+                        width <= toggle_inner,
+                        "{code} layout toggle {label:?} is {width:.1} px, only {toggle_inner:.1} px fit"
+                    );
+                }
+
+                let button_keys = [
+                    Key::ButtonLeft,
+                    Key::ButtonRight,
+                    Key::ButtonMiddle,
+                    Key::ButtonBack,
+                    Key::ButtonForward,
+                ];
+                let segment_inner = min_row_width / 5.0 - 6.0;
+                for key in button_keys {
+                    let label = i18n::title_case(i18n::tr(lang, key));
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), theme::sans_medium(11.0), theme::text())
+                        .size()
+                        .x;
+                    assert!(
+                        width <= segment_inner,
+                        "{code} mouse button {label:?} is {width:.1} px, only {segment_inner:.1} px fit"
+                    );
+                }
+
+                let preset_inner = control_width / 4.0 - 6.0;
+                for key in [
+                    Key::PresetDuration30,
+                    Key::PresetDuration60,
+                    Key::PresetDuration300,
+                    Key::PresetDuration900,
+                ] {
+                    let label = i18n::tr(lang, key);
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.to_string(), theme::sans_medium(11.0), theme::text())
+                        .size()
+                        .x;
+                    assert!(
+                        width <= preset_inner,
+                        "{code} duration preset {label:?} is {width:.1} px, only {preset_inner:.1} px fit"
+                    );
+                }
+
+                let multi_inner = control_width / 3.0 - 6.0;
+                for key in [Key::MultiOne, Key::MultiDouble, Key::MultiTriple] {
+                    let label = i18n::title_case(i18n::tr(lang, key));
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), theme::sans_medium(11.0), theme::text())
+                        .size()
+                        .x;
+                    assert!(
+                        width <= multi_inner,
+                        "{code} multi-click {label:?} is {width:.1} px, only {multi_inner:.1} px fit"
+                    );
+                }
+
+                ui.scope(|ui| {
+                    ui.set_width(min_row_width);
+                    let before = ui.cursor().min.y;
+                    let mut selected = Button::Left;
+                    let options: Vec<(Button, String)> = [
+                        Button::Left,
+                        Button::Right,
+                        Button::Middle,
+                        Button::Back,
+                        Button::Forward,
+                    ]
+                    .into_iter()
+                    .zip(button_keys)
+                    .map(|(button, key)| (button, i18n::title_case(i18n::tr(lang, key))))
+                    .collect();
+                    let _ = compact_stacked_choice_row(
+                        ui,
+                        i18n::tr(lang, Key::RowButton),
+                        "",
+                        |ui| {
+                            widgets::segmented(ui, ("layout_probe", code), &mut selected, &options)
+                        },
+                    );
+                    let stacked_height = ui.cursor().min.y - before;
+                    let max_row_height = [Key::RowSpeed, Key::RowRandomInterval]
+                        .into_iter()
+                        .map(|key| {
+                            ui.painter()
+                                .layout(
+                                    row_title_static(lang, key),
+                                    theme::sans_medium(13.0),
+                                    theme::text(),
+                                    LABEL_WIDTH,
+                                )
+                                .size()
+                                .y
+                                .max(ROW_HEIGHT)
+                        })
+                        .fold(ROW_HEIGHT, f32::max);
+                    // Central panel margins + header card + gap + Simple card.
+                    let simple_height = 20.0
+                        + 22.0
+                        + 46.0
+                        + 8.0
+                        + 22.0
+                        + stacked_height
+                        + 4.0
+                        + max_row_height;
+                    assert!(
+                        simple_height <= SIMPLE_WINDOW_SIZE[1],
+                        "{code} Simple layout needs {simple_height:.1} px, window is {} px",
+                        SIMPLE_WINDOW_SIZE[1]
+                    );
+                });
+
+                ui.scope(|ui| {
+                    ui.set_width(min_row_width - 60.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let response = hotkey_field(
+                            ui,
+                            "",
+                            true,
+                            i18n::tr(lang, Key::RecordWaiting),
+                            i18n::tr(lang, Key::NotSet),
+                        );
+                        assert!(
+                            response.rect.width() <= 140.0 + 0.01,
+                            "{code} recording hotkey field grew to {:.1} px",
+                            response.rect.width()
+                        );
+                    });
+                });
+            }
+        });
+    }
+
+    fn row_title_static(lang: Lang, key: Key) -> String {
+        let unit = match key {
+            Key::RowSpeed => Some("CPS"),
+            Key::RowHold | Key::RowDelay | Key::RowRandomInterval | Key::RowInterval => {
+                Some(i18n::tr(lang, Key::UnitMs))
+            }
+            Key::RowDuration => Some(i18n::tr(lang, Key::UnitSeconds)),
+            Key::RowJitter => Some("%"),
+            Key::RowLimit => Some(i18n::tr(lang, Key::UnitPieces)),
+            _ => None,
+        };
+        match unit {
+            Some(u) => format!("{} ({u})", i18n::tr(lang, key)),
+            None => i18n::tr(lang, key).to_string(),
+        }
+    }
+
+    #[test]
+    fn tray_state_key_changes_with_snapshot_inputs() {
+        let profiles = vec![Profile::new("Work", Settings::default())];
+        let active = ActiveProfile::Preset(Preset::ALL[0]);
+        let base = tray_state_key(true, true, false, Lang::En, &active, &profiles);
+        assert_eq!(
+            base,
+            tray_state_key(true, true, false, Lang::En, &active, &profiles)
+        );
+
+        assert_ne!(
+            base,
+            tray_state_key(false, true, false, Lang::En, &active, &profiles)
+        );
+        assert_ne!(
+            base,
+            tray_state_key(true, false, false, Lang::En, &active, &profiles)
+        );
+        assert_ne!(
+            base,
+            tray_state_key(true, true, true, Lang::En, &active, &profiles)
+        );
+        assert_ne!(
+            base,
+            tray_state_key(true, true, false, Lang::Ru, &active, &profiles)
+        );
+        assert_ne!(
+            base,
+            tray_state_key(
+                true,
+                true,
+                false,
+                Lang::En,
+                &ActiveProfile::User("Work".to_string()),
+                &profiles
+            )
+        );
+        assert_ne!(
+            base,
+            tray_state_key(
+                true,
+                true,
+                false,
+                Lang::En,
+                &active,
+                &[Profile::new("Renamed", Settings::default())]
+            )
+        );
+        assert_ne!(
+            base,
+            tray_state_key(
+                true,
+                true,
+                false,
+                Lang::En,
+                &active,
+                &[
+                    Profile::new("Work", Settings::default()),
+                    Profile::new("Second", Settings::default())
+                ]
+            )
+        );
     }
 
     #[test]

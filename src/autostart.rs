@@ -40,7 +40,7 @@ pub fn is_enabled() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub fn set_enabled(enabled: bool, _start_hidden: bool) -> Result<()> {
+pub fn set_enabled(enabled: bool, start_hidden: bool) -> Result<()> {
     let executable = env::current_exe().context("cannot resolve the current executable path")?;
 
     if enabled {
@@ -55,7 +55,7 @@ pub fn set_enabled(enabled: bool, _start_hidden: bool) -> Result<()> {
 
         // Start the GUI, not a detached daemon: the tray setting lives in the
         // GUI config and the window is where the user expects the app.
-        let entry = desktop_entry(&executable, true);
+        let entry = desktop_entry(&executable, true, start_hidden);
         write_atomic(&path, entry.as_bytes())
     } else {
         match autostart_path() {
@@ -91,7 +91,7 @@ fn install_menu_entry(executable: &Path) -> Result<()> {
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
 
-    let entry = desktop_entry(executable, false);
+    let entry = desktop_entry(executable, false, false);
     write_atomic(&path, entry.as_bytes())
 }
 
@@ -159,15 +159,20 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Autostart entries ask the session to start the hidden GUI and stay out of
 /// "Open With" lists; menu entries advertise their category instead.
 #[cfg(target_os = "linux")]
-fn desktop_entry(executable: &Path, autostart: bool) -> String {
+fn desktop_entry(executable: &Path, autostart: bool, start_hidden: bool) -> String {
     let extra = if autostart {
         "X-GNOME-Autostart-enabled=true\nNoDisplay=false\n"
     } else {
         "Categories=Utility;\n"
     };
+    let hidden = if autostart && start_hidden {
+        " --hidden"
+    } else {
+        ""
+    };
     format!(
         "[Desktop Entry]\nType=Application\nName={NAME}\n\
-         Comment=Virtual mouse autoclicker\nExec={}\nIcon={ICON_NAME}\n\
+         Comment=Virtual mouse autoclicker\nExec={}{hidden}\nIcon={ICON_NAME}\n\
          Terminal=false\n{extra}",
         desktop_quote(executable)
     )
@@ -301,5 +306,22 @@ mod tests {
     fn desktop_quoting_escapes_special_characters() {
         let quoted = desktop_quote(Path::new("/opt/my app/$bin\"x%y"));
         assert_eq!(quoted, "\"/opt/my app/\\$bin\\\"x%%y\"");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn autostart_entry_starts_hidden_only_when_requested() {
+        let executable = Path::new("/opt/v-autoclicker/v-autoclicker");
+        let hidden = desktop_entry(executable, true, true);
+        assert!(hidden.contains("Exec=\"/opt/v-autoclicker/v-autoclicker\" --hidden\n"));
+        assert!(hidden.contains("X-GNOME-Autostart-enabled=true"));
+
+        let visible = desktop_entry(executable, true, false);
+        assert!(visible.contains("Exec=\"/opt/v-autoclicker/v-autoclicker\"\n"));
+
+        let menu = desktop_entry(executable, false, true);
+        assert!(menu.contains("Exec=\"/opt/v-autoclicker/v-autoclicker\"\n"));
+        assert!(menu.contains("Categories=Utility;"));
+        assert!(!menu.contains("X-GNOME-Autostart-enabled"));
     }
 }

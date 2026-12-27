@@ -4,7 +4,6 @@ mod diagnostics;
 mod profiles;
 mod theme;
 mod theme_io;
-#[cfg(windows)]
 mod tray;
 mod widgets;
 mod worker;
