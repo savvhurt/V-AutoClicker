@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 
-use super::{Action, Snapshot, language, push_action, snapshot, tray_tooltip};
+use super::{Action, language, push_action, snapshot, tray_tooltip};
 use crate::i18n::{Key, Lang};
 use crate::platform::wide;
 

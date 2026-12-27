@@ -6,7 +6,9 @@
 //! platform probes so tests can feed synthetic states.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(target_os = "linux", test))]
+use std::path::PathBuf;
 
 use crate::chat::{DiagnosticItem, DiagnosticKind, DiagnosticLevel};
 
@@ -230,12 +232,14 @@ fn path_writable(path: &Path) -> bool {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn module_loaded_from(modules: &str) -> bool {
     modules
         .lines()
         .any(|line| line.split_whitespace().next() == Some("uinput"))
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn find_udev_rule(directories: &[PathBuf]) -> bool {
     for directory in directories {
         let Ok(entries) = fs::read_dir(directory) else {
