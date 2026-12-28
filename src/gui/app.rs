@@ -15,7 +15,7 @@ use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
 use super::config::{
     self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_CUSTOM_THEMES,
-    MAX_THEME_NAME_CHARS, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, ThemeChoice,
+    MAX_THEME_NAME_CHARS, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, ThemeChoice, UiLayout,
     format_hex_color,
 };
 use super::profiles::{self, ActiveProfile, Preset, Profile};
@@ -55,6 +55,11 @@ const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 480.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 514.0];
 const SIMPLE_WINDOW_SIZE: [f32; 2] = [400.0, 225.0];
 const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 218.0];
+const UNIFIED_WINDOW_SIZE: [f32; 2] = [960.0, 620.0];
+const UNIFIED_MIN_WINDOW_SIZE: [f32; 2] = [840.0, 520.0];
+const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
+const UNIFIED_COLUMN_GAP: f32 = 12.0;
+const UNIFIED_SETTINGS_WIDTH: f32 = 460.0;
 /// Width reserved for the title column. It is wide enough for the longest
 /// translations at the normal font size, and labels wrap instead of running
 /// into the controls when a language needs more room.
@@ -635,6 +640,8 @@ pub struct GuiApp {
     lang: Lang,
     applied_scale: Option<f32>,
     simple_mode: bool,
+    ui_layout: UiLayout,
+    settings_open: bool,
     always_on_top: bool,
     minimize_to_tray: bool,
     check_updates: bool,
@@ -766,6 +773,8 @@ impl GuiApp {
             lang,
             applied_scale: None,
             simple_mode: config.simple_mode,
+            ui_layout: config.ui_layout,
+            settings_open: false,
             // Keep the saved preference on unsupported sessions (Wayland) so
             // switching back to X11 or Windows restores it at startup.
             always_on_top: config.always_on_top,
@@ -1672,6 +1681,7 @@ impl GuiApp {
                 interface_scale: self.interface_scale,
                 language: self.language,
                 simple_mode: self.simple_mode,
+                ui_layout: self.ui_layout,
                 always_on_top: self.always_on_top,
                 minimize_to_tray: self.minimize_to_tray,
                 check_updates: self.check_updates,
@@ -1801,7 +1811,7 @@ impl GuiApp {
 
     fn apply_auto_scale(&mut self, ctx: &egui::Context) {
         let monitor = ctx.input(|input| input.viewport().monitor_size);
-        let size = window_size(self.simple_mode);
+        let size = window_size(self.simple_mode, self.ui_layout);
         let current = ctx.zoom_factor();
         let scale = if self.interface_scale > 0.0 {
             manual_scale_for(monitor, current, size, self.interface_scale)
@@ -1821,7 +1831,12 @@ impl GuiApp {
         // its designed points after zooming.
         if self.applied_scale != Some(scale) {
             self.applied_scale = Some(scale);
-            set_viewport_size(ctx, size, min_window_size(self.simple_mode), scale);
+            set_viewport_size(
+                ctx,
+                size,
+                min_window_size(self.simple_mode, self.ui_layout),
+                scale,
+            );
         }
     }
 
@@ -1838,7 +1853,30 @@ impl GuiApp {
         }
 
         let scale = ctx.zoom_factor();
-        set_viewport_size(ctx, window_size(simple), min_window_size(simple), scale);
+        set_viewport_size(
+            ctx,
+            window_size(simple, self.ui_layout),
+            min_window_size(simple, self.ui_layout),
+            scale,
+        );
+    }
+
+    fn set_ui_layout(&mut self, ctx: &egui::Context, layout: UiLayout) {
+        if self.ui_layout == layout {
+            return;
+        }
+        self.ui_layout = layout;
+        self.settings_open = false;
+        self.save_config();
+        if !self.simple_mode {
+            let scale = ctx.zoom_factor();
+            set_viewport_size(
+                ctx,
+                window_size(false, layout),
+                min_window_size(false, layout),
+                scale,
+            );
+        }
     }
 
     fn set_always_on_top(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -2415,10 +2453,17 @@ impl GuiApp {
     }
 
     fn draw_session_summary(&mut self, ui: &mut Ui) {
-        let mut copy = false;
         ui.add_space(2.0);
         row_divider(ui);
         ui.add_space(4.0);
+        self.draw_session_history_body(ui);
+    }
+
+    /// Title, copy action and recent-session list. Shared by the classic
+    /// Clicks tab footer and the unified top-bar history popover.
+    fn draw_session_history_body(&mut self, ui: &mut Ui) {
+        let mut copy = false;
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(i18n::title_case(self.t(Key::SessionSummaryTitle)))
@@ -2580,6 +2625,436 @@ impl GuiApp {
         }
         if pause_resume {
             self.request_pause_resume();
+        }
+    }
+
+    /// Unified experimental layout: a wide session bar on top and the merged
+    /// Clicks + Mode controls in two horizontal columns. Settings live in a
+    /// slide-out drawer instead of tabs.
+    fn draw_unified_ui(&mut self, ui: &mut Ui) {
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(ui.available_width().min(UNIFIED_CONTENT_WIDTH));
+            self.draw_unified_top_bar(ui);
+            if self.notice_visible() {
+                ui.add_space(8.0);
+                self.draw_notice(ui);
+            }
+            ui.add_space(10.0);
+            self.draw_unified_columns(ui);
+        });
+    }
+
+    fn draw_unified_top_bar(&mut self, ui: &mut Ui) {
+        let mut toggle_settings = false;
+        let mut toggle_simple = false;
+        let mut toggle_pin = false;
+        let mut open_chat = false;
+        let mut pause_resume = false;
+        let mut history_response = None;
+
+        theme::card_show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            let pinned = always_on_top_supported();
+            let can_pause = self.online && (self.enabled || self.paused);
+            let gap = 5.0;
+            let controls_width = widgets::SETTINGS_BUTTON_WIDTH
+                + gap
+                + widgets::LAYOUT_TOGGLE_WIDTH
+                + if pinned {
+                    gap + widgets::ICON_BUTTON_SIZE
+                } else {
+                    0.0
+                }
+                + gap
+                + widgets::ICON_BUTTON_SIZE
+                + gap
+                + widgets::ICON_BUTTON_SIZE
+                + if self.chat_experimental {
+                    gap + widgets::ICON_BUTTON_SIZE
+                } else {
+                    0.0
+                }
+                + if can_pause {
+                    gap + widgets::ICON_BUTTON_SIZE
+                } else {
+                    0.0
+                };
+            let controls_rect = egui::Rect::from_min_size(
+                egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
+                Vec2::new(controls_width, 30.0),
+            );
+
+            self.draw_hero(ui, controls_width + 10.0);
+            self.draw_metrics(ui);
+
+            let mut controls = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(controls_rect)
+                    .layout(Layout::right_to_left(Align::Min)),
+            );
+            let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
+            if widgets::settings_button(&mut controls, &settings_label)
+                .on_hover_text(self.t(Key::SettingsTitle))
+                .clicked()
+            {
+                toggle_settings = true;
+            }
+
+            controls.add_space(gap);
+            let simple_label = i18n::title_case(self.t(Key::ModeSimple));
+            if widgets::layout_toggle(&mut controls, &simple_label)
+                .on_hover_text(self.t(Key::HintLayout))
+                .clicked()
+            {
+                toggle_simple = true;
+            }
+
+            if pinned {
+                controls.add_space(gap);
+                if widgets::pin_button(&mut controls, self.always_on_top)
+                    .on_hover_text(self.t(Key::RowAlwaysOnTop))
+                    .clicked()
+                {
+                    toggle_pin = true;
+                }
+            }
+
+            controls.add_space(gap);
+            history_response = Some(widgets::icon_button(
+                &mut controls,
+                widgets::Icon::History,
+                self.t(Key::SessionSummaryTitle),
+                false,
+            ));
+
+            if self.chat_experimental {
+                controls.add_space(gap);
+                if widgets::icon_button(
+                    &mut controls,
+                    widgets::Icon::Chat,
+                    self.t(Key::ChatOpen),
+                    false,
+                )
+                .clicked()
+                {
+                    open_chat = true;
+                }
+            }
+
+            if can_pause {
+                controls.add_space(gap);
+                let (icon, tooltip) = if self.paused {
+                    (widgets::Icon::Play, self.t(Key::Resume))
+                } else {
+                    (widgets::Icon::Pause, self.t(Key::Pause))
+                };
+                if widgets::icon_button(&mut controls, icon, tooltip, false).clicked() {
+                    pause_resume = true;
+                }
+            }
+        });
+
+        if toggle_settings {
+            self.settings_open = !self.settings_open;
+        }
+        if toggle_simple {
+            self.set_simple_mode(ui.ctx(), true);
+        }
+        if toggle_pin {
+            let enabled = !self.always_on_top;
+            self.set_always_on_top(ui.ctx(), enabled);
+        }
+        if open_chat {
+            self.open_chat(ui.ctx());
+        }
+        if pause_resume {
+            self.request_pause_resume();
+        }
+
+        if let Some(response) = history_response {
+            egui::Popup::from_toggle_button_response(&response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::BOTTOM_END)
+                .gap(6.0)
+                .frame(theme::card())
+                .width(360.0)
+                .show(|ui| {
+                    ui.set_width(ui.available_width());
+                    self.draw_session_history_body(ui);
+                });
+        }
+    }
+
+    fn draw_unified_columns(&mut self, ui: &mut Ui) {
+        let gap = UNIFIED_COLUMN_GAP;
+        let width = ui.available_width();
+        let height = ui.available_height();
+        let column_width = ((width - gap) / 2.0).max(240.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                Vec2::new(column_width, height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(column_width);
+                    self.draw_unified_panel(
+                        ui,
+                        "01",
+                        Key::UnifiedTargets,
+                        "targets",
+                        Self::draw_mode_tab,
+                    );
+                },
+            );
+            ui.allocate_ui_with_layout(
+                Vec2::new(column_width, height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(column_width);
+                    self.draw_unified_panel(
+                        ui,
+                        "02",
+                        Key::UnifiedParameters,
+                        "parameters",
+                        Self::draw_clicks_controls,
+                    );
+                },
+            );
+        });
+    }
+
+    fn draw_unified_panel(
+        &mut self,
+        ui: &mut Ui,
+        index: &str,
+        title: Key,
+        salt: &'static str,
+        body: fn(&mut Self, &mut Ui),
+    ) {
+        theme::card_show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let full_height = ui.available_height();
+            ui.set_min_height(full_height);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(index)
+                        .font(theme::mono_medium(9.5))
+                        .color(theme::accent()),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(self.t(title))
+                        .font(theme::sans_medium(10.0))
+                        .color(theme::muted()),
+                );
+            });
+            ui.add_space(4.0);
+            theme::rule(ui);
+            ui.add_space(6.0);
+            let body_height = (full_height - 36.0).max(120.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("unified_column_scroll", salt))
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    body(self, ui);
+                });
+        });
+    }
+
+    /// True while a dialog/modal layer sits above the unified settings drawer.
+    /// Escape then belongs to that topmost layer, not the drawer.
+    fn overlay_modal_open(&self) -> bool {
+        let base = self.profile_dialog.is_some()
+            || self.config_dialog.is_some()
+            || self.theme_gallery
+            || self.theme_editor.is_some()
+            || self.theme_delete.is_some()
+            || self.theme_dialog.is_some()
+            || self.file_picker.is_some()
+            || self.chat.open
+            || self.confirm_update
+            || self.confirm_defaults
+            || self.confirm_profile_delete;
+        #[cfg(not(windows))]
+        let open = base || self.confirm_quit;
+        #[cfg(windows)]
+        let open = base;
+        open
+    }
+
+    fn draw_unified_settings_overlay(&mut self, ctx: &egui::Context) {
+        if self.settings_open
+            && !self.overlay_modal_open()
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            self.settings_open = false;
+        }
+
+        let t = ctx.animate_bool_with_time(
+            egui::Id::new("unified_settings_slide"),
+            self.settings_open,
+            theme::motion_time(0.22),
+        );
+        if !self.settings_open && t <= 0.001 {
+            return;
+        }
+
+        let screen = ctx.content_rect();
+        let width = (screen.width() * 0.48)
+            .clamp(400.0, UNIFIED_SETTINGS_WIDTH)
+            .min((screen.width() - 24.0).max(280.0));
+        let panel_left = screen.right() - 10.0 - (width + 10.0) * t;
+        let panel_rect = egui::Rect::from_min_max(
+            egui::pos2(panel_left, screen.top() + 10.0),
+            egui::pos2(panel_left + width, screen.bottom() - 10.0),
+        );
+
+        let mut close = false;
+        #[cfg(not(windows))]
+        let mut quit = false;
+        egui::Area::new(egui::Id::new("unified_settings_overlay"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let _ = ui.allocate_exact_size(screen.size(), Sense::hover());
+                let backdrop = egui::Rect::from_min_max(
+                    screen.min,
+                    egui::pos2(panel_rect.left().min(screen.right()), screen.bottom()),
+                );
+                if backdrop.width() > 0.0 {
+                    ui.painter().rect_filled(
+                        backdrop,
+                        egui::CornerRadius::ZERO,
+                        theme::alpha(
+                            Color32::from_rgb(0, 0, 0),
+                            (90.0 * t).round().clamp(0.0, 255.0) as u8,
+                        ),
+                    );
+                    if ui
+                        .interact(
+                            backdrop,
+                            ui.id().with("unified_settings_backdrop"),
+                            Sense::click(),
+                        )
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                }
+
+                let mut panel_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(panel_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                panel_ui.set_clip_rect(screen);
+                let modal = theme::dialog().show(&mut panel_ui, |ui| {
+                    let inner_width = (panel_rect.width() - 48.0).max(220.0);
+                    let inner_height = (panel_rect.height() - 48.0).max(180.0);
+                    ui.set_width(inner_width);
+                    ui.set_min_height(inner_height);
+
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(i18n::title_case(self.t(Key::SettingsTitle)))
+                                .font(theme::sans_semibold(18.0))
+                                .color(theme::text()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_button(
+                                ui,
+                                widgets::Icon::Close,
+                                self.t(Key::SettingsClose),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.add_space(2.0);
+                    theme::rule(ui);
+                    ui.add_space(2.0);
+
+                    let scroll_height = (inner_height - 40.0).max(120.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("unified_settings_scroll")
+                        .max_height(scroll_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            section_label(ui, self.t(Key::TabHotkeys));
+                            self.draw_hotkeys_tab(ui);
+
+                            section_label(ui, self.t(Key::TabSystem));
+                            self.draw_system_tab(ui);
+
+                            #[cfg(not(windows))]
+                            {
+                                ui.add_space(8.0);
+                                row_divider(ui);
+                                ui.add_space(8.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 7.0;
+                                    let (dot, _) =
+                                        ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        dot.center(),
+                                        3.0,
+                                        if self.online {
+                                            theme::accent()
+                                        } else {
+                                            theme::dim()
+                                        },
+                                    );
+                                    let status = i18n::title_case(self.t(if self.online {
+                                        Key::DaemonRunning
+                                    } else {
+                                        Key::DaemonStopped
+                                    }));
+                                    let response = ui.label(
+                                        RichText::new(status)
+                                            .font(theme::sans_medium(10.5))
+                                            .color(theme::muted()),
+                                    );
+                                    if let Some(reason) = &self.offline_reason {
+                                        let _ = response.on_hover_text(reason);
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.add_enabled_ui(self.online, |ui| {
+                                            let label = i18n::title_case(self.t(Key::QuitDaemon));
+                                            if widgets::text_button(
+                                                ui,
+                                                &label,
+                                                theme::muted(),
+                                                theme::danger(),
+                                            )
+                                            .clicked()
+                                            {
+                                                quit = true;
+                                            }
+                                        });
+                                    });
+                                });
+                            }
+                        });
+                });
+                if theme::glass() {
+                    theme::paint_dialog_edge(ctx, panel_ui.layer_id(), modal.response.rect);
+                }
+            });
+
+        if close {
+            self.settings_open = false;
+        }
+        #[cfg(not(windows))]
+        if quit {
+            self.settings_open = false;
+            self.confirm_quit = true;
         }
     }
 
@@ -3167,6 +3642,13 @@ impl GuiApp {
     }
 
     fn draw_clicks_tab(&mut self, ui: &mut Ui) {
+        self.draw_clicks_controls(ui);
+        self.draw_session_summary(ui);
+    }
+
+    /// Click-parameter controls without the session-history footer, so the
+    /// unified layout can place them in its right-hand column.
+    fn draw_clicks_controls(&mut self, ui: &mut Ui) {
         // The mode-specific rows plus their hints should fit without scrolling
         // at the default window sizes. The card layout adds padding, so use the
         // compact rhythm below 600 px and let only the minimum-height window
@@ -3432,8 +3914,6 @@ impl GuiApp {
                 );
             });
         }
-
-        self.draw_session_summary(ui);
 
         if changed {
             self.settings = draft;
@@ -5470,6 +5950,7 @@ impl GuiApp {
         let loaded = config::load();
         let config = loaded.config;
         let simple_changed = self.simple_mode != config.simple_mode;
+        let layout_changed = self.ui_layout != config.ui_layout;
         let on_top_changed = self.always_on_top != config.always_on_top;
         let hotkey_changed = self.hotkey != config.hotkey;
         let hold_hotkey_changed = self.hold_hotkey != config.hold_hotkey;
@@ -5486,6 +5967,8 @@ impl GuiApp {
         self.language = config.language;
         self.lang = self.language.resolve();
         self.simple_mode = config.simple_mode;
+        self.ui_layout = config.ui_layout;
+        self.settings_open = false;
         self.always_on_top = config.always_on_top;
         self.minimize_to_tray = config.minimize_to_tray;
         self.check_updates = config.check_updates;
@@ -5513,12 +5996,12 @@ impl GuiApp {
         theme::set_reduce_motion(ctx, config.reduce_motion);
         theme::set_glass_opacity(ctx, config.glass_opacity);
         self.apply_theme(ctx, config.theme);
-        if simple_changed {
+        if simple_changed || layout_changed {
             let scale = ctx.zoom_factor();
             set_viewport_size(
                 ctx,
-                window_size(self.simple_mode),
-                min_window_size(self.simple_mode),
+                window_size(self.simple_mode, self.ui_layout),
+                min_window_size(self.simple_mode, self.ui_layout),
                 scale,
             );
         }
@@ -5714,6 +6197,7 @@ impl GuiApp {
                 Key::RowProfile,
                 Key::RowLanguage,
                 Key::RowInterfaceScale,
+                Key::RowUnifiedUi,
                 Key::RowTheme,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
@@ -5763,6 +6247,27 @@ impl GuiApp {
         if scale_changed {
             self.interface_scale = scale;
             self.save_config();
+        }
+
+        let mut unified = self.ui_layout == UiLayout::Unified;
+        let layout_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowUnifiedUi),
+            self.t(Key::HintUnifiedUi),
+            |ui| {
+                widgets::checkbox(ui, &mut unified, self.t(Key::Enabled));
+                unified != (self.ui_layout == UiLayout::Unified)
+            },
+        );
+        if layout_changed {
+            self.set_ui_layout(
+                ui.ctx(),
+                if unified {
+                    UiLayout::Unified
+                } else {
+                    UiLayout::Classic
+                },
+            );
         }
 
         self.refresh_theme_thumbs(ui.ctx());
@@ -7739,11 +8244,13 @@ impl egui_software_backend::App for GuiApp {
 
         theme::paint_backdrop(ui);
 
+        let unified = !self.simple_mode && self.ui_layout == UiLayout::Unified;
+
         // Reserve the footer before the central panel: nesting the bottom panel
         // inside the central panel makes the content area keep its full height
         // instead of shrinking around the footer.
         #[cfg(not(windows))]
-        if !self.simple_mode {
+        if !self.simple_mode && !unified {
             // Keep the footer pinned as a slim status line instead of a second
             // card, so the content panel reads as the main surface.
             egui::Panel::bottom("daemon_footer")
@@ -7772,47 +8279,55 @@ impl egui_software_backend::App for GuiApp {
                     .inner_margin(Margin::symmetric(12, 10)),
             )
             .show_inside(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                    let advanced = !self.simple_mode;
-                    self.draw_header(ui, advanced);
-                    ui.add_space(8.0);
-
-                    if advanced {
-                        // The neutral "ready" strip is only reassurance; skip
-                        // it so the compact window does not spend a whole row
-                        // on a message the footer already covers. Errors and
-                        // warnings still get their own strip.
-                        if self.notice_visible() {
-                            self.draw_notice(ui);
-                            ui.add_space(6.0);
-                        }
-                        self.draw_tabs(ui);
+                if unified {
+                    self.draw_unified_ui(ui);
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
+                        let advanced = !self.simple_mode;
+                        self.draw_header(ui, advanced);
                         ui.add_space(8.0);
 
-                        theme::card_show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            // Fill the viewport so a short tab does not leave a
-                            // bare gap between the card and the footer.
-                            ui.set_min_height(ui.available_height());
-                            egui::ScrollArea::vertical()
-                                .id_salt(("tab_scroll", self.tab))
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    match self.tab {
-                                        Tab::Clicks => self.draw_clicks_tab(ui),
-                                        Tab::Mode => self.draw_mode_tab(ui),
-                                        Tab::Hotkeys => self.draw_hotkeys_tab(ui),
-                                        Tab::System => self.draw_system_tab(ui),
-                                    }
-                                });
-                        });
-                    } else {
-                        self.draw_simple_body(ui);
-                    }
-                });
+                        if advanced {
+                            // The neutral "ready" strip is only reassurance; skip
+                            // it so the compact window does not spend a whole row
+                            // on a message the footer already covers. Errors and
+                            // warnings still get their own strip.
+                            if self.notice_visible() {
+                                self.draw_notice(ui);
+                                ui.add_space(6.0);
+                            }
+                            self.draw_tabs(ui);
+                            ui.add_space(8.0);
+
+                            theme::card_show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                // Fill the viewport so a short tab does not leave a
+                                // bare gap between the card and the footer.
+                                ui.set_min_height(ui.available_height());
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("tab_scroll", self.tab))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        match self.tab {
+                                            Tab::Clicks => self.draw_clicks_tab(ui),
+                                            Tab::Mode => self.draw_mode_tab(ui),
+                                            Tab::Hotkeys => self.draw_hotkeys_tab(ui),
+                                            Tab::System => self.draw_system_tab(ui),
+                                        }
+                                    });
+                            });
+                        } else {
+                            self.draw_simple_body(ui);
+                        }
+                    });
+                }
             });
+
+        if unified {
+            self.draw_unified_settings_overlay(ui.ctx());
+        }
 
         #[cfg(not(windows))]
         self.draw_quit_confirmation(ui.ctx());
@@ -7868,8 +8383,8 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     // be known before the window is created.
     let loaded = config::load();
     let start_hidden = start_hidden && super::tray::SUPPORTED && loaded.config.minimize_to_tray;
-    let window = window_size(loaded.config.simple_mode);
-    let min_window = min_window_size(loaded.config.simple_mode);
+    let window = window_size(loaded.config.simple_mode, loaded.config.ui_layout);
+    let min_window = min_window_size(loaded.config.simple_mode, loaded.config.ui_layout);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("v-autoclicker")
@@ -8006,17 +8521,21 @@ fn tray_state_key(
     hasher.finish()
 }
 
-fn window_size(simple: bool) -> [f32; 2] {
+fn window_size(simple: bool, layout: UiLayout) -> [f32; 2] {
     if simple {
         SIMPLE_WINDOW_SIZE
+    } else if layout == UiLayout::Unified {
+        UNIFIED_WINDOW_SIZE
     } else {
         WINDOW_SIZE
     }
 }
 
-fn min_window_size(simple: bool) -> [f32; 2] {
+fn min_window_size(simple: bool, layout: UiLayout) -> [f32; 2] {
     if simple {
         SIMPLE_MIN_WINDOW_SIZE
+    } else if layout == UiLayout::Unified {
+        UNIFIED_MIN_WINDOW_SIZE
     } else {
         MIN_WINDOW_SIZE
     }
@@ -9182,6 +9701,22 @@ mod tests {
     }
 
     #[test]
+    fn window_sizes_follow_layout_and_simple_mode() {
+        assert_eq!(window_size(false, UiLayout::Unified), UNIFIED_WINDOW_SIZE);
+        assert_eq!(
+            min_window_size(false, UiLayout::Unified),
+            UNIFIED_MIN_WINDOW_SIZE
+        );
+        assert_eq!(window_size(false, UiLayout::Classic), WINDOW_SIZE);
+        assert_eq!(min_window_size(false, UiLayout::Classic), MIN_WINDOW_SIZE);
+        assert_eq!(window_size(true, UiLayout::Unified), SIMPLE_WINDOW_SIZE);
+        assert_eq!(
+            min_window_size(true, UiLayout::Unified),
+            SIMPLE_MIN_WINDOW_SIZE
+        );
+    }
+
+    #[test]
     fn automatic_scale_fits_the_screen() {
         let advanced = [460.0, 580.0];
         assert!((scale(Vec2::new(1920.0, 1080.0), advanced) - 1.0).abs() < 0.001);
@@ -9397,9 +9932,15 @@ mod tests {
         // Smallest supported window: 400 px wide. The central panel removes
         // 12 px on each side and a card adds 15 px of inner margin per side.
         let min_row_width = MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
+        let unified_inner = (UNIFIED_MIN_WINDOW_SIZE[0] - 24.0 - UNIFIED_COLUMN_GAP) / 2.0 - 30.0;
+        let drawer_inner =
+            (UNIFIED_MIN_WINDOW_SIZE[0] * 0.48).clamp(400.0, UNIFIED_SETTINGS_WIDTH) - 48.0;
+        assert!(unified_inner >= min_row_width);
+        assert!(drawer_inner >= min_row_width);
         let tab_inner = (MIN_WINDOW_SIZE[0] - 24.0) / 4.0 - 6.0;
         let control_width = min_row_width - LABEL_WIDTH - 8.0;
         let toggle_inner = widgets::LAYOUT_TOGGLE_WIDTH - 12.0 - 17.0;
+        let settings_inner = widgets::SETTINGS_BUTTON_WIDTH - 33.0 - 10.0;
         assert!(
             7.0 * widgets::ICON_BUTTON_SIZE + 6.0 * 6.0 + 80.0 + 8.0 <= min_row_width + 0.5,
             "profile actions must leave room for the summary at minimum width"
@@ -9439,6 +9980,17 @@ mod tests {
                         "{code} layout toggle {label:?} is {width:.1} px, only {toggle_inner:.1} px fit"
                     );
                 }
+
+                let settings_label = i18n::title_case(i18n::tr(lang, Key::SettingsTitle));
+                let settings_width = ui
+                    .painter()
+                    .layout_no_wrap(settings_label.clone(), theme::sans_medium(11.5), theme::text())
+                    .size()
+                    .x;
+                assert!(
+                    settings_width <= settings_inner,
+                    "{code} settings button {settings_label:?} is {settings_width:.1} px, only {settings_inner:.1} px fit"
+                );
 
                 let button_keys = [
                     Key::ButtonLeft,

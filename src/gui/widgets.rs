@@ -68,6 +68,56 @@ impl FieldMetrics {
 /// Width and height of the single Simple/Advanced toggle button.
 pub const LAYOUT_TOGGLE_WIDTH: f32 = 108.0;
 pub const LAYOUT_TOGGLE_HEIGHT: f32 = 29.0;
+pub const SETTINGS_BUTTON_WIDTH: f32 = 124.0;
+pub const SETTINGS_BUTTON_HEIGHT: f32 = 29.0;
+
+/// Pill-shaped settings trigger used by the unified layout. It carries a
+/// painted gear so it reads as a primary navigation control rather than a
+/// regular field.
+pub fn settings_button(ui: &mut Ui, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(SETTINGS_BUTTON_WIDTH, SETTINGS_BUTTON_HEIGHT),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("settings_hover"),
+        response.hovered(),
+        theme::motion_time(0.16),
+    );
+
+    let painter = ui.painter();
+    let radius = CornerRadius::same(11);
+    painter.rect_filled(
+        rect,
+        radius,
+        if theme::glass() {
+            theme::glass_surface(120.0 + 60.0 * hover, 0.95)
+        } else {
+            theme::mix(theme::field(), theme::accent(), 0.14 + 0.12 * hover)
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(
+            1.0_f32,
+            theme::alpha(theme::accent(), (95.0 + 130.0 * hover).round() as u8),
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), vec2(15.0, 15.0));
+    paint_icon(painter, Icon::Settings, icon_rect, theme::accent());
+    let galley = painter.layout_no_wrap(label.to_owned(), theme::sans_medium(11.5), theme::text());
+    painter.galley(
+        pos2(rect.left() + 33.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        theme::text(),
+    );
+    response
+}
 
 /// Single-button layout toggle. Shows the active layout and swaps it on click.
 pub fn layout_toggle(ui: &mut Ui, label: &str) -> Response {
@@ -633,6 +683,9 @@ pub enum Icon {
     Reset,
     Pause,
     Play,
+    Settings,
+    History,
+    Close,
 }
 
 /// Small square action button with a painted icon and a tooltip. Used where a
@@ -907,6 +960,31 @@ fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
                 ],
                 thin,
             );
+        }
+        Icon::Settings => {
+            let center = rect.center();
+            painter.circle_stroke(center, 4.4, stroke);
+            painter.circle_filled(center, 1.7, color);
+            for step in 0..8 {
+                let angle = step as f32 * std::f32::consts::FRAC_PI_4;
+                let dir = vec2(angle.cos(), angle.sin());
+                painter.line_segment(
+                    [center + dir * 5.4, center + dir * 7.4],
+                    Stroke::new(1.8_f32, color),
+                );
+            }
+        }
+        Icon::History => {
+            let center = rect.center();
+            let radius = rect.width().min(rect.height()) * 0.38;
+            painter.circle_stroke(center, radius, stroke);
+            painter.line_segment([center, center + vec2(0.0, -radius * 0.55)], thin);
+            painter.line_segment([center, center + vec2(radius * 0.42, radius * 0.25)], thin);
+        }
+        Icon::Close => {
+            let inset = rect.shrink(1.5);
+            painter.line_segment([inset.left_top(), inset.right_bottom()], stroke);
+            painter.line_segment([inset.right_top(), inset.left_bottom()], stroke);
         }
         Icon::Pause => {
             let bar = Stroke::new(2.4_f32, color);

@@ -671,6 +671,54 @@ define_strings! {
         "Cambiar entre la interfaz compacta y completa",
         "Alternar entre a interface compacta e completa"
     ],
+    RowUnifiedUi: [
+        "New interface (test)",
+        "Новый интерфейс (тест)",
+        "Neue Oberfläche (Test)",
+        "Nouvelle interface (test)",
+        "Nueva interfaz (prueba)",
+        "Nova interface (teste)"
+    ],
+    HintUnifiedUi: [
+        "Wide single-page layout with a settings drawer; the classic tabs stay available.",
+        "Широкий одностраничный макет с выезжающей панелью настроек; классические вкладки остаются доступны.",
+        "Breites einseitiges Layout mit ausfahrbarer Einstellungsleiste; die klassischen Tabs bleiben verfügbar.",
+        "Mise en page large sur une page avec panneau de réglages coulissant ; les onglets classiques restent disponibles.",
+        "Diseño ancho de una sola página con panel de ajustes deslizante; las pestañas clásicas siguen disponibles.",
+        "Layout largo de página única com painel de configurações deslizante; as abas clássicas continuam disponíveis."
+    ],
+    UnifiedTargets: [
+        "TARGET & MODE",
+        "ЦЕЛЬ И РЕЖИМ",
+        "ZIEL & MODUS",
+        "CIBLE ET MODE",
+        "OBJETIVO Y MODO",
+        "ALVO E MODO"
+    ],
+    UnifiedParameters: [
+        "CLICK PARAMETERS",
+        "ПАРАМЕТРЫ КЛИКА",
+        "KLICKPARAMETER",
+        "PARAMÈTRES DES CLICS",
+        "PARÁMETROS DE CLIC",
+        "PARÂMETROS DE CLIQUE"
+    ],
+    SettingsTitle: [
+        "Settings",
+        "Настройки",
+        "Einstellungen",
+        "Paramètres",
+        "Ajustes",
+        "Configurações"
+    ],
+    SettingsClose: [
+        "Close settings",
+        "Закрыть настройки",
+        "Einstellungen schließen",
+        "Fermer les paramètres",
+        "Cerrar ajustes",
+        "Fechar configurações"
+    ],
     RowSpeed: ["Speed", "Скорость", "Geschwindigkeit", "Vitesse", "Velocidad", "Velocidade"],
     HintSpeed: [
         "Clicks per second",

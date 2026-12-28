@@ -52,10 +52,11 @@ Native input, six click modes, fifteen themes, one small binary.
 - **Quick targets** - fill the point from the screen centre, the centre of the
   previously active window, or coordinates copied to the clipboard; copy the
   current point back with one click.
-- **Simple and Advanced layouts** - a compact Start/Stop panel or the full
-  tabbed interface, switchable at any time. Controls fit the 400 px minimum
-  window in all six languages, and long values are elided instead of stretching
-  their rows.
+- **Simple, Unified and Classic layouts** - a compact Start/Stop panel, a wide
+  single-page workbench with a slide-out settings drawer (the experimental
+  default), or the original tabbed interface, switchable at any time. Controls
+  fit the minimum window in all six languages, and long values are elided
+  instead of stretching their rows.
 - **Local assistant (experimental)** - enable it in **System > Experimental**
   (Advanced mode), then describe a setting such as "speed 12 cps" or
   "theme ocean" in the chat. A tiny sequence network trained locally on this
@@ -294,15 +295,20 @@ running, so scripts can probe it safely.
 
 ## GUI and themes
 
-The GUI has two layouts. **Simple** keeps only Start/Stop, the session state,
+The GUI has three layouts. **Simple** keeps only Start/Stop, the session state,
 the mouse button (the configured key in Keys mode) and the speed slider on one
 compact screen; in Random mode the speed slider becomes the random interval,
 and in Hold mode it is replaced by a short reminder that the button stays down
-until you stop. **Advanced** is the full interface with the **Clicks**, **Mode**,
-**Hotkeys** and **System** tabs. The
-Simple/Advanced button sits in the top-right corner of the session report card,
-and the choice is saved in `gui.toml`. The pin beside it toggles **Always on
-top**; the same switch is available in the **System** tab.
+until you stop. **Unified** is the experimental default: a wide single-page
+workbench with the merged Clicks and Mode controls in two columns, a top
+session-data bar, a history popover and a **Settings** drawer holding profiles,
+interface, hotkeys, system, updates and experimental options. **Classic** is
+the original full interface with the **Clicks**, **Mode**, **Hotkeys** and
+**System** tabs. The Simple/Advanced button sits in the top-right corner of the
+session report card, and the choice is saved in `gui.toml`; switch between
+**Unified** and **Classic** with **New interface (test)** in **System >
+Interface** or the Settings drawer. The pin beside the layout button toggles
+**Always on top**; the same switch is available in **System**.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the
 compositor owns window stacking (and niri has no always-on-top action), so the
@@ -332,7 +338,8 @@ frozen, and a held button or key is released until you resume. Resuming
 continues the same session from the frozen point; changing the time limit while
 paused applies the new duration to the remaining time, and the click limit is
 checked again on resume. The pause button becomes a play button while paused;
-**Stop** or `off` still ends the session completely. The **Clicks** tab also
+**Stop** or `off` still ends the session completely. Session history (the
+**Clicks** tab footer in Classic, or the clock button in the Unified top bar)
 lists the last 10 finished sessions with clicks, elapsed time, average CPS and
 the stop reason, plus a **Copy** action for the summary. Session history is
 stored as `[[sessions]]` in `gui.toml`.
@@ -343,10 +350,11 @@ range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
 size, a manual scale is used as chosen.
 
-The window opens at 400×225 in Simple and 440×520 in Advanced (440×580 on
-Linux, where the daemon footer takes the extra row). A tiling compositor may
-override this: on **niri** the GUI is tiled by default, so the compact size only
-applies when the window floats. To keep it at the designed size, add:
+The window opens at 400×225 in Simple, 960×620 in Unified (minimum 840×520),
+and 440×520 in Classic (440×580 on Linux, where the daemon footer takes the
+extra row). A tiling compositor may override this: on **niri** the GUI is tiled
+by default, so the designed size only applies when the window floats. To keep
+it at the designed size, add:
 
 ```kdl
 window-rule {
