@@ -54,16 +54,16 @@ Check the result with `v-autoclicker --version`.
 
 ### Autostart, tray and updates
 
-- Enable **Start at login** in the **System** tab. It writes
+- Enable **Start at login** in **Settings > System > Behavior**. It writes
   `V-AutoClicker` under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - **Minimize to tray** hides the window when it is closed while the daemon
   keeps running. The tray menu can start, stop, pause/resume, switch profiles,
   show the window and exit. When it is enabled, **Start at login** launches
   the app hidden in the tray.
-- The **System** tab checks GitHub, verifies SHA-256 and replaces the binary in
-  place. The portable archive can be updated by extracting a newer one over
-  the old files instead.
+- **Settings > System > Updates** checks GitHub, verifies SHA-256 and replaces
+  the binary in place. The portable archive can be updated by extracting a newer
+  one over the old files instead.
 
 ## Linux: generic archive
 
@@ -88,7 +88,7 @@ instead.
 
 ### Autostart and tray
 
-Enable **Start at login** in **System** to create
+Enable **Start at login** in **Settings > System > Behavior** to create
 `~/.config/autostart/v-autoclicker.desktop`. When **Minimize to tray** is also
 enabled, that entry runs the app with `--hidden` so login starts directly in the
 tray. On Linux the tray menu contains only **Profiles**, **Show** and **Exit**;
@@ -301,7 +301,7 @@ The result is
 | Install method | How to update |
 |---|---|
 | Windows portable zip | Quit the app, extract a newer archive over the old folder |
-| Windows in-app | **System → Check for updates**; the binary is replaced in place |
+| Windows in-app | **Settings > System > Updates > Check**; the binary is replaced in place |
 | Linux archive | Quit the app, copy the new binary over `~/.local/bin/v-autoclicker` |
 | Debian/Fedora/openSUSE source build | `git pull` and rebuild |
 | AUR | Update with your AUR helper (`yay -Syu`) |

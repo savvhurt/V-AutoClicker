@@ -52,15 +52,14 @@ Native input, six click modes, fifteen themes, one small binary.
 - **Quick targets** - fill the point from the screen centre, the centre of the
   previously active window, or coordinates copied to the clipboard; copy the
   current point back with one click.
-- **Simple, Unified and Classic layouts** - a compact Start/Stop panel, a wide
-  single-page workbench with a centered settings dialog (the experimental
-  default), or the original tabbed interface, switchable at any time. Controls
-  fit the minimum window in all six languages, and long values are elided
-  instead of stretching their rows.
-- **Local assistant (experimental)** - enable it in **System > Experimental**
-  (Advanced mode), then describe a setting such as "speed 12 cps" or
-  "theme ocean" in the chat. A tiny sequence network trained locally on this
-  device maps the request to the normal controls; it works in all six
+- **Simple and Unified layouts** - a compact Start/Stop panel or a wide
+  single-page workbench with a centered **Settings** dialog, switchable at any
+  time. Controls fit the minimum window in all six languages, and long values
+  are elided instead of stretching their rows.
+- **Local assistant (experimental)** - in the Unified layout, enable it in
+  **Settings > System > Experimental**, then describe a setting such as
+  "speed 12 cps" or "theme ocean" in the chat. A tiny sequence network trained
+  locally on this device maps the request to the normal controls; it works in all six
   languages, ignores filler words and small typos, accepts several changes in
   one message ("speed 20 and theme ocean") and remembers the previous question
   and setting for short answers ("speed", then "12"). It also understands
@@ -78,8 +77,8 @@ Native input, six click modes, fifteen themes, one small binary.
   its weights only in memory.
 - **Eyedropper** for capturing coordinates; single, double and triple clicks.
 - **Click profiles** with rename and duplicate, portable `.toml` export and
-  import, and one-click switching in the System tab. Configuration backup and
-  restore copy `gui.toml` and `backgrounds/` to a plain folder, and
+  import, and one-click switching in **Settings > System**. Configuration
+  backup and restore copy `gui.toml` and `backgrounds/` to a plain folder, and
   `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
 - **Global hotkeys** on Windows and Linux/X11, compositor bindings on Wayland.
 - **Hold-to-click** on Windows and Linux/X11 with a second hotkey.
@@ -90,8 +89,8 @@ Native input, six click modes, fifteen themes, one small binary.
   XFCE, GNOME AppIndicator, Waybar and similar hosts) with Profiles, Show and
   Exit.
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
-- **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
-  installs a new version in place.
+- **Built-in updates**: **Settings > System > Updates** checks GitHub, verifies
+  the SHA-256 and installs a new version in place.
 - **15 themes**, including **Liquid Glass**, plus named custom themes with
   their own accent, glass and background image; portable `.toml` theme
   import/export with an optional background sidecar, per-field reset to the
@@ -130,8 +129,9 @@ Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 
 ### Autostart and hotkey
 
-Enable **Minimize to tray** in **System** to show the tray icon and allow hidden
-login startup. The Linux tray menu has only **Profiles**, **Show** and **Exit**;
+Enable **Minimize to tray** in **Settings > System > Behavior** to show the tray
+icon and allow hidden login startup. The Linux tray menu has only **Profiles**,
+**Show** and **Exit**;
 closing the window (including a compositor `window-close` keybind) quits the app
 window and stops clicking. The tray icon and menu use the session
 StatusNotifierItem watcher and DBusMenu (KDE, XFCE, GNOME with AppIndicator,
@@ -139,15 +139,15 @@ Waybar and similar hosts). Left-click the icon or choose **Show** to restore the
 **Exit** to quit. If no tray host is available the option turns itself off and
 the app shows the reason instead of leaving an unreachable tray icon.
 
-Enable **Start at login** in the **System** tab. The app writes
+Enable **Start at login** in **Settings > System > Behavior**. The app writes
 `~/.config/autostart/v-autoclicker.desktop`, installs a launcher entry and a
 256×256 icon. When minimize to tray is enabled, the autostart entry adds
 `--hidden` so login starts the app directly in the tray.
 
-On X11 the global toggle and hold-to-click hotkeys are recorded on the
-**Hotkeys** tab and applied live. Keys are resolved against the current keyboard
-layout, and a combination already claimed by another application is reported on
-the tab. `--hotkey` and `--hold-hotkey` also apply to X11.
+On X11 the global toggle and hold-to-click hotkeys are recorded in
+**Settings > Hotkeys** and applied live. Keys are resolved against the current
+keyboard layout, and a combination already claimed by another application is
+reported there. `--hotkey` and `--hold-hotkey` also apply to X11.
 
 On Wayland global keys belong to the compositor. **niri** example:
 
@@ -214,7 +214,7 @@ See [INSTALLATION.md](INSTALLATION.md#windows) for SmartScreen, the optional
 
 ### Hotkeys, tray and autostart
 
-- The global hotkey is recorded on the **Hotkeys** tab and applied live.
+- The global hotkey is recorded in **Settings > Hotkeys** and applied live.
 - A second key can start clicking while held (**hold-to-click**).
 - **Minimize to tray** hides the window when it is closed instead of quitting;
   the minimize button still uses the taskbar.
@@ -298,20 +298,18 @@ running, so scripts can probe it safely.
 
 ## GUI and themes
 
-The GUI has three layouts. **Simple** keeps only Start/Stop, the session state,
+The GUI has two layouts. **Simple** keeps only Start/Stop, the session state,
 the mouse button (the configured key in Keys mode) and the speed slider on one
 compact screen; in Random mode the speed slider becomes the random interval,
 and in Hold mode it is replaced by a short reminder that the button stays down
-until you stop. **Unified** is the experimental default: a compact single-page
-workbench with the merged Clicks and Mode controls in two columns, a top
-session-data bar, a history popover and a **Settings** dialog holding profiles,
-interface, hotkeys, system, updates and experimental options. **Classic** is
-the original full interface with the **Clicks**, **Mode**, **Hotkeys** and
-**System** tabs. The Simple/Advanced button sits in the top-right corner of the
-session report card, and the choice is saved in `gui.toml`; switch between
-**Unified** and **Classic** with **New interface (test)** in **System >
-Interface** or the Settings dialog. The pin beside the layout button toggles
-**Always on top**; the same switch is available in **System**.
+until you stop. **Unified** is the default: a compact single-page workbench
+with the merged Clicks and Mode controls in two columns, a top session-data
+bar, a history popover and a **Settings** dialog holding hotkeys, profiles,
+interface, behavior, updates and experimental options. The layout button sits
+in the top-right corner of the session report card, and the choice is saved in
+`gui.toml`; switch between **Simple** and **Unified** at any time. The pin
+beside the layout button toggles **Always on top**; the same switch is
+available in **Settings > System > Behavior**.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the
 compositor owns window stacking (and niri has no always-on-top action), so the
@@ -323,17 +321,18 @@ control is hidden there instead of silently doing nothing.
 
 Settings apply live, including while clicking.
 
-**Time limit** on the **Clicks** tab stops the session after the chosen number
-of seconds (`0` disables it). Four quick presets (**30 s**, **1 min**,
-**5 min**, **15 min**) fill it in one click. It is saved as `duration_secs` in
-`gui.toml` and applies to every mode, including Hold, where the button or key
-is released on time. The countdown starts with the session, including the start
-delay, and is shown with a progress bar in Advanced metrics or compactly in the
-Simple hero line. Changing it while a session runs restarts the countdown from
-that moment; setting it to `0` removes the deadline. `--duration-secs` on
-`on`/`run` overrides the saved limit for that one session. When no time limit
-is set but a click limit is, Advanced metrics and the Simple line show an
-optional **ETA** estimated from the current or configured CPS.
+The **Time limit** row in the Unified click parameters stops the session after
+the chosen number of seconds (`0` disables it). Four quick presets (**30 s**,
+**1 min**, **5 min**, **15 min**) fill it in one click. It is saved as
+`duration_secs` in `gui.toml` and applies to every mode, including Hold, where
+the button or key is released on time. The countdown starts with the session,
+including the start delay, and is shown with a progress bar in the Unified
+metrics or compactly in the Simple hero line. Changing it while a session runs
+restarts the countdown from that moment; setting it to `0` removes the deadline.
+`--duration-secs` on `on`/`run` overrides the saved limit for that one session.
+When no time limit is set but a click limit is, the Unified metrics and the
+Simple line show an optional **ETA** estimated from the current or configured
+CPS.
 
 The header pause button (or `v-autoclicker pause`) suspends a running session
 without ending it: the countdown, remaining start delay and click count are
@@ -341,21 +340,20 @@ frozen, and a held button or key is released until you resume. Resuming
 continues the same session from the frozen point; changing the time limit while
 paused applies the new duration to the remaining time, and the click limit is
 checked again on resume. The pause button becomes a play button while paused;
-**Stop** or `off` still ends the session completely. Session history (the
-**Clicks** tab footer in Classic, or the clock button in the Unified top bar)
-lists the last 10 finished sessions with clicks, elapsed time, average CPS and
-the stop reason, plus a **Copy** action for the summary. Session history is
-stored as `[[sessions]]` in `gui.toml`.
+**Stop** or `off` still ends the session completely. Session history (the clock
+button in the Unified top bar) lists the last 10 finished sessions with clicks,
+elapsed time, average CPS and the stop reason, plus **Copy** and **Clear**
+actions for the summary and history. Session history is stored as
+`[[sessions]]` in `gui.toml`.
 
-**Interface scale** in **System > Interface** offers Auto and presets from 75%
-to 150%. Auto fits the window to small screens while keeping the usual DPI
+**Interface scale** in **Settings > System > Interface** offers Auto and presets
+from 75% to 150%. Auto fits the window to small screens while keeping the usual DPI
 range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
 size, a manual scale is used as chosen.
 
-The window opens at 400×225 in Simple, 900×580 in Unified (minimum 800×500),
-and 440×520 in Classic (440×580 on Linux, where the daemon footer takes the
-extra row). A tiling compositor may override this: on **niri** the GUI is tiled
+The window opens at 400×225 in Simple and 900×580 in Unified (minimum 800×500).
+A tiling compositor may override this: on **niri** the GUI is tiled
 by default, so the designed size only applies when the window floats. To keep
 it at the designed size, add:
 
@@ -369,11 +367,11 @@ window-rule {
 ### Profiles
 
 <p align="center">
-  <img src="docs/gui-profiles.png" alt="Click profiles in the System tab" width="420">
+  <img src="docs/gui-profiles.png" alt="Click profiles in Settings" width="420">
 </p>
 
-The **System** tab starts with a profile selector. A profile stores every click
-parameter: speed, button, hold, jitter, limit, time limit, delay, multi-click,
+**Settings > System** starts with a profile selector. A profile stores every
+click parameter: speed, button, hold, jitter, limit, time limit, delay, multi-click,
 mode, points and intervals. Theme, language, interface scale and hotkeys stay
 global, so switching profiles never changes how the window looks or how the
 shortcut works.
@@ -391,9 +389,10 @@ shortcut works.
 - The line under the selector shows the current summary and a `modified` badge
   when the settings no longer match the selected profile.
 
-The **System** tab also has **Random theme on startup**, which picks a different
-theme from the built-in and custom themes each time the app starts. The theme
-gallery has **All / Light / Dark** filters to narrow the cards.
+**Settings > System > Interface** also has **Random theme on startup**, which
+picks a different theme from the built-in and custom themes each time the app
+starts. The theme gallery has **All / Light / Dark** filters to narrow the
+cards.
 
 <p align="center">
   <img src="docs/gui-themes.png" alt="Theme gallery with All, Light and Dark filters" width="420">
@@ -432,7 +431,7 @@ platform configuration folder (`~/.config/v-autoclicker` on Linux,
 folder to use it directly instead, for example to keep settings next to the
 binary or on a removable drive. An empty value is ignored.
 
-**Back up config…** and **Restore config…** in the **System** tab, or
+**Back up config…** and **Restore config…** in **Settings > System**, or
 `v-autoclicker backup DIR` and `v-autoclicker restore DIR`, copy `gui.toml`
 and all files in `backgrounds/` to or from a plain folder. A restore validates
 the backed-up `gui.toml` before replacing anything and writes the configuration
@@ -442,9 +441,9 @@ backup is an ordinary folder, it can also be used directly as a
 
 ### Local assistant
 
-Enable **Local assistant** in **System > Experimental** (Advanced layout) to
-open the chat panel. Besides changing settings and answering basic questions,
-it supports:
+In the Unified layout, enable **Local assistant** in
+**Settings > System > Experimental** to open the chat panel. Besides changing
+settings and answering basic questions, it supports:
 
 - **What can you do** - lists the available commands and examples in the
   current interface language.
@@ -488,9 +487,9 @@ the base palette's value or the editor default (accent from the selected base,
 glass off, transparency from the base, plain background, default colour, fill
 fit, no dimming) without touching the other fields. The **Transparency** slider
 (0–50%) makes that theme's glass panes and controls more see-through; 0 keeps
-the global **Glass opacity** from **System > Interface**, which still sets the
-base density for all glass themes. New themes based on Liquid Glass start at
-15%.
+the global **Glass opacity** from **Settings > System > Interface**, which still
+sets the base density for all glass themes. New themes based on Liquid Glass
+start at 15%.
 
 **Export…** in the theme editor writes a portable TOML file and, for an image
 background, copies the image next to it with the same file stem. **Import…** in
@@ -514,8 +513,8 @@ fit = "cover"              # cover, contain or center
 dim = 20
 ```
 
-**High contrast** in **System > Interface** is saved in `gui.toml` and applies
-a solid high-contrast palette over the selected theme. It keeps the theme
+**High contrast** in **Settings > System > Interface** is saved in `gui.toml` and
+applies a solid high-contrast palette over the selected theme. It keeps the theme
 choice and custom theme settings intact while disabling glass, transparency,
 the glass backdrop/pattern, custom tint and background images/colours. Light
 themes use a light high-contrast palette, dark themes a dark one; turn it off
@@ -544,7 +543,7 @@ Settings are stored in:
 
 ### Updates
 
-The **System** tab has a compact **Updates** section: the current version, the
+**Settings > System > Updates** has a compact section: the current version, the
 check state and a **Check** action on one row, and a
 **Check update at startup** switch (enabled by default) on the next. The check
 reads the latest GitHub release. A failing startup check stays silent; only a
