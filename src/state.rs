@@ -91,7 +91,8 @@ impl KeyCombo {
 
     /// Human-readable form used by the GUI, e.g. `CTRL + SHIFT + A`.
     pub fn label(&self) -> String {
-        let mut parts = Vec::with_capacity(5);
+        let mut out = String::with_capacity(24);
+        let mut first = true;
         for (enabled, name) in [
             (self.ctrl, "CTRL"),
             (self.alt, "ALT"),
@@ -99,11 +100,18 @@ impl KeyCombo {
             (self.win, "WIN"),
         ] {
             if enabled {
-                parts.push(name.to_string());
+                if !first {
+                    out.push_str(" + ");
+                }
+                out.push_str(name);
+                first = false;
             }
         }
-        parts.push(pretty_key(self.vk));
-        parts.join(" + ")
+        if !first {
+            out.push_str(" + ");
+        }
+        write_pretty_key(&mut out, self.vk);
+        out
     }
 }
 
@@ -133,85 +141,104 @@ impl fmt::Display for KeyCombo {
         if !first {
             f.write_str("+")?;
         }
-        f.write_str(&key_token(self.vk).unwrap_or_else(|| "space".to_string()))
+        if !write_key_token(f, self.vk)? {
+            f.write_str("space")?;
+        }
+        Ok(())
     }
 }
 
-/// Canonical key token used by the config and the wire protocol.
-fn key_token(vk: u32) -> Option<String> {
+// Canonical key token used by the config and the wire protocol. Returns false
+// for an unknown virtual-key code so callers can apply their own fallback
+// without allocating an intermediate token string.
+fn write_key_token(f: &mut impl fmt::Write, vk: u32) -> Result<bool, fmt::Error> {
     if (0x41..=0x5A).contains(&vk) {
-        return char::from_u32(vk).map(|c| c.to_ascii_lowercase().to_string());
+        let character = char::from_u32(vk).expect("ASCII virtual key");
+        f.write_char(character.to_ascii_lowercase())?;
+        return Ok(true);
     }
     if (0x30..=0x39).contains(&vk) {
-        return char::from_u32(vk).map(|c| c.to_string());
+        let character = char::from_u32(vk).expect("ASCII virtual key");
+        f.write_char(character)?;
+        return Ok(true);
     }
     if (0x70..=0x87).contains(&vk) {
-        return Some(format!("f{}", vk - 0x70 + 1));
+        write!(f, "f{}", vk - 0x70 + 1)?;
+        return Ok(true);
     }
-    Some(
-        match vk {
-            0x20 => "space",
-            0x09 => "tab",
-            0x0D => "enter",
-            0x1B => "escape",
-            0x08 => "backspace",
-            0x2E => "delete",
-            0x2D => "insert",
-            0x24 => "home",
-            0x23 => "end",
-            0x21 => "pageup",
-            0x22 => "pagedown",
-            0x25 => "left",
-            0x26 => "up",
-            0x27 => "right",
-            0x28 => "down",
-            0xBD => "minus",
-            0xBB => "equals",
-            0xDB => "openbracket",
-            0xDD => "closebracket",
-            0xDC => "backslash",
-            0xBA => "semicolon",
-            0xDE => "quote",
-            0xBC => "comma",
-            0xBE => "period",
-            0xBF => "slash",
-            0xC0 => "backtick",
-            _ => return None,
-        }
-        .to_string(),
-    )
+    let token = match vk {
+        0x20 => "space",
+        0x09 => "tab",
+        0x0D => "enter",
+        0x1B => "escape",
+        0x08 => "backspace",
+        0x2E => "delete",
+        0x2D => "insert",
+        0x24 => "home",
+        0x23 => "end",
+        0x21 => "pageup",
+        0x22 => "pagedown",
+        0x25 => "left",
+        0x26 => "up",
+        0x27 => "right",
+        0x28 => "down",
+        0xBD => "minus",
+        0xBB => "equals",
+        0xDB => "openbracket",
+        0xDD => "closebracket",
+        0xDC => "backslash",
+        0xBA => "semicolon",
+        0xDE => "quote",
+        0xBC => "comma",
+        0xBE => "period",
+        0xBF => "slash",
+        0xC0 => "backtick",
+        _ => return Ok(false),
+    };
+    f.write_str(token)?;
+    Ok(true)
 }
 
-fn pretty_key(vk: u32) -> String {
-    match vk {
-        0x20 => "SPACE".to_string(),
-        0x09 => "TAB".to_string(),
-        0x0D => "ENTER".to_string(),
-        0x1B => "ESC".to_string(),
-        0x08 => "BACKSPACE".to_string(),
-        0x2E => "DEL".to_string(),
-        0x2D => "INS".to_string(),
-        0x24 => "HOME".to_string(),
-        0x23 => "END".to_string(),
-        0x21 => "PGUP".to_string(),
-        0x22 => "PGDN".to_string(),
-        0x25 => "LEFT".to_string(),
-        0x26 => "UP".to_string(),
-        0x27 => "RIGHT".to_string(),
-        0x28 => "DOWN".to_string(),
-        0xBD => "-".to_string(),
-        0xBB => "=".to_string(),
-        0xDB => "[".to_string(),
-        0xDD => "]".to_string(),
-        0xDC => "\\".to_string(),
-        0xBA => ";".to_string(),
-        0xDE => "'".to_string(),
-        0xBC => ",".to_string(),
-        0xBE => ".".to_string(),
-        0xBF => "/".to_string(),
-        0xC0 => "`".to_string(),
-        _ => key_token(vk).unwrap_or_default().to_ascii_uppercase(),
-    }
+fn write_pretty_key(out: &mut String, vk: u32) {
+    let text = match vk {
+        0x20 => "SPACE",
+        0x09 => "TAB",
+        0x0D => "ENTER",
+        0x1B => "ESC",
+        0x08 => "BACKSPACE",
+        0x2E => "DEL",
+        0x2D => "INS",
+        0x24 => "HOME",
+        0x23 => "END",
+        0x21 => "PGUP",
+        0x22 => "PGDN",
+        0x25 => "LEFT",
+        0x26 => "UP",
+        0x27 => "RIGHT",
+        0x28 => "DOWN",
+        0xBD => "-",
+        0xBB => "=",
+        0xDB => "[",
+        0xDD => "]",
+        0xDC => "\\",
+        0xBA => ";",
+        0xDE => "'",
+        0xBC => ",",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        _ => {
+            if (0x41..=0x5A).contains(&vk) || (0x30..=0x39).contains(&vk) {
+                let character = char::from_u32(vk).expect("ASCII virtual key");
+                out.push(character);
+            } else if (0x70..=0x87).contains(&vk) {
+                out.push('F');
+                let _ = write!(out, "{}", vk - 0x70 + 1);
+            }
+            return;
+        }
+    };
+    out.push_str(text);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
