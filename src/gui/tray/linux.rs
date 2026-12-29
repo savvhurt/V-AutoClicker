@@ -41,12 +41,9 @@ const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/v-autoclicker-256.png");
 
 const ID_ROOT: i32 = 0;
-const ID_TOGGLE: i32 = 1;
-const ID_PAUSE: i32 = 2;
-const ID_PROFILES: i32 = 3;
-const ID_SHOW: i32 = 4;
-const ID_SEPARATOR: i32 = 5;
-const ID_EXIT: i32 = 6;
+const ID_PROFILES: i32 = 1;
+const ID_SHOW: i32 = 2;
+const ID_EXIT: i32 = 3;
 const ID_PROFILE_BASE: i32 = 100;
 
 const WAKE_TOOLTIP: u32 = 1;
@@ -1150,6 +1147,32 @@ impl Client {
         let member = message.fields.member.as_deref().unwrap_or("");
         let path = message.fields.path.as_deref().unwrap_or("/");
 
+        // The watcher probes both /StatusNotifierItem and the legacy Ayatana
+        // path. Answering the legacy path would make one process register two
+        // tray entries, so only our real objects exist on this connection.
+        if !matches!(path, SNI_PATH | MENU_PATH) {
+            if !self.no_reply(message) {
+                self.queue_error(
+                    message,
+                    "org.freedesktop.DBus.Error.UnknownObject",
+                    &format!("unknown object path {path}"),
+                );
+            }
+            return Ok(());
+        }
+        if (interface == SNI_IFACE && path != SNI_PATH)
+            || (interface == MENU_IFACE && path != MENU_PATH)
+        {
+            if !self.no_reply(message) {
+                self.queue_error(
+                    message,
+                    "org.freedesktop.DBus.Error.UnknownObject",
+                    &format!("{interface} is not available at {path}"),
+                );
+            }
+            return Ok(());
+        }
+
         let result: Result<()> = (|| match member {
             "Ping" if interface == PEER_IFACE => {
                 if !self.no_reply(message) {
@@ -1209,11 +1232,11 @@ impl Client {
                 let lang = language();
                 let snapshot = snapshot();
                 let mut body = Writer::new();
-                let found = match property_interface {
-                    SNI_IFACE => {
+                let found = match (path, property_interface) {
+                    (SNI_PATH, SNI_IFACE) => {
                         write_sni_property(&mut body, property, &self.icon, lang, &snapshot)
                     }
-                    MENU_IFACE => write_menu_property(&mut body, property),
+                    (MENU_PATH, MENU_IFACE) => write_menu_property(&mut body, property),
                     _ => false,
                 };
                 if found {
@@ -1234,8 +1257,8 @@ impl Client {
                 let lang = language();
                 let snapshot = snapshot();
                 let mut body = Writer::new();
-                body.array(8, |writer| match property_interface {
-                    SNI_IFACE => {
+                body.array(8, |writer| match (path, property_interface) {
+                    (SNI_PATH, SNI_IFACE) => {
                         for property in SNI_PROPERTIES {
                             writer.align(8);
                             writer.string(property);
@@ -1246,7 +1269,7 @@ impl Client {
                             }
                         }
                     }
-                    MENU_IFACE => {
+                    (MENU_PATH, MENU_IFACE) => {
                         for property in MENU_PROPERTIES {
                             writer.align(8);
                             writer.string(property);
@@ -1383,12 +1406,6 @@ impl Client {
     fn handle_menu_click(&self, id: i32) {
         let snapshot = snapshot();
         match id {
-            ID_TOGGLE => push_action(Action::Toggle),
-            ID_PAUSE => push_action(if snapshot.paused {
-                Action::Resume
-            } else {
-                Action::Pause
-            }),
             ID_SHOW => super::show_window(),
             ID_EXIT => super::exit_app(),
             _ if id >= ID_PROFILE_BASE => {
@@ -1556,42 +1573,8 @@ fn menu_node_properties<'a>(
     lang: Lang,
     snapshot: &'a Snapshot,
 ) -> Vec<(&'static str, PropValue<'a>)> {
-    let toggle_enabled = snapshot.online || snapshot.running;
-    let pause_enabled = if snapshot.paused {
-        snapshot.online
-    } else {
-        snapshot.online && snapshot.running
-    };
     match id {
         ID_ROOT => vec![("children-display", PropValue::Str(Cow::Borrowed("submenu")))],
-        ID_TOGGLE => vec![
-            (
-                "label",
-                PropValue::Str(Cow::Borrowed(crate::i18n::tr(
-                    lang,
-                    if snapshot.running {
-                        Key::TrayStop
-                    } else {
-                        Key::TrayStart
-                    },
-                ))),
-            ),
-            ("enabled", PropValue::Bool(toggle_enabled)),
-        ],
-        ID_PAUSE => vec![
-            (
-                "label",
-                PropValue::Str(Cow::Borrowed(crate::i18n::tr(
-                    lang,
-                    if snapshot.paused {
-                        Key::TrayResume
-                    } else {
-                        Key::TrayPause
-                    },
-                ))),
-            ),
-            ("enabled", PropValue::Bool(pause_enabled)),
-        ],
         ID_PROFILES => vec![
             (
                 "label",
@@ -1607,7 +1590,6 @@ fn menu_node_properties<'a>(
             ),
             ("enabled", PropValue::Bool(true)),
         ],
-        ID_SEPARATOR => vec![("type", PropValue::Str(Cow::Borrowed("separator")))],
         ID_EXIT => vec![
             (
                 "label",
@@ -1664,14 +1646,7 @@ fn write_menu_children(writer: &mut Writer, id: i32, lang: Lang, snapshot: &Snap
         };
         match id {
             ID_ROOT => {
-                for child in [
-                    ID_TOGGLE,
-                    ID_PAUSE,
-                    ID_PROFILES,
-                    ID_SHOW,
-                    ID_SEPARATOR,
-                    ID_EXIT,
-                ] {
+                for child in [ID_PROFILES, ID_SHOW, ID_EXIT] {
                     write_child(child);
                 }
             }
@@ -1912,7 +1887,7 @@ mod tests {
         let Value::Array(children) = &root[2] else {
             panic!("expected children array");
         };
-        assert_eq!(children.len(), 6);
+        assert_eq!(children.len(), 3);
         // Find the Profiles child and inspect its submenu.
         let profiles = children
             .iter()
@@ -1992,5 +1967,131 @@ mod tests {
         assert_eq!(pixmap[0], Value::I32(2));
         assert_eq!(pixmap[1], Value::I32(1));
         assert_eq!(pixmap[2], Value::Bytes(vec![255, 1, 2, 3, 128, 4, 5, 6]));
+    }
+
+    fn test_client() -> (Client, UnixStream) {
+        let (stream, peer) = UnixStream::pair().unwrap();
+        let icon = TrayIcon {
+            width: 1,
+            height: 1,
+            argb: vec![255, 1, 2, 3],
+        };
+        (
+            Client {
+                stream,
+                read_buf: Vec::new(),
+                write_buf: Vec::new(),
+                serial: 1,
+                revision: 1,
+                icon,
+            },
+            peer,
+        )
+    }
+
+    fn request(path: &str, interface: &str, member: &str, body: &[u8]) -> Message {
+        decode_message(&encode_message(
+            1,
+            0,
+            10,
+            &HeaderFields {
+                path: Some(path.to_string()),
+                interface: Some(interface.to_string()),
+                member: Some(member.to_string()),
+                signature: (!body.is_empty()).then(|| "s".to_string()),
+                ..Default::default()
+            },
+            body,
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_ayatana_path_is_rejected() {
+        let (mut client, _peer) = test_client();
+        let mut body = Writer::new();
+        body.string(SNI_IFACE);
+        let message = request(
+            "/org/ayatana/NotificationItem",
+            PROPS_IFACE,
+            "GetAll",
+            &body.buf,
+        );
+        client.handle_message(&message).unwrap();
+        let decoded = decode_message(&client.write_buf).unwrap();
+        assert_eq!(decoded.kind, 3);
+        assert_eq!(
+            decoded.fields.error_name.as_deref(),
+            Some("org.freedesktop.DBus.Error.UnknownObject")
+        );
+    }
+
+    #[test]
+    fn sni_path_returns_sni_properties_and_menu_path_is_separate() {
+        let (mut client, _peer) = test_client();
+        let mut body = Writer::new();
+        body.string(SNI_IFACE);
+        client
+            .handle_message(&request(SNI_PATH, PROPS_IFACE, "GetAll", &body.buf))
+            .unwrap();
+        let decoded = decode_message(&client.write_buf).unwrap();
+        assert_eq!(decoded.kind, 2);
+        assert_eq!(decoded.fields.signature.as_deref(), Some("a{sv}"));
+        let Value::Array(props) = &decoded.body[0] else {
+            panic!("expected properties dict");
+        };
+        assert!(!props.is_empty());
+
+        client.write_buf.clear();
+        let mut body = Writer::new();
+        body.string(SNI_IFACE);
+        client
+            .handle_message(&request(MENU_PATH, PROPS_IFACE, "GetAll", &body.buf))
+            .unwrap();
+        let decoded = decode_message(&client.write_buf).unwrap();
+        let Value::Array(props) = &decoded.body[0] else {
+            panic!("expected properties dict");
+        };
+        assert!(props.is_empty(), "menu path must not expose SNI properties");
+    }
+
+    #[test]
+    fn menu_has_only_profiles_show_and_exit() {
+        let snapshot = Snapshot::default();
+        let mut body = Writer::new();
+        body.u32(1);
+        write_menu_node(&mut body, ID_ROOT, Lang::En, &snapshot);
+        let encoded = encode_message(
+            2,
+            0,
+            1,
+            &HeaderFields {
+                signature: Some("u(ia{sv}av)".to_string()),
+                ..Default::default()
+            },
+            &body.buf,
+        );
+        let decoded = decode_message(&encoded).unwrap();
+        let Value::Struct(root) = &decoded.body[1] else {
+            panic!("expected root node");
+        };
+        let Value::Array(children) = &root[2] else {
+            panic!("expected children");
+        };
+        assert_eq!(children.len(), 3);
+        let ids: Vec<i32> = children
+            .iter()
+            .map(|child| match child {
+                Value::Variant(_, node) => match node.as_ref() {
+                    Value::Struct(node) => match &node[0] {
+                        Value::I32(id) => *id,
+                        _ => panic!("expected node id"),
+                    },
+                    _ => panic!("expected node struct"),
+                },
+                _ => panic!("expected variant node"),
+            })
+            .collect();
+        assert_eq!(ids, vec![ID_PROFILES, ID_SHOW, ID_EXIT]);
     }
 }

@@ -91,9 +91,11 @@ instead.
 Enable **Start at login** in **System** to create
 `~/.config/autostart/v-autoclicker.desktop`. When **Minimize to tray** is also
 enabled, that entry runs the app with `--hidden` so login starts directly in the
-tray. Minimize to tray hides the window on close and keeps the daemon running;
-use **Show** or click the tray icon to restore it and **Exit** to quit. The tray
-uses the session StatusNotifierItem/DBusMenu host described under
+tray. On Linux the tray menu contains only **Profiles**, **Show** and **Exit**;
+closing the window, including with a compositor `window-close` keybind, quits
+the app window and stops clicking. Use **Show** or click the tray icon to
+restore a hidden window and **Exit** to quit. The tray uses the session
+StatusNotifierItem/DBusMenu host described under
 [Requirements and compatibility](#requirements-and-compatibility). If it cannot
 be reached, the option turns itself off and reports the error.
 

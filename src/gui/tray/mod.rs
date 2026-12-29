@@ -46,6 +46,7 @@ pub struct Snapshot {
 /// A quick action requested from the tray. The GUI drains these on its own
 /// thread so the worker and the draft settings stay single-owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Action {
     Toggle,
     Pause,
@@ -131,6 +132,7 @@ pub(super) fn snapshot() -> Snapshot {
     SNAPSHOT.lock().unwrap().clone().unwrap_or_default()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn force_exit_requested() -> bool {
     FORCE_EXIT.load(Ordering::Relaxed)
 }

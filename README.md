@@ -83,11 +83,12 @@ Native input, six click modes, fifteen themes, one small binary.
   `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
 - **Global hotkeys** on Windows and Linux/X11, compositor bindings on Wayland.
 - **Hold-to-click** on Windows and Linux/X11 with a second hotkey.
-- **Autostart and system tray** on Windows and Linux. Optional **minimize to
-  tray** hides the window on close while the daemon keeps running; the tray
-  menu offers Start/Stop, Pause/Resume, profile switching, Show and Exit. On
-  Linux the tray uses StatusNotifierItem and DBusMenu (KDE, XFCE, GNOME
-  AppIndicator, Waybar and similar hosts).
+- **Autostart and system tray** on Windows and Linux. On Windows, optional
+  **minimize to tray** hides the window on close while the daemon keeps
+  running and the tray menu offers Start/Stop, Pause/Resume, Profile switching,
+  Show and Exit. On Linux the tray uses StatusNotifierItem and DBusMenu (KDE,
+  XFCE, GNOME AppIndicator, Waybar and similar hosts) with Profiles, Show and
+  Exit.
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: the System tab checks GitHub, verifies the SHA-256 and
   installs a new version in place.
@@ -100,7 +101,7 @@ Native input, six click modes, fifteen themes, one small binary.
 - **Small footprint**: the release binary is about 12 MB, the GUI uses about
   23 MB of RAM, and the CLI daemon about 7 MB. X11 starts in milliseconds and
   idle polling never busy-loops. Theme colours, decoded backgrounds and glass
-  backdrop geometry are cached, and closing to the tray stops rendering and
+  backdrop geometry are cached, and hiding the window stops rendering and
   slows background polling so hidden idle use stays light.
 - Settings live in `gui.toml` and are saved automatically.
 
@@ -129,12 +130,14 @@ Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 
 ### Autostart and hotkey
 
-Enable **Minimize to tray** in **System** to hide the window on close instead of
-quitting; the daemon keeps clicking. The tray icon and menu use the session
+Enable **Minimize to tray** in **System** to show the tray icon and allow hidden
+login startup. The Linux tray menu has only **Profiles**, **Show** and **Exit**;
+closing the window (including a compositor `window-close` keybind) quits the app
+window and stops clicking. The tray icon and menu use the session
 StatusNotifierItem watcher and DBusMenu (KDE, XFCE, GNOME with AppIndicator,
-Waybar and similar hosts). Left-click the icon or choose **Show** to restore
-the window, and **Exit** to quit. If no tray host is available the option turns
-itself off and the app shows the reason instead of hiding an unreachable window.
+Waybar and similar hosts). Left-click the icon or choose **Show** to restore the window, and
+**Exit** to quit. If no tray host is available the option turns itself off and
+the app shows the reason instead of leaving an unreachable tray icon.
 
 Enable **Start at login** in the **System** tab. The app writes
 `~/.config/autostart/v-autoclicker.desktop`, installs a launcher entry and a

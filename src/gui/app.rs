@@ -2154,11 +2154,17 @@ impl GuiApp {
         // Persist the draft even if the window is closed before the next
         // debounce tick has a chance to save it.
         self.save_config();
+        // On Linux a compositor window-close keybind arrives through the same
+        // close request as the titlebar button; let it quit the app instead of
+        // trapping the process in the tray. Windows keeps hide-on-close.
+        #[cfg(not(target_os = "linux"))]
         if self.minimize_to_tray && self.tray.is_some() && !super::tray::force_exit_requested() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.visible.store(false, Ordering::Relaxed);
         }
+        #[cfg(target_os = "linux")]
+        let _ = ctx;
     }
 
     /// Mirror the parts of the session the tray menu shows: whether clicking
@@ -2640,10 +2646,6 @@ impl GuiApp {
         ui.vertical_centered(|ui| {
             ui.set_max_width(ui.available_width().min(UNIFIED_CONTENT_WIDTH));
             self.draw_unified_top_bar(ui);
-            if self.notice_visible() {
-                ui.add_space(6.0);
-                self.draw_notice(ui);
-            }
             ui.add_space(8.0);
             self.draw_unified_columns(ui);
         });
@@ -2692,6 +2694,10 @@ impl GuiApp {
 
             self.draw_hero(ui, controls_width + 10.0);
             self.draw_unified_metrics(ui);
+            if self.notice_visible() {
+                ui.add_space(5.0);
+                self.draw_notice(ui);
+            }
 
             let mut controls = ui.new_child(
                 egui::UiBuilder::new()
@@ -2791,13 +2797,16 @@ impl GuiApp {
         }
     }
 
-    /// Compact one-line metrics strip for the unified top bar.
+    /// Compact metrics grid for the unified top bar. Two rows of three keep
+    /// the labels readable in every language while exposing the full session
+    /// picture: rate, progress, elapsed time, countdown/ETA, clicks left and
+    /// the active profile.
     fn draw_unified_metrics(&self, ui: &mut Ui) {
         ui.add_space(5.0);
         egui::Frame::new()
             .fill(theme::inset())
             .corner_radius(egui::CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 5))
+            .inner_margin(Margin::symmetric(12, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let active = self.online && self.enabled;
@@ -2812,49 +2821,22 @@ impl GuiApp {
                             .flatten()
                     })
                     .flatten();
-                let column_count = if timer_remaining.is_some() || eta_remaining.is_some() {
-                    3
+                let limit = self.settings.limit;
+                let session = group_digits(self.session_clicks);
+                let session_unit = if limit > 0 {
+                    format!("/ {}", group_digits(limit))
                 } else {
-                    2
+                    self.t(Key::UnitPieces).to_string()
                 };
-                ui.columns(column_count, |columns| {
-                    compact_metric(
-                        &mut columns[0],
-                        self.t(Key::MetricCps),
-                        &format!("{:.0}", self.actual_cps),
-                        "CPS",
-                        active,
-                        None,
-                    );
-                    let session = group_digits(self.session_clicks);
-                    let limit = if self.settings.limit > 0 {
-                        format!("/ {}", group_digits(self.settings.limit))
-                    } else {
-                        self.t(Key::UnitPieces).to_string()
-                    };
-                    let progress = (self.settings.limit > 0).then(|| {
-                        (self.session_clicks as f64 / self.settings.limit as f64).clamp(0.0, 1.0)
-                            as f32
-                    });
-                    compact_metric(
-                        &mut columns[1],
-                        self.t(if self.settings.mode == ClickMode::Keys {
-                            Key::MetricKeyPresses
-                        } else {
-                            Key::MetricSession
-                        }),
-                        &session,
-                        &limit,
-                        false,
-                        progress,
-                    );
+                let progress = (limit > 0)
+                    .then(|| (self.session_clicks as f64 / limit as f64).clamp(0.0, 1.0) as f32);
+                let (time_label, time_value, time_unit, time_progress) =
                     if let Some(remaining) = timer_remaining {
                         let total = self
                             .daemon_settings
                             .map(|settings| settings.duration.as_millis() as u64)
                             .filter(|&total| remaining <= total)
                             .unwrap_or(0);
-                        let value = format_clock(remaining);
                         let unit = if total > 0 {
                             format!("/ {}", format_clock(total))
                         } else {
@@ -2863,24 +2845,86 @@ impl GuiApp {
                         let progress = (total > 0).then(|| {
                             (total.saturating_sub(remaining) as f32 / total as f32).clamp(0.0, 1.0)
                         });
-                        compact_metric(
-                            &mut columns[2],
-                            self.t(Key::MetricTimeLeft),
-                            &value,
-                            &unit,
-                            false,
+                        (
+                            self.t(Key::MetricTimeLeft).to_string(),
+                            format_clock(remaining),
+                            unit,
                             progress,
-                        );
+                        )
                     } else if let Some(remaining) = eta_remaining {
-                        compact_metric(
-                            &mut columns[2],
-                            self.t(Key::MetricEta),
-                            &format_clock(remaining),
-                            "",
-                            false,
+                        (
+                            self.t(Key::MetricEta).to_string(),
+                            format_clock(remaining),
+                            String::new(),
                             None,
-                        );
-                    }
+                        )
+                    } else {
+                        (
+                            self.t(Key::MetricTimeLeft).to_string(),
+                            "—".to_string(),
+                            String::new(),
+                            None,
+                        )
+                    };
+                let remaining = if limit > 0 {
+                    (
+                        group_digits(limit.saturating_sub(self.session_clicks)),
+                        self.t(Key::UnitPieces).to_string(),
+                    )
+                } else {
+                    ("—".to_string(), String::new())
+                };
+                let profile = elide(&self.profile_label(&self.active_profile), 16);
+
+                ui.columns(3, |columns| {
+                    compact_metric(
+                        &mut columns[0],
+                        self.t(Key::MetricCps),
+                        &format!("{:.0}", self.actual_cps),
+                        "CPS",
+                        active,
+                        None,
+                    );
+                    compact_metric(
+                        &mut columns[1],
+                        self.t(if self.settings.mode == ClickMode::Keys {
+                            Key::MetricKeyPresses
+                        } else {
+                            Key::MetricSession
+                        }),
+                        &session,
+                        &session_unit,
+                        false,
+                        progress,
+                    );
+                    compact_metric(
+                        &mut columns[2],
+                        self.t(Key::MetricElapsed),
+                        &format_clock(self.session_elapsed_ms),
+                        "",
+                        false,
+                        None,
+                    );
+                });
+                ui.add_space(4.0);
+                ui.columns(3, |columns| {
+                    compact_metric(
+                        &mut columns[0],
+                        &time_label,
+                        &time_value,
+                        &time_unit,
+                        false,
+                        time_progress,
+                    );
+                    compact_metric(
+                        &mut columns[1],
+                        self.t(Key::MetricRemaining),
+                        &remaining.0,
+                        &remaining.1,
+                        false,
+                        None,
+                    );
+                    compact_metric_text(&mut columns[2], self.t(Key::MetricProfile), &profile);
                 });
             });
     }
@@ -2899,10 +2943,9 @@ impl GuiApp {
                     ui.set_width(column_width);
                     self.draw_unified_panel(
                         ui,
-                        "01",
                         Key::UnifiedTargets,
                         "targets",
-                        Self::draw_mode_tab,
+                        Self::draw_unified_targets,
                     );
                 },
             );
@@ -2913,7 +2956,6 @@ impl GuiApp {
                     ui.set_width(column_width);
                     self.draw_unified_panel(
                         ui,
-                        "02",
                         Key::UnifiedParameters,
                         "parameters",
                         Self::draw_clicks_controls,
@@ -2926,7 +2968,6 @@ impl GuiApp {
     fn draw_unified_panel(
         &mut self,
         ui: &mut Ui,
-        index: &str,
         title: Key,
         salt: &'static str,
         body: fn(&mut Self, &mut Ui),
@@ -2935,23 +2976,19 @@ impl GuiApp {
             ui.set_width(ui.available_width());
             let full_height = ui.available_height();
             ui.set_min_height(full_height);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(index)
-                        .font(theme::mono_medium(9.5))
-                        .color(theme::accent()),
-                );
-                ui.add_space(2.0);
+            let header_top = ui.cursor().min.y;
+            ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(self.t(title))
-                        .font(theme::sans_medium(10.0))
+                        .font(theme::sans_medium(9.5))
                         .color(theme::muted()),
                 );
             });
-            ui.add_space(2.0);
+            ui.add_space(1.0);
             theme::rule(ui);
-            ui.add_space(4.0);
-            let body_height = (full_height - 31.0).max(120.0);
+            ui.add_space(3.0);
+            let header_height = ui.cursor().min.y - header_top;
+            let body_height = (full_height - header_height).max(120.0);
             egui::ScrollArea::vertical()
                 .id_salt(("unified_column_scroll", salt))
                 .max_height(body_height)
@@ -3974,6 +4011,16 @@ impl GuiApp {
     }
 
     fn draw_mode_tab(&mut self, ui: &mut Ui) {
+        self.draw_mode_tab_body(ui, true);
+    }
+
+    /// Unified left pane already has a "TARGET & MODE" card heading, so the
+    /// inner Mode label is redundant there.
+    fn draw_unified_targets(&mut self, ui: &mut Ui) {
+        self.draw_mode_tab_body(ui, false);
+    }
+
+    fn draw_mode_tab_body(&mut self, ui: &mut Ui, show_mode_label: bool) {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         ui.add_space(2.0);
         self.set_row_label_width(
@@ -4039,12 +4086,14 @@ impl GuiApp {
             (ClickMode::Hold, i18n::title_case(self.t(Key::TargetHold))),
             (ClickMode::Keys, i18n::title_case(self.t(Key::TargetKeys))),
         ];
-        ui.label(
-            RichText::new(i18n::title_case(self.t(Key::RowTarget)))
-                .font(theme::sans_medium(10.0))
-                .color(theme::muted()),
-        );
-        ui.add_space(4.0);
+        if show_mode_label {
+            ui.label(
+                RichText::new(i18n::title_case(self.t(Key::RowTarget)))
+                    .font(theme::sans_medium(10.0))
+                    .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+        }
         let mode_changed = widgets::choice_grid(ui, "click_mode", &mut mode, &mode_options);
         ui.add_space(4.0);
         let hint_response = ui.add(
@@ -6467,7 +6516,11 @@ impl GuiApp {
             let changed = compact_choice_row(
                 ui,
                 self.t(Key::RowMinimizeTray),
-                self.t(Key::HintMinimizeTray),
+                self.t(if cfg!(target_os = "linux") {
+                    Key::HintMinimizeTrayLinux
+                } else {
+                    Key::HintMinimizeTray
+                }),
                 |ui| {
                     widgets::checkbox(ui, &mut tray, self.t(Key::Enabled));
                     tray != self.minimize_to_tray
@@ -9743,6 +9796,24 @@ fn compact_metric(
             ui.painter().rect_filled(fill, radius, theme::accent());
         }
     }
+}
+
+/// Compact text-only cell for values that are names rather than numbers.
+fn compact_metric_text(ui: &mut Ui, label: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(
+            RichText::new(value)
+                .font(theme::sans_medium(13.0))
+                .color(theme::text()),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(i18n::title_case(label))
+                .font(theme::sans(9.5))
+                .color(theme::muted()),
+        );
+    });
 }
 
 /// Quick preset choices shown next to the time limit row.
