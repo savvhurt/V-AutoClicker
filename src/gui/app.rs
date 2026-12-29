@@ -62,10 +62,10 @@ const LABEL_WIDTH: f32 = 136.0;
 /// the widest label a view can show so every row's control starts on the same
 /// grid line while the column stays as narrow as the current language allows.
 const ROW_LABEL_WIDTH: &str = "row_label_width";
-/// Signature of the view whose row labels were measured, stored beside the
-/// width so per-frame layout calls are skipped until the language or view
-/// changes.
-const ROW_LABEL_SIGNATURE: &str = "row_label_signature";
+/// Cache of measured row-label widths keyed by language and the label set of
+/// a view, so per-frame layout calls are skipped while moving between the two
+/// unified columns.
+const ROW_LABEL_WIDTHS: &str = "row_label_widths";
 /// Keys whose row labels include a unit suffix. Pre-rendering them once per
 /// language keeps the per-frame row drawing allocation-free.
 const UNIT_ROW_KEYS: [Key; 8] = [
@@ -3137,26 +3137,36 @@ impl GuiApp {
         self.lang.hash(&mut hasher);
         keys.hash(&mut hasher);
         let signature = hasher.finish();
-        if ui.data(|data| {
-            data.get_temp::<u64>(egui::Id::new(ROW_LABEL_SIGNATURE)) == Some(signature)
-        }) {
-            return;
-        }
-
-        let mut width = 0.0_f32;
-        for &key in keys {
-            let galley = ui.painter().layout(
-                self.row_title(key).into_owned(),
-                theme::sans_medium(13.0),
-                theme::text(),
-                LABEL_WIDTH,
-            );
-            width = width.max(galley.size().x);
-        }
-        let width = width.clamp(24.0, LABEL_WIDTH);
+        let cached = ui.data_mut(|data| {
+            data.get_temp_mut_or_default::<HashMap<u64, f32>>(egui::Id::new(ROW_LABEL_WIDTHS))
+                .get(&signature)
+                .copied()
+        });
+        let width = match cached {
+            Some(width) => width,
+            None => {
+                let mut width = 0.0_f32;
+                for &key in keys {
+                    let galley = ui.painter().layout(
+                        self.row_title(key).into_owned(),
+                        theme::sans_medium(13.0),
+                        theme::text(),
+                        LABEL_WIDTH,
+                    );
+                    width = width.max(galley.size().x);
+                }
+                let width = width.clamp(24.0, LABEL_WIDTH);
+                ui.data_mut(|data| {
+                    data.get_temp_mut_or_default::<HashMap<u64, f32>>(egui::Id::new(
+                        ROW_LABEL_WIDTHS,
+                    ))
+                    .insert(signature, width);
+                });
+                width
+            }
+        };
         ui.data_mut(|data| {
             data.insert_temp(egui::Id::new(ROW_LABEL_WIDTH), width);
-            data.insert_temp(egui::Id::new(ROW_LABEL_SIGNATURE), signature);
         });
     }
 
