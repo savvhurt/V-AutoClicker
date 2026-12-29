@@ -1536,39 +1536,6 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     response
 }
 
-pub fn notice_line(ui: &mut Ui, tone: Color32, title: &str, text: &str) -> Response {
-    let full = format!("{title}: {text}");
-    ui.horizontal(|ui| {
-        let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
-        ui.painter().circle_filled(dot.center(), 3.0, tone);
-        ui.label(
-            RichText::new(title)
-                .font(theme::mono_medium(9.0))
-                .color(tone),
-        );
-
-        let width = ui.available_width().max(40.0);
-        let response = ui
-            .allocate_ui_with_layout(
-                Vec2::new(width, 20.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(text)
-                                .font(theme::sans(11.5))
-                                .color(theme::text()),
-                        )
-                        .truncate(),
-                    )
-                },
-            )
-            .inner;
-        response.on_hover_text(full)
-    })
-    .inner
-}
-
 pub fn pipette_button(ui: &mut Ui, active: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(26.0, 24.0), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);

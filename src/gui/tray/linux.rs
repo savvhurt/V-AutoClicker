@@ -1295,9 +1295,13 @@ impl Client {
             "GetLayout" if interface == MENU_IFACE && path == MENU_PATH => {
                 let lang = language();
                 let snapshot = snapshot();
+                let parent_id = match message.body.first() {
+                    Some(Value::I32(id)) if menu_node_exists(*id, &snapshot) => *id,
+                    _ => ID_ROOT,
+                };
                 let mut body = Writer::new();
                 body.u32(self.revision);
-                write_menu_node(&mut body, ID_ROOT, lang, &snapshot);
+                write_menu_node(&mut body, parent_id, lang, &snapshot);
                 if !self.no_reply(message) {
                     self.queue_reply(message, "u(ia{sv}av)", &body);
                 }
@@ -1566,6 +1570,15 @@ fn write_menu_property(writer: &mut Writer, property: &str) -> bool {
         _ => return false,
     }
     true
+}
+
+fn menu_node_exists(id: i32, snapshot: &Snapshot) -> bool {
+    matches!(id, ID_ROOT | ID_PROFILES | ID_SHOW | ID_EXIT)
+        || (id >= ID_PROFILE_BASE
+            && snapshot
+                .profiles
+                .get((id - ID_PROFILE_BASE) as usize)
+                .is_some())
 }
 
 fn menu_node_properties<'a>(
@@ -1989,7 +2002,13 @@ mod tests {
         )
     }
 
-    fn request(path: &str, interface: &str, member: &str, body: &[u8]) -> Message {
+    fn request_with_signature(
+        path: &str,
+        interface: &str,
+        member: &str,
+        signature: &str,
+        body: &[u8],
+    ) -> Message {
         decode_message(&encode_message(
             1,
             0,
@@ -1998,12 +2017,16 @@ mod tests {
                 path: Some(path.to_string()),
                 interface: Some(interface.to_string()),
                 member: Some(member.to_string()),
-                signature: (!body.is_empty()).then(|| "s".to_string()),
+                signature: (!signature.is_empty()).then(|| signature.to_string()),
                 ..Default::default()
             },
             body,
         ))
         .unwrap()
+    }
+
+    fn request(path: &str, interface: &str, member: &str, body: &[u8]) -> Message {
+        request_with_signature(path, interface, member, "s", body)
     }
 
     #[test]
@@ -2093,5 +2116,60 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, vec![ID_PROFILES, ID_SHOW, ID_EXIT]);
+    }
+
+    #[test]
+    fn get_layout_returns_requested_profile_submenu() {
+        super::super::set_snapshot(Snapshot {
+            profiles: vec![
+                super::super::ProfileItem {
+                    key: "preset:default".to_string(),
+                    label: "Default".to_string(),
+                },
+                super::super::ProfileItem {
+                    key: "user:Work".to_string(),
+                    label: "Work".to_string(),
+                },
+            ],
+            ..Default::default()
+        });
+        let (mut client, _peer) = test_client();
+        let mut body = Writer::new();
+        body.i32(ID_PROFILES);
+        body.i32(-1);
+        body.array(4, |_| {});
+        client
+            .handle_message(&request_with_signature(
+                MENU_PATH,
+                MENU_IFACE,
+                "GetLayout",
+                "iias",
+                &body.buf,
+            ))
+            .unwrap();
+        let decoded = decode_message(&client.write_buf).unwrap();
+        assert_eq!(decoded.kind, 2);
+        let Value::Struct(node) = &decoded.body[1] else {
+            panic!("expected layout node");
+        };
+        assert_eq!(node[0], Value::I32(ID_PROFILES));
+        let Value::Array(children) = &node[2] else {
+            panic!("expected profile children");
+        };
+        let ids: Vec<i32> = children
+            .iter()
+            .map(|child| match child {
+                Value::Variant(_, node) => match node.as_ref() {
+                    Value::Struct(node) => match &node[0] {
+                        Value::I32(id) => *id,
+                        _ => panic!("expected node id"),
+                    },
+                    _ => panic!("expected node struct"),
+                },
+                _ => panic!("expected variant node"),
+            })
+            .collect();
+        assert_eq!(ids, vec![ID_PROFILE_BASE, ID_PROFILE_BASE + 1]);
+        super::super::set_snapshot(Snapshot::default());
     }
 }

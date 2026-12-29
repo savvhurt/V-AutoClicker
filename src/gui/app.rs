@@ -2694,10 +2694,6 @@ impl GuiApp {
 
             self.draw_hero(ui, controls_width + 10.0);
             self.draw_unified_metrics(ui);
-            if self.notice_visible() {
-                ui.add_space(5.0);
-                self.draw_notice(ui);
-            }
 
             let mut controls = ui.new_child(
                 egui::UiBuilder::new()
@@ -3417,10 +3413,10 @@ impl GuiApp {
         } else {
             None
         };
-        // The Simple window is too short for a separate notice card, so fold
-        // the notice into the hero subtitle instead of pushing the controls
-        // out of the window.
-        let notice = if self.simple_mode && self.notice_visible() {
+        // Notices and errors live right under the app name in the hero
+        // subtitle so they never push the controls around or need a separate
+        // strip in any layout.
+        let notice = if self.notice_visible() {
             let (tone, label, text) = self.notice_data();
             let mut text = format!("{label} · {text}");
             if let Some(note) = &timer_note {
@@ -3459,7 +3455,7 @@ impl GuiApp {
         } else {
             title.as_str()
         };
-        let subtitle = if show_brand {
+        let subtitle = if show_brand && notice.is_none() {
             format!("{title} · {description}")
         } else {
             description_text.to_string()
@@ -3698,20 +3694,6 @@ impl GuiApp {
     fn notice_visible(&self) -> bool {
         let (_, title, _) = self.notice_data();
         title != self.t(Key::NoticeReady)
-    }
-
-    fn draw_notice(&self, ui: &mut Ui) {
-        let (tone, title, text) = self.notice_data();
-        theme::notice_frame(tone).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 22.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    widgets::notice_line(ui, tone, title, &text);
-                },
-            );
-        });
     }
 
     fn draw_tabs(&mut self, ui: &mut Ui) {
@@ -8398,14 +8380,6 @@ impl egui_software_backend::App for GuiApp {
                         ui.add_space(8.0);
 
                         if advanced {
-                            // The neutral "ready" strip is only reassurance; skip
-                            // it so the compact window does not spend a whole row
-                            // on a message the footer already covers. Errors and
-                            // warnings still get their own strip.
-                            if self.notice_visible() {
-                                self.draw_notice(ui);
-                                ui.add_space(6.0);
-                            }
                             self.draw_tabs(ui);
                             ui.add_space(8.0);
 
