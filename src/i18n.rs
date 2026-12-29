@@ -151,7 +151,7 @@ pub fn fill_placeholders(template: &str, args: &[String]) -> String {
 
 macro_rules! define_strings {
     ($( $variant:ident : [$en:literal, $ru:literal, $de:literal, $fr:literal, $es:literal, $pt:literal] ),* $(,)?) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Key {
             $($variant),*
         }

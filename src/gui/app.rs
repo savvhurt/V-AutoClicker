@@ -62,6 +62,22 @@ const LABEL_WIDTH: f32 = 136.0;
 /// the widest label a view can show so every row's control starts on the same
 /// grid line while the column stays as narrow as the current language allows.
 const ROW_LABEL_WIDTH: &str = "row_label_width";
+/// Signature of the view whose row labels were measured, stored beside the
+/// width so per-frame layout calls are skipped until the language or view
+/// changes.
+const ROW_LABEL_SIGNATURE: &str = "row_label_signature";
+/// Keys whose row labels include a unit suffix. Pre-rendering them once per
+/// language keeps the per-frame row drawing allocation-free.
+const UNIT_ROW_KEYS: [Key; 8] = [
+    Key::RowSpeed,
+    Key::RowHold,
+    Key::RowDelay,
+    Key::RowRandomInterval,
+    Key::RowInterval,
+    Key::RowJitter,
+    Key::RowLimit,
+    Key::RowDuration,
+];
 const ROW_HEIGHT: f32 = widgets::ROW_HEIGHT;
 const ROW_GAP: f32 = 3.0;
 /// Shared width and height for the language and theme selector pills so both
@@ -623,6 +639,7 @@ pub struct GuiApp {
     theme_thumb_failures: HashSet<u32>,
     language: Language,
     lang: Lang,
+    row_titles: Vec<Option<String>>,
     applied_scale: Option<f32>,
     simple_mode: bool,
     settings_open: bool,
@@ -701,6 +718,30 @@ pub struct GuiApp {
     saver: config::Saver,
 }
 
+/// Unit suffix folded into a row label so numeric fields can stay narrow.
+fn row_unit(lang: Lang, key: Key) -> Option<&'static str> {
+    match key {
+        Key::RowSpeed => Some("CPS"),
+        Key::RowHold | Key::RowDelay | Key::RowRandomInterval | Key::RowInterval => {
+            Some(i18n::tr(lang, Key::UnitMs))
+        }
+        Key::RowJitter => Some("%"),
+        Key::RowLimit => Some(i18n::tr(lang, Key::UnitPieces)),
+        Key::RowDuration => Some(i18n::tr(lang, Key::UnitSeconds)),
+        _ => None,
+    }
+}
+
+fn build_row_titles(lang: Lang) -> Vec<Option<String>> {
+    let mut titles = vec![None; Key::ALL.len()];
+    for key in UNIT_ROW_KEYS {
+        if let Some(unit) = row_unit(lang, key) {
+            titles[key as usize] = Some(format!("{} ({unit})", i18n::tr(lang, key)));
+        }
+    }
+    titles
+}
+
 impl GuiApp {
     fn new(ctx: egui::Context, start_hidden: bool) -> Self {
         let loaded = config::load();
@@ -754,6 +795,7 @@ impl GuiApp {
             theme_thumb_failures: HashSet::new(),
             language: config.language,
             lang,
+            row_titles: build_row_titles(lang),
             applied_scale: None,
             simple_mode: config.simple_mode,
             settings_open: false,
@@ -871,20 +913,11 @@ impl GuiApp {
     /// Row title with its unit folded into parentheses. Numeric fields no
     /// longer paint the unit beside the box, so it lives in the label where it
     /// stays visible and keeps the field group aligned.
-    fn row_title(&self, key: Key) -> String {
-        let unit = match key {
-            Key::RowSpeed => Some("CPS"),
-            Key::RowHold | Key::RowDelay | Key::RowRandomInterval | Key::RowInterval => {
-                Some(self.t(Key::UnitMs))
-            }
-            Key::RowJitter => Some("%"),
-            Key::RowLimit => Some(self.t(Key::UnitPieces)),
-            Key::RowDuration => Some(self.t(Key::UnitSeconds)),
-            _ => None,
-        };
-        match unit {
-            Some(unit) => format!("{} ({unit})", self.t(key)),
-            None => self.t(key).to_string(),
+    fn row_title(&self, key: Key) -> Cow<'_, str> {
+        if let Some(title) = self.row_titles.get(key as usize).and_then(Option::as_deref) {
+            Cow::Borrowed(title)
+        } else {
+            Cow::Borrowed(self.t(key))
         }
     }
 
@@ -1787,6 +1820,7 @@ impl GuiApp {
     fn set_language(&mut self, language: Language) {
         self.language = language;
         self.lang = language.resolve();
+        self.row_titles = build_row_titles(self.lang);
         super::tray::set_language(self.lang);
         let _ = self.commands.send(Command::SetLanguage(language));
         self.save_config();
@@ -3075,21 +3109,30 @@ impl GuiApp {
     /// view have the same width and no row wastes space on a wider column than
     /// the current language needs.
     fn set_row_label_width(&self, ui: &mut Ui, keys: &[Key]) {
+        let mut hasher = DefaultHasher::new();
+        self.lang.hash(&mut hasher);
+        keys.hash(&mut hasher);
+        let signature = hasher.finish();
+        if ui.data(|data| {
+            data.get_temp::<u64>(egui::Id::new(ROW_LABEL_SIGNATURE)) == Some(signature)
+        }) {
+            return;
+        }
+
         let mut width = 0.0_f32;
         for &key in keys {
             let galley = ui.painter().layout(
-                self.row_title(key),
+                self.row_title(key).into_owned(),
                 theme::sans_medium(13.0),
                 theme::text(),
                 LABEL_WIDTH,
             );
             width = width.max(galley.size().x);
         }
+        let width = width.clamp(24.0, LABEL_WIDTH);
         ui.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::new(ROW_LABEL_WIDTH),
-                width.clamp(24.0, LABEL_WIDTH),
-            );
+            data.insert_temp(egui::Id::new(ROW_LABEL_WIDTH), width);
+            data.insert_temp(egui::Id::new(ROW_LABEL_SIGNATURE), signature);
         });
     }
 
