@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::fmt;
+use std::fmt::Write as _;
 use std::str::FromStr;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -584,25 +585,66 @@ impl Settings {
     }
 }
 
+/// Appends a number with up to `decimals` fractional digits, without trailing
+/// zeroes. `format_decimal` delegates here so every caller trims identically
+/// without allocating a temporary string for each field.
+fn write_decimal(out: &mut String, value: f64, decimals: usize) {
+    let start = out.len();
+    let _ = write!(out, "{value:.decimals$}");
+    // Only strip fractional zeroes. With `decimals == 0` the trailing zero is
+    // a significant integer digit (`50` must not become `5`).
+    if decimals > 0 && out[start..].contains('.') {
+        while out.ends_with('0') {
+            out.pop();
+        }
+        if out.ends_with('.') {
+            out.pop();
+        }
+    }
+}
+
 /// Format a number with up to `decimals` fractional digits, without trailing
 /// zeroes. Shared by the wire protocol and the GUI so both trim identically.
 pub fn format_decimal(value: f64, decimals: usize) -> String {
-    let mut text = format!("{value:.decimals$}");
-    // Only strip fractional zeroes. With `decimals == 0` the trailing zero is
-    // a significant integer digit (`50` must not become `5`).
-    if text.contains('.') {
-        while text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
-    }
+    let mut text = String::new();
+    write_decimal(&mut text, value, decimals);
     text
 }
 
 fn format_number(value: f64) -> String {
     format_decimal(value, 3)
+}
+
+fn push_number_field(out: &mut String, name: &str, value: f64) {
+    out.push_str(name);
+    out.push_str(": ");
+    write_decimal(out, value, 3);
+    out.push('\n');
+}
+
+/// Replaces line breaks with spaces so a single field can never split the
+/// line-oriented status response.
+fn push_sanitized(out: &mut String, value: &str) {
+    for character in value.chars() {
+        out.push(match character {
+            '\n' | '\r' => ' ',
+            other => other,
+        });
+    }
+}
+
+fn push_sanitized_field(out: &mut String, name: &str, value: &str) {
+    out.push_str(name);
+    out.push_str(": ");
+    push_sanitized(out, value);
+    out.push('\n');
+}
+
+fn push_sanitized_optional(out: &mut String, value: Option<&str>) {
+    match value {
+        Some(value) => push_sanitized(out, value),
+        None => out.push_str("none"),
+    }
 }
 
 fn json_string(value: &str) -> String {
@@ -666,86 +708,92 @@ pub struct Status {
 
 impl Status {
     pub fn to_wire(&self) -> String {
-        let error = self
-            .last_error
-            .as_deref()
-            .unwrap_or("none")
-            .replace(['\n', '\r'], " ");
-        let hotkey = self.hotkey.replace(['\n', '\r'], " ");
-        let hotkey_active = if self.hotkey_active.is_empty() {
-            String::from("none")
-        } else {
-            self.hotkey_active.replace(['\n', '\r'], " ")
-        };
-        let hold_hotkey = self.hold_hotkey.replace(['\n', '\r'], " ");
-        let hold_hotkey_active = if self.hold_hotkey_active.is_empty() {
-            String::from("none")
-        } else {
-            self.hold_hotkey_active.replace(['\n', '\r'], " ")
-        };
-        let hotkey_error = self
-            .hotkey_error
-            .as_deref()
-            .unwrap_or("none")
-            .replace(['\n', '\r'], " ");
-        let stop_reason = self.stop_reason.map(StopReason::as_str).unwrap_or("none");
-        let deadline_left_ms = self.deadline_left_ms;
-        let target = self
-            .settings
-            .target
-            .map(|point| format!("{},{}", point.x, point.y))
-            .unwrap_or_else(|| String::from("none"));
-        let points = if self.settings.point_count() == 0 {
-            String::from("none")
-        } else {
-            self.settings
-                .points
-                .iter()
-                .flatten()
-                .map(|point| format!("{},{}", point.x, point.y))
-                .collect::<Vec<_>>()
-                .join(";")
-        };
+        let mut out = String::with_capacity(384);
+        let _ = write!(out, "OK\nprotocol: {}\n", self.protocol);
+        let _ = writeln!(out, "enabled: {}", self.enabled);
+        let _ = writeln!(out, "paused: {}", self.paused);
+        push_number_field(&mut out, "cps", self.settings.cps);
+        let _ = writeln!(out, "button: {}", self.settings.button);
+        push_number_field(&mut out, "hold_ms", self.settings.hold_ms());
+        push_number_field(&mut out, "jitter_pct", self.settings.jitter_pct);
+        let _ = writeln!(out, "limit: {}", self.settings.limit);
+        let _ = writeln!(out, "duration_secs: {}", self.settings.duration_secs());
+        push_number_field(&mut out, "delay_ms", self.settings.delay_ms());
+        let _ = writeln!(out, "multi_click: {}", self.settings.multi_click);
+        let _ = writeln!(out, "mode: {}", self.settings.mode);
+        let _ = writeln!(out, "key: {}", self.settings.key);
 
-        format!(
-            "OK\nprotocol: {}\nenabled: {}\npaused: {}\ncps: {}\nbutton: {}\nhold_ms: {}\njitter_pct: {}\nlimit: {}\nduration_secs: {}\ndelay_ms: {}\nmulti_click: {}\nmode: {}\nkey: {}\ntarget: {}\ninterval_ms: {}\nrandom_interval_ms: {}\nspread_px: {}\npoints: {}\nactual_cps: {:.1}\nclicks: {}\nsession_clicks: {}\nsession_elapsed_ms: {}\nstarting: {}\ndelay_left_ms: {}\ndeadline_left_ms: {}\nstop_reason: {}\nhotkey: {}\nhotkey_active: {}\nhold_hotkey: {}\nhold_hotkey_active: {}\nhold_active: {}\nhotkey_paused: {}\nhotkey_error: {}\nerror: {}\n",
-            self.protocol,
-            self.enabled,
-            self.paused,
-            format_number(self.settings.cps),
-            self.settings.button,
-            format_number(self.settings.hold_ms()),
-            format_number(self.settings.jitter_pct),
-            self.settings.limit,
-            self.settings.duration_secs(),
-            format_number(self.settings.delay_ms()),
-            self.settings.multi_click,
-            self.settings.mode,
-            self.settings.key,
-            target,
-            format_number(self.settings.point_interval_ms()),
-            format_number(self.settings.random_interval_ms()),
-            self.settings.spread_px,
-            points,
-            self.actual_cps,
-            self.clicks,
-            self.session_clicks,
-            self.session_elapsed_ms,
-            self.starting,
-            self.delay_left_ms,
-            deadline_left_ms,
-            stop_reason,
-            hotkey,
-            hotkey_active,
-            hold_hotkey,
-            hold_hotkey_active,
-            self.hold_active,
-            self.hotkey_paused,
-            hotkey_error,
-            error
-        )
+        out.push_str("target: ");
+        if let Some(point) = self.settings.target {
+            let _ = write!(out, "{},{}", point.x, point.y);
+        } else {
+            out.push_str("none");
+        }
+        out.push('\n');
+
+        push_number_field(&mut out, "interval_ms", self.settings.point_interval_ms());
+        push_number_field(
+            &mut out,
+            "random_interval_ms",
+            self.settings.random_interval_ms(),
+        );
+        let _ = writeln!(out, "spread_px: {}", self.settings.spread_px);
+
+        out.push_str("points: ");
+        if self.settings.point_count() == 0 {
+            out.push_str("none");
+        } else {
+            let mut first = true;
+            for point in self.settings.points.iter().flatten() {
+                if !first {
+                    out.push(';');
+                }
+                first = false;
+                let _ = write!(out, "{},{}", point.x, point.y);
+            }
+        }
+        out.push('\n');
+
+        let _ = writeln!(out, "actual_cps: {:.1}", self.actual_cps);
+        let _ = writeln!(out, "clicks: {}", self.clicks);
+        let _ = writeln!(out, "session_clicks: {}", self.session_clicks);
+        let _ = writeln!(out, "session_elapsed_ms: {}", self.session_elapsed_ms);
+        let _ = writeln!(out, "starting: {}", self.starting);
+        let _ = writeln!(out, "delay_left_ms: {}", self.delay_left_ms);
+        let _ = writeln!(out, "deadline_left_ms: {}", self.deadline_left_ms);
+        let _ = writeln!(
+            out,
+            "stop_reason: {}",
+            self.stop_reason.map(StopReason::as_str).unwrap_or("none")
+        );
+
+        push_sanitized_field(&mut out, "hotkey", &self.hotkey);
+        out.push_str("hotkey_active: ");
+        if self.hotkey_active.is_empty() {
+            out.push_str("none");
+        } else {
+            push_sanitized(&mut out, &self.hotkey_active);
+        }
+        out.push('\n');
+        push_sanitized_field(&mut out, "hold_hotkey", &self.hold_hotkey);
+        out.push_str("hold_hotkey_active: ");
+        if self.hold_hotkey_active.is_empty() {
+            out.push_str("none");
+        } else {
+            push_sanitized(&mut out, &self.hold_hotkey_active);
+        }
+        out.push('\n');
+
+        let _ = writeln!(out, "hold_active: {}", self.hold_active);
+        let _ = writeln!(out, "hotkey_paused: {}", self.hotkey_paused);
+        out.push_str("hotkey_error: ");
+        push_sanitized_optional(&mut out, self.hotkey_error.as_deref());
+        out.push('\n');
+        out.push_str("error: ");
+        push_sanitized_optional(&mut out, self.last_error.as_deref());
+        out.push('\n');
+        out
     }
-
     /// Machine-readable form used by `v-autoclicker status --json`.
     pub fn to_json(&self) -> String {
         let target = self
