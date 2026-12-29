@@ -2637,6 +2637,22 @@ define_strings! {
         "Resumen de sesiones copiado.",
         "Resumo das sessões copiado."
     ],
+    SessionClearHint: [
+        "Remove all saved sessions",
+        "Удалить все сохранённые сессии",
+        "Alle gespeicherten Sitzungen entfernen",
+        "Supprimer toutes les sessions enregistrées",
+        "Eliminar todas las sesiones guardadas",
+        "Remover todas as sessões salvas"
+    ],
+    SessionCleared: [
+        "Session history cleared.",
+        "История сессий очищена.",
+        "Sitzungsverlauf gelöscht.",
+        "Historique des sessions effacé.",
+        "Historial de sesiones borrado.",
+        "Histórico de sessões limpo."
+    ],
     SessionRow: [
         "{} clicks · {} · {} CPS · {}",
         "{} кликов · {} · {} CPS · {}",

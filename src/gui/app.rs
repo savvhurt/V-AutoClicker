@@ -2413,11 +2413,11 @@ impl GuiApp {
         )
     }
 
-    /// Title, copy action and recent-session list.
-    /// Title, copy action and recent-session list shown in the unified top-bar
-    /// history popover.
+    /// Title, copy/clear actions and recent-session list shown in the unified
+    /// top-bar history popover.
     fn draw_session_history_body(&mut self, ui: &mut Ui) {
         let mut copy = false;
+        let mut clear = false;
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(
@@ -2437,6 +2437,13 @@ impl GuiApp {
                     .clicked()
                     {
                         copy = true;
+                    }
+                    ui.add_space(4.0);
+                    if widgets::text_button(ui, self.t(Key::Clear), theme::dim(), theme::danger())
+                        .on_hover_text(self.t(Key::SessionClearHint))
+                        .clicked()
+                    {
+                        clear = true;
                     }
                 });
             });
@@ -2477,6 +2484,11 @@ impl GuiApp {
                 .join("\n");
             ui.ctx().copy_text(text);
             self.notice = Some(self.t(Key::SessionCopied).to_string());
+        }
+        if clear {
+            self.sessions.clear();
+            self.save_config();
+            self.notice = Some(self.t(Key::SessionCleared).to_string());
         }
     }
 
