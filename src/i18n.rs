@@ -842,7 +842,6 @@ define_strings! {
         "Límite de {} clics por sesión; 0 desactiva el límite.",
         "Limite de {} cliques por sessão; 0 desativa o limite."
     ],
-    RowTarget: ["Mode", "Режим", "Modus", "Mode", "Modo", "Modo"],
     HintTarget: [
         "How and where clicks are sent",
         "Как и куда отправляются клики",
