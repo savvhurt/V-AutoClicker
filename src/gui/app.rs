@@ -742,6 +742,58 @@ fn build_row_titles(lang: Lang) -> Vec<Option<String>> {
     titles
 }
 
+/// Set of controls drawn in the top-right corner of the header card. The two
+/// layouts differ only in which buttons they show, so width calculation and
+/// drawing share this description.
+#[derive(Clone, Copy)]
+struct HeaderControls {
+    gap: f32,
+    show_settings: bool,
+    show_history: bool,
+    show_chat: bool,
+    pinned: bool,
+    can_pause: bool,
+    paused: bool,
+}
+
+impl HeaderControls {
+    fn width(self) -> f32 {
+        let mut width = widgets::LAYOUT_TOGGLE_WIDTH;
+        let mut buttons = 1usize;
+        if self.show_settings {
+            width += widgets::SETTINGS_BUTTON_WIDTH;
+            buttons += 1;
+        }
+        if self.pinned {
+            width += widgets::PIN_BUTTON_SIZE;
+            buttons += 1;
+        }
+        if self.show_history {
+            width += widgets::ICON_BUTTON_SIZE;
+            buttons += 1;
+        }
+        if self.show_chat {
+            width += widgets::ICON_BUTTON_SIZE;
+            buttons += 1;
+        }
+        if self.can_pause {
+            width += widgets::ICON_BUTTON_SIZE;
+            buttons += 1;
+        }
+        width + self.gap * (buttons - 1) as f32
+    }
+}
+
+#[derive(Default)]
+struct HeaderActions {
+    toggle_settings: bool,
+    toggle_layout: bool,
+    toggle_pin: bool,
+    open_chat: bool,
+    pause_resume: bool,
+    history: Option<egui::Response>,
+}
+
 impl GuiApp {
     fn new(ctx: egui::Context, start_hidden: bool) -> Self {
         let loaded = config::load();
@@ -2527,77 +2579,134 @@ impl GuiApp {
     }
 
     fn draw_header(&mut self, ui: &mut Ui) {
-        let mut toggle_mode = false;
-        let mut toggle_pin = false;
-        let mut pause_resume = false;
+        let mut actions = HeaderActions::default();
 
         // One card holds the report, the power button and the layout switch.
         theme::card_show_compact(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            let pinned = always_on_top_supported();
-            let can_pause = self.online && (self.enabled || self.paused);
-            let controls_width = widgets::LAYOUT_TOGGLE_WIDTH
-                + if pinned { 6.0 + 28.0 } else { 0.0 }
-                + if can_pause {
-                    6.0 + widgets::ICON_BUTTON_SIZE
-                } else {
-                    0.0
-                };
+            let controls = HeaderControls {
+                gap: 4.0,
+                show_settings: false,
+                show_history: false,
+                show_chat: false,
+                pinned: always_on_top_supported(),
+                can_pause: self.online && (self.enabled || self.paused),
+                paused: self.paused,
+            };
+            let controls_width = controls.width();
             let controls_rect = egui::Rect::from_min_size(
                 egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
                 Vec2::new(controls_width, 30.0),
             );
 
             self.draw_hero(ui, controls_width + 10.0);
-
-            // The toggle sits in the card's top-right corner instead of
-            // taking a full column beside the report.
-            let mut controls = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(controls_rect)
-                    .layout(Layout::right_to_left(Align::Min)),
-            );
-            let layout_label = i18n::title_case(self.t(Key::ModeSimple));
-            if widgets::layout_toggle(&mut controls, &layout_label)
-                .on_hover_text(self.t(Key::HintLayout))
-                .clicked()
-            {
-                toggle_mode = true;
-            }
-            if pinned {
-                controls.add_space(4.0);
-                if widgets::pin_button(&mut controls, self.always_on_top)
-                    .on_hover_text(self.t(Key::RowAlwaysOnTop))
-                    .clicked()
-                {
-                    toggle_pin = true;
-                }
-            }
-            if can_pause {
-                controls.add_space(4.0);
-                let (icon, tooltip) = if self.paused {
-                    (widgets::Icon::Play, self.t(Key::Resume))
-                } else {
-                    (widgets::Icon::Pause, self.t(Key::Pause))
-                };
-                if widgets::icon_button(&mut controls, icon, tooltip, false).clicked() {
-                    pause_resume = true;
-                }
-            }
+            actions = self.draw_header_controls(ui, controls_rect, controls);
         });
 
-        if toggle_mode {
+        if actions.toggle_layout {
             let simple = !self.simple_mode;
             self.set_simple_mode(ui.ctx(), simple);
         }
-        if toggle_pin {
+        if actions.toggle_pin {
             let enabled = !self.always_on_top;
             self.set_always_on_top(ui.ctx(), enabled);
         }
-        if pause_resume {
+        if actions.pause_resume {
             self.request_pause_resume();
         }
+    }
+
+    /// Draws the shared top-right control cluster. Buttons are placed right to
+    /// left and only present entries take a slot and a gap, so the reserved
+    /// width always matches what is painted.
+    fn draw_header_controls(
+        &self,
+        ui: &mut Ui,
+        rect: egui::Rect,
+        spec: HeaderControls,
+    ) -> HeaderActions {
+        let mut actions = HeaderActions::default();
+        let mut controls = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::right_to_left(Align::Min)),
+        );
+        let mut placed = 0usize;
+        let mut gap = |ui: &mut Ui| {
+            if placed > 0 {
+                ui.add_space(spec.gap);
+            }
+            placed += 1;
+        };
+
+        if spec.show_settings {
+            gap(&mut controls);
+            let label = i18n::title_case(self.t(Key::SettingsTitle));
+            if widgets::settings_button(&mut controls, &label)
+                .on_hover_text(self.t(Key::SettingsTitle))
+                .clicked()
+            {
+                actions.toggle_settings = true;
+            }
+        }
+
+        gap(&mut controls);
+        let layout_label = i18n::title_case(self.t(Key::ModeSimple));
+        if widgets::layout_toggle(&mut controls, &layout_label)
+            .on_hover_text(self.t(Key::HintLayout))
+            .clicked()
+        {
+            actions.toggle_layout = true;
+        }
+
+        if spec.pinned {
+            gap(&mut controls);
+            if widgets::pin_button(&mut controls, self.always_on_top)
+                .on_hover_text(self.t(Key::RowAlwaysOnTop))
+                .clicked()
+            {
+                actions.toggle_pin = true;
+            }
+        }
+
+        if spec.show_history {
+            gap(&mut controls);
+            actions.history = Some(widgets::icon_button(
+                &mut controls,
+                widgets::Icon::History,
+                self.t(Key::SessionSummaryTitle),
+                false,
+            ));
+        }
+
+        if spec.show_chat {
+            gap(&mut controls);
+            if widgets::icon_button(
+                &mut controls,
+                widgets::Icon::Chat,
+                self.t(Key::ChatOpen),
+                false,
+            )
+            .clicked()
+            {
+                actions.open_chat = true;
+            }
+        }
+
+        if spec.can_pause {
+            gap(&mut controls);
+            let (icon, tooltip) = if spec.paused {
+                (widgets::Icon::Play, self.t(Key::Resume))
+            } else {
+                (widgets::Icon::Pause, self.t(Key::Pause))
+            };
+            if widgets::icon_button(&mut controls, icon, tooltip, false).clicked() {
+                actions.pause_resume = true;
+            }
+        }
+
+        actions
     }
 
     /// Unified layout: a wide session bar on top and the merged target and
@@ -2613,41 +2722,21 @@ impl GuiApp {
     }
 
     fn draw_unified_top_bar(&mut self, ui: &mut Ui) {
-        let mut toggle_settings = false;
-        let mut toggle_simple = false;
-        let mut toggle_pin = false;
-        let mut open_chat = false;
-        let mut pause_resume = false;
-        let mut history_response = None;
+        let mut actions = HeaderActions::default();
 
         theme::card_show_compact(ui, |ui| {
             ui.set_width(ui.available_width());
 
-            let pinned = always_on_top_supported();
-            let can_pause = self.online && (self.enabled || self.paused);
-            let gap = 5.0;
-            let controls_width = widgets::SETTINGS_BUTTON_WIDTH
-                + gap
-                + widgets::LAYOUT_TOGGLE_WIDTH
-                + if pinned {
-                    gap + widgets::ICON_BUTTON_SIZE
-                } else {
-                    0.0
-                }
-                + gap
-                + widgets::ICON_BUTTON_SIZE
-                + gap
-                + widgets::ICON_BUTTON_SIZE
-                + if self.chat_experimental {
-                    gap + widgets::ICON_BUTTON_SIZE
-                } else {
-                    0.0
-                }
-                + if can_pause {
-                    gap + widgets::ICON_BUTTON_SIZE
-                } else {
-                    0.0
-                };
+            let controls = HeaderControls {
+                gap: 5.0,
+                show_settings: true,
+                show_history: true,
+                show_chat: self.chat_experimental,
+                pinned: always_on_top_supported(),
+                can_pause: self.online && (self.enabled || self.paused),
+                paused: self.paused,
+            };
+            let controls_width = controls.width();
             let controls_rect = egui::Rect::from_min_size(
                 egui::pos2(ui.max_rect().right() - controls_width, ui.max_rect().top()),
                 Vec2::new(controls_width, 30.0),
@@ -2655,92 +2744,27 @@ impl GuiApp {
 
             self.draw_hero(ui, controls_width + 10.0);
             self.draw_unified_metrics(ui);
-
-            let mut controls = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(controls_rect)
-                    .layout(Layout::right_to_left(Align::Min)),
-            );
-            let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
-            if widgets::settings_button(&mut controls, &settings_label)
-                .on_hover_text(self.t(Key::SettingsTitle))
-                .clicked()
-            {
-                toggle_settings = true;
-            }
-
-            controls.add_space(gap);
-            let simple_label = i18n::title_case(self.t(Key::ModeSimple));
-            if widgets::layout_toggle(&mut controls, &simple_label)
-                .on_hover_text(self.t(Key::HintLayout))
-                .clicked()
-            {
-                toggle_simple = true;
-            }
-
-            if pinned {
-                controls.add_space(gap);
-                if widgets::pin_button(&mut controls, self.always_on_top)
-                    .on_hover_text(self.t(Key::RowAlwaysOnTop))
-                    .clicked()
-                {
-                    toggle_pin = true;
-                }
-            }
-
-            controls.add_space(gap);
-            history_response = Some(widgets::icon_button(
-                &mut controls,
-                widgets::Icon::History,
-                self.t(Key::SessionSummaryTitle),
-                false,
-            ));
-
-            if self.chat_experimental {
-                controls.add_space(gap);
-                if widgets::icon_button(
-                    &mut controls,
-                    widgets::Icon::Chat,
-                    self.t(Key::ChatOpen),
-                    false,
-                )
-                .clicked()
-                {
-                    open_chat = true;
-                }
-            }
-
-            if can_pause {
-                controls.add_space(gap);
-                let (icon, tooltip) = if self.paused {
-                    (widgets::Icon::Play, self.t(Key::Resume))
-                } else {
-                    (widgets::Icon::Pause, self.t(Key::Pause))
-                };
-                if widgets::icon_button(&mut controls, icon, tooltip, false).clicked() {
-                    pause_resume = true;
-                }
-            }
+            actions = self.draw_header_controls(ui, controls_rect, controls);
         });
 
-        if toggle_settings {
+        if actions.toggle_settings {
             self.settings_open = !self.settings_open;
         }
-        if toggle_simple {
+        if actions.toggle_layout {
             self.set_simple_mode(ui.ctx(), true);
         }
-        if toggle_pin {
+        if actions.toggle_pin {
             let enabled = !self.always_on_top;
             self.set_always_on_top(ui.ctx(), enabled);
         }
-        if open_chat {
+        if actions.open_chat {
             self.open_chat(ui.ctx());
         }
-        if pause_resume {
+        if actions.pause_resume {
             self.request_pause_resume();
         }
 
-        if let Some(response) = history_response {
+        if let Some(response) = actions.history {
             egui::Popup::from_toggle_button_response(&response)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::BOTTOM_END)

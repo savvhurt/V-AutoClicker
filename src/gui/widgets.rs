@@ -239,9 +239,12 @@ fn paint_swap_icon(painter: &Painter, center: Pos2, color: Color32) {
     );
 }
 
+/// Size of the small always-on-top pin button.
+pub const PIN_BUTTON_SIZE: f32 = 26.0;
+
 /// A small pin that toggles the always-on-top window level.
 pub fn pin_button(ui: &mut Ui, active: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(PIN_BUTTON_SIZE), Sense::click());
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
     let hover = ui.ctx().animate_bool_with_time(
         response.id.with("pin_hover"),
