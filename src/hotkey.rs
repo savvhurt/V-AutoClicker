@@ -1,4 +1,5 @@
 use std::fmt;
+use std::fmt::Write as _;
 
 use anyhow::{Result, bail};
 
@@ -22,17 +23,6 @@ pub(crate) struct Hotkey {
 
 impl Hotkey {
     pub(crate) fn parse(value: &str) -> Result<Self> {
-        let parts: Vec<&str> = value
-            .split('+')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect();
-
-        if parts.is_empty() {
-            bail!("hotkey is empty; use a key such as f8 or ctrl+alt+c");
-        }
-
-        let (key, modifiers) = parts.split_last().unwrap();
         let mut hotkey = Self {
             ctrl: false,
             alt: false,
@@ -41,16 +31,40 @@ impl Hotkey {
             vk: 0,
             key: String::new(),
         };
-
-        for modifier in modifiers {
-            match modifier.to_ascii_lowercase().as_str() {
-                "ctrl" | "control" => hotkey.ctrl = true,
-                "alt" => hotkey.alt = true,
-                "shift" => hotkey.shift = true,
-                "win" | "super" | "meta" | "cmd" => hotkey.win = true,
-                other => bail!("unknown hotkey modifier `{other}`"),
+        let mut key = None;
+        for part in value
+            .split('+')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            // Every part but the last is a modifier. Keep the newest part
+            // pending so the final token becomes the key without collecting a
+            // temporary vector on this hot path.
+            let Some(modifier) = key.replace(part) else {
+                continue;
+            };
+            if modifier.eq_ignore_ascii_case("ctrl") || modifier.eq_ignore_ascii_case("control") {
+                hotkey.ctrl = true;
+            } else if modifier.eq_ignore_ascii_case("alt") {
+                hotkey.alt = true;
+            } else if modifier.eq_ignore_ascii_case("shift") {
+                hotkey.shift = true;
+            } else if modifier.eq_ignore_ascii_case("win")
+                || modifier.eq_ignore_ascii_case("super")
+                || modifier.eq_ignore_ascii_case("meta")
+                || modifier.eq_ignore_ascii_case("cmd")
+            {
+                hotkey.win = true;
+            } else {
+                bail!(
+                    "unknown hotkey modifier `{}`",
+                    modifier.to_ascii_lowercase()
+                );
             }
         }
+        let Some(key) = key else {
+            bail!("hotkey is empty; use a key such as f8 or ctrl+alt+c");
+        };
 
         let (vk, canonical, needs_shift) = parse_key(key)?;
         hotkey.vk = vk;
@@ -172,14 +186,26 @@ impl Hotkey {
     /// Human-readable form used by the GUI, e.g. `CTRL + ALT + C`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub(crate) fn label(&self) -> String {
-        let mut parts = Vec::with_capacity(5);
+        let mut out = String::with_capacity(24);
+        let mut first = true;
         for (enabled, name, _) in self.parts() {
             if enabled {
-                parts.push(name.to_ascii_uppercase());
+                if !first {
+                    out.push_str(" + ");
+                }
+                for byte in name.bytes() {
+                    out.push(byte.to_ascii_uppercase() as char);
+                }
+                first = false;
             }
         }
-        parts.push(key_label(&self.key).to_ascii_uppercase());
-        parts.join(" + ")
+        if !first {
+            out.push_str(" + ");
+        }
+        for character in key_label(&self.key).chars() {
+            out.push(character.to_ascii_uppercase());
+        }
+        out
     }
 }
 
@@ -199,7 +225,10 @@ impl fmt::Display for Hotkey {
         if !first {
             f.write_str("+")?;
         }
-        f.write_str(&self.key.to_ascii_lowercase())
+        for character in self.key.chars() {
+            f.write_char(character.to_ascii_lowercase())?;
+        }
+        Ok(())
     }
 }
 
