@@ -1562,6 +1562,14 @@ fn detect_simple(lower: &str) -> Option<bool> {
     if has_word(
         lower,
         &[
+            "unified",
+            "unifi",
+            "unificad",
+            "einheitlich",
+            "vereinheitlicht",
+            "единый",
+            "едином",
+            "объедин",
             "advanced",
             "erweitert",
             "расширенн",

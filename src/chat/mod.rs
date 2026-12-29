@@ -828,6 +828,49 @@ mod tests {
     }
 
     #[test]
+    fn assistant_switches_between_simple_and_unified_layouts() {
+        let bot = trained();
+        let simple = [
+            (Lang::En, "simple mode"),
+            (Lang::Ru, "простой режим"),
+            (Lang::De, "einfacher modus"),
+            (Lang::Fr, "mode simple"),
+            (Lang::Es, "modo simple"),
+            (Lang::Pt, "modo simples"),
+        ];
+        for (lang, text) in simple {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Plan { ref changes } if changes == &[Change::Simple(true)]
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+        let unified = [
+            (Lang::En, "unified layout"),
+            (Lang::Ru, "единый интерфейс"),
+            (Lang::De, "einheitliche oberfläche"),
+            (Lang::Fr, "mode unifié"),
+            (Lang::Es, "modo unificado"),
+            (Lang::Pt, "modo unificado"),
+        ];
+        for (lang, text) in unified {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Plan { ref changes } if changes == &[Change::Simple(false)]
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+        }
+    }
+
+    #[test]
     fn assistant_sets_duration_and_interface_scale_in_all_languages() {
         let bot = trained();
         let durations = [

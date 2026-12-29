@@ -9796,7 +9796,7 @@ mod tests {
         };
         let _ = ctx.run_ui(input, |ui| {
             for (lang, code) in langs {
-                for key in [Key::ModeSimple, Key::ModeAdvanced] {
+                for key in [Key::ModeSimple, Key::ModeUnified] {
                     let label = i18n::title_case(i18n::tr(lang, key));
                     let width = ui
                         .painter()

@@ -271,12 +271,12 @@ pub fn applied(lang: Lang, change: &Change) -> String {
         .to_string(),
         Change::Simple(false) => pick(
             lang,
-            "Advanced layout enabled.",
-            "Расширенный интерфейс включён.",
-            "Erweiterte Oberfläche aktiviert.",
-            "Interface avancée activée.",
-            "Interfaz avanzada activada.",
-            "Interface avançada ativada.",
+            "Unified layout enabled.",
+            "Единый интерфейс включён.",
+            "Einheitliche Oberfläche aktiviert.",
+            "Interface unifiée activée.",
+            "Interfaz unificada activada.",
+            "Interface unificada ativada.",
         )
         .to_string(),
         Change::RandomTheme(true) => pick(
@@ -488,12 +488,12 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
         ),
         Intent::Simple => pick(
             lang,
-            "Simple or advanced layout?",
-            "Простой или расширенный интерфейс?",
-            "Einfache oder erweiterte Oberfläche?",
-            "Interface simple ou avancée ?",
-            "¿Interfaz simple o avanzada?",
-            "Interface simples ou avançada?",
+            "Simple or unified layout?",
+            "Простой или единый интерфейс?",
+            "Einfache oder einheitliche Oberfläche?",
+            "Interface simple ou unifiée ?",
+            "¿Interfaz simple o unificada?",
+            "Interface simples ou unificada?",
         ),
         Intent::RandomTheme => pick(
             lang,
@@ -528,12 +528,12 @@ pub fn ask(lang: Lang, intent: Intent) -> String {
 pub fn help(lang: Lang) -> String {
     pick(
         lang,
-        "I work fully offline. I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• time limit 60 s\n• interface scale 125%\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode\n• start / pause / resume / stop\n• combine: speed 20 and theme ocean\n\nI can also answer questions:\n• show my settings\n• explain my settings\n• diagnostics / what is wrong\n• what is the current speed\n• is it running / how many clicks\n\nUse undo to restore the previous settings or cancel to drop a pending question. The buttons below run common actions in one click.",
-        "Я работаю полностью офлайн. Могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• лимит времени 60 с\n• масштаб интерфейса 125%\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим\n• старт / пауза / продолжить / стоп\n• вместе: скорость 20 и тема океан\n\nЕщё я отвечаю на вопросы:\n• покажи мои настройки\n• объясни мои настройки\n• диагностика / что не работает\n• какая текущая скорость\n• работает ли кликание / сколько кликов\n\nКоманда «отмена» возвращает прошлые настройки, а «отмени» убирает незавершённый вопрос. Кнопки ниже запускают частые действия в один клик.",
-        "Ich arbeite vollständig offline. Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• Zeitlimit 60 s\n• Oberflächenskalierung 125 %\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher Modus\n• Start / Pause / Fortsetzen / Stopp\n• kombinieren: geschwindigkeit 20 und thema ozean\n\nIch beantworte auch Fragen:\n• zeige meine Einstellungen\n• erkläre meine Einstellungen\n• Diagnose / was ist falsch\n• wie ist die aktuelle Geschwindigkeit\n• läuft das Klicken / wie viele Klicks\n\nMit „Undo“ stellst du die vorherigen Einstellungen wieder her, mit „Abbrechen“ verwirfst du eine offene Frage. Die Schaltflächen unten führen häufige Aktionen mit einem Klick aus.",
-        "Je fonctionne entièrement hors ligne. Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• limite de temps 60 s\n• échelle de l'interface 125 %\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple\n• démarrer / pause / reprendre / arrêter\n• combiner : vitesse 20 et thème océan\n\nJe réponds aussi aux questions :\n• montre mes paramètres\n• explique mes paramètres\n• diagnostic / qu'est-ce qui ne va pas\n• quelle est la vitesse actuelle\n• est-ce que ça clique / combien de clics\n\n« Annuler » restaure les réglages précédents et « abandonner » écarte une question en attente. Les boutons ci-dessous lancent les actions courantes en un clic.",
-        "Funciono completamente sin conexión. Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• límite de tiempo 60 s\n• escala de la interfaz 125 %\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple\n• iniciar / pausa / reanudar / detener\n• combinar: velocidad 20 y tema océano\n\nTambién respondo preguntas:\n• muestra mis ajustes\n• explica mis ajustes\n• diagnóstico / qué está mal\n• cuál es la velocidad actual\n• está funcionando / cuántos clics\n\n«Deshacer» restaura los ajustes anteriores y «cancelar» descarta una pregunta pendiente. Los botones de abajo ejecutan acciones frecuentes con un clic.",
-        "Funciono totalmente offline. Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• duração 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• limite de tempo 60 s\n• escala da interface 125%\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples\n• iniciar / pausar / continuar / parar\n• combinar: velocidade 20 e tema oceano\n\nTambém respondo a perguntas:\n• mostre minhas configurações\n• explique minhas configurações\n• diagnóstico / o que está errado\n• qual é a velocidade atual\n• está a funcionar / quantos cliques\n\n«Desfazer» restaura as configurações anteriores e «cancelar» descarta uma pergunta pendente. Os botões abaixo executam ações comuns com um clique.",
+        "I work fully offline. I can change settings, for example:\n• speed 12 cps\n• hold 80 ms\n• delay 500 ms\n• limit 100 clicks\n• time limit 60 s\n• interface scale 125%\n• button right\n• mode sequence\n• point 960 540\n• key space\n• hotkey ctrl+alt+c\n• language de\n• theme ocean\n• simple mode / unified mode\n• start / pause / resume / stop\n• combine: speed 20 and theme ocean\n\nI can also answer questions:\n• show my settings\n• explain my settings\n• diagnostics / what is wrong\n• what is the current speed\n• is it running / how many clicks\n\nUse undo to restore the previous settings or cancel to drop a pending question. The buttons below run common actions in one click.",
+        "Я работаю полностью офлайн. Могу менять настройки, например:\n• скорость 12 cps\n• удержание 80 мс\n• задержка 500 мс\n• лимит 100 кликов\n• лимит времени 60 с\n• масштаб интерфейса 125%\n• кнопка правая\n• режим серия\n• точка 960 540\n• клавиша пробел\n• хоткей ctrl+alt+c\n• язык de\n• тема океан\n• простой режим / единый режим\n• старт / пауза / продолжить / стоп\n• вместе: скорость 20 и тема океан\n\nЕщё я отвечаю на вопросы:\n• покажи мои настройки\n• объясни мои настройки\n• диагностика / что не работает\n• какая текущая скорость\n• работает ли кликание / сколько кликов\n\nКоманда «отмена» возвращает прошлые настройки, а «отмени» убирает незавершённый вопрос. Кнопки ниже запускают частые действия в один клик.",
+        "Ich arbeite vollständig offline. Ich kann Einstellungen ändern, zum Beispiel:\n• Geschwindigkeit 12 cps\n• Haltezeit 80 ms\n• Verzögerung 500 ms\n• Limit 100 Klicks\n• Zeitlimit 60 s\n• Oberflächenskalierung 125 %\n• rechte Maustaste\n• Sequenzmodus\n• Punkt 960 540\n• Taste Leertaste\n• Tastenkürzel ctrl+alt+c\n• Sprache de\n• Thema Ozean\n• einfacher / einheitlicher Modus\n• Start / Pause / Fortsetzen / Stopp\n• kombinieren: geschwindigkeit 20 und thema ozean\n\nIch beantworte auch Fragen:\n• zeige meine Einstellungen\n• erkläre meine Einstellungen\n• Diagnose / was ist falsch\n• wie ist die aktuelle Geschwindigkeit\n• läuft das Klicken / wie viele Klicks\n\nMit „Undo“ stellst du die vorherigen Einstellungen wieder her, mit „Abbrechen“ verwirfst du eine offene Frage. Die Schaltflächen unten führen häufige Aktionen mit einem Klick aus.",
+        "Je fonctionne entièrement hors ligne. Je peux modifier des réglages, par exemple :\n• vitesse 12 cps\n• maintien 80 ms\n• délai 500 ms\n• limite 100 clics\n• limite de temps 60 s\n• échelle de l'interface 125 %\n• bouton droit\n• mode séquence\n• point 960 540\n• touche espace\n• raccourci ctrl+alt+c\n• langue de\n• thème océan\n• mode simple / mode unifié\n• démarrer / pause / reprendre / arrêter\n• combiner : vitesse 20 et thème océan\n\nJe réponds aussi aux questions :\n• montre mes paramètres\n• explique mes paramètres\n• diagnostic / qu'est-ce qui ne va pas\n• quelle est la vitesse actuelle\n• est-ce que ça clique / combien de clics\n\n« Annuler » restaure les réglages précédents et « abandonner » écarte une question en attente. Les boutons ci-dessous lancent les actions courantes en un clic.",
+        "Funciono completamente sin conexión. Puedo cambiar ajustes, por ejemplo:\n• velocidad 12 cps\n• mantener 80 ms\n• retraso 500 ms\n• límite 100 clics\n• límite de tiempo 60 s\n• escala de la interfaz 125 %\n• botón derecho\n• modo secuencia\n• punto 960 540\n• tecla espacio\n• atajo ctrl+alt+c\n• idioma de\n• tema océano\n• modo simple / modo unificado\n• iniciar / pausa / reanudar / detener\n• combinar: velocidad 20 y tema océano\n\nTambién respondo preguntas:\n• muestra mis ajustes\n• explica mis ajustes\n• diagnóstico / qué está mal\n• cuál es la velocidad actual\n• está funcionando / cuántos clics\n\n«Deshacer» restaura los ajustes anteriores y «cancelar» descarta una pregunta pendiente. Los botones de abajo ejecutan acciones frecuentes con un clic.",
+        "Funciono totalmente offline. Posso alterar configurações, por exemplo:\n• velocidade 12 cps\n• duração 80 ms\n• atraso 500 ms\n• limite 100 cliques\n• limite de tempo 60 s\n• escala da interface 125%\n• botão direito\n• modo sequência\n• ponto 960 540\n• tecla espaço\n• atalho ctrl+alt+c\n• idioma de\n• tema oceano\n• modo simples / modo unificado\n• iniciar / pausar / continuar / parar\n• combinar: velocidade 20 e tema oceano\n\nTambém respondo a perguntas:\n• mostre minhas configurações\n• explique minhas configurações\n• diagnóstico / o que está errado\n• qual é a velocidade atual\n• está a funcionar / quantos cliques\n\n«Desfazer» restaura as configurações anteriores e «cancelar» descarta uma pergunta pendente. Os botões abaixo executam ações comuns com um clique.",
     )
     .to_string()
 }
@@ -786,7 +786,7 @@ pub fn answer_settings(lang: Lang, info: &SettingsDetails) -> String {
     let layout = if info.simple {
         i18n::tr(lang, Key::ModeSimple)
     } else {
-        i18n::tr(lang, Key::ModeAdvanced)
+        i18n::tr(lang, Key::ModeUnified)
     };
     let mut parts = vec![
         format!("{} {} CPS", i18n::tr(lang, Key::RowSpeed), number(info.cps)),
@@ -1139,7 +1139,7 @@ pub fn answer_explain(lang: Lang, info: &SettingsDetails) -> String {
     let layout = if info.simple {
         i18n::tr(lang, Key::ModeSimple)
     } else {
-        i18n::tr(lang, Key::ModeAdvanced)
+        i18n::tr(lang, Key::ModeUnified)
     };
     let mut footer = fill(
         pick(

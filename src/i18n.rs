@@ -678,13 +678,13 @@ define_strings! {
     TabHotkeys: ["HOTKEYS", "КЛАВИШИ", "TASTEN", "TOUCHES", "TECLAS", "ATALHOS"],
     TabSystem: ["SYSTEM", "СИСТЕМА", "SYSTEM", "SYSTÈME", "SISTEMA", "SISTEMA"],
     ModeSimple: ["SIMPLE", "ПРОСТОЙ", "EINFACH", "SIMPLE", "SIMPLE", "SIMPLES"],
-    ModeAdvanced: [
-        "ADVANCED",
-        "РАСШИРЕННЫЙ",
-        "ERWEITERT",
-        "AVANCÉ",
-        "AVANZADO",
-        "AVANÇADO"
+    ModeUnified: [
+        "UNIFIED",
+        "ЕДИНЫЙ",
+        "EINHEITLICH",
+        "UNIFIÉ",
+        "UNIFICADO",
+        "UNIFICADO"
     ],
     HintLayout: [
         "Switch between the compact and full interface",
