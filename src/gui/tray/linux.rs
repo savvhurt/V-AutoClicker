@@ -158,7 +158,7 @@ fn wake_raw() {
 }
 
 pub(super) fn language_changed() {
-    notify(WAKE_TOOLTIP);
+    notify(WAKE_TOOLTIP | WAKE_LAYOUT);
 }
 
 pub(super) fn snapshot_changed() {

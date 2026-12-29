@@ -53,7 +53,7 @@ Native input, six click modes, fifteen themes, one small binary.
   previously active window, or coordinates copied to the clipboard; copy the
   current point back with one click.
 - **Simple, Unified and Classic layouts** - a compact Start/Stop panel, a wide
-  single-page workbench with a slide-out settings drawer (the experimental
+  single-page workbench with a centered settings dialog (the experimental
   default), or the original tabbed interface, switchable at any time. Controls
   fit the minimum window in all six languages, and long values are elided
   instead of stretching their rows.
@@ -299,15 +299,15 @@ The GUI has three layouts. **Simple** keeps only Start/Stop, the session state,
 the mouse button (the configured key in Keys mode) and the speed slider on one
 compact screen; in Random mode the speed slider becomes the random interval,
 and in Hold mode it is replaced by a short reminder that the button stays down
-until you stop. **Unified** is the experimental default: a wide single-page
+until you stop. **Unified** is the experimental default: a compact single-page
 workbench with the merged Clicks and Mode controls in two columns, a top
-session-data bar, a history popover and a **Settings** drawer holding profiles,
+session-data bar, a history popover and a **Settings** dialog holding profiles,
 interface, hotkeys, system, updates and experimental options. **Classic** is
 the original full interface with the **Clicks**, **Mode**, **Hotkeys** and
 **System** tabs. The Simple/Advanced button sits in the top-right corner of the
 session report card, and the choice is saved in `gui.toml`; switch between
 **Unified** and **Classic** with **New interface (test)** in **System >
-Interface** or the Settings drawer. The pin beside the layout button toggles
+Interface** or the Settings dialog. The pin beside the layout button toggles
 **Always on top**; the same switch is available in **System**.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the
@@ -350,7 +350,7 @@ range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
 size, a manual scale is used as chosen.
 
-The window opens at 400×225 in Simple, 960×620 in Unified (minimum 840×520),
+The window opens at 400×225 in Simple, 900×580 in Unified (minimum 800×500),
 and 440×520 in Classic (440×580 on Linux, where the daemon footer takes the
 extra row). A tiling compositor may override this: on **niri** the GUI is tiled
 by default, so the designed size only applies when the window floats. To keep

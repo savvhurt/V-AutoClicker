@@ -1168,6 +1168,24 @@ pub fn card_show<R>(
     response
 }
 
+/// Tighter card used by the dense two-column unified workbench. It keeps the
+/// same surface treatment and radius while reclaiming padding between panes.
+pub fn card_show_compact<R>(
+    ui: &mut egui::Ui,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let response = card()
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), add)
+                .inner
+        });
+    if glass() {
+        paint_glass_edge(ui.painter(), response.response.rect, GLASS_CARD_RADIUS);
+    }
+    response
+}
+
 /// Paints the light rim, top specular line and inner bottom shade of a glass
 /// pane. Shared by cards and dialogs so both use the same material.
 pub fn paint_glass_edge(painter: &egui::Painter, rect: egui::Rect, radius: u8) {

@@ -55,11 +55,14 @@ const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 480.0];
 const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 514.0];
 const SIMPLE_WINDOW_SIZE: [f32; 2] = [400.0, 225.0];
 const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 218.0];
-const UNIFIED_WINDOW_SIZE: [f32; 2] = [960.0, 620.0];
-const UNIFIED_MIN_WINDOW_SIZE: [f32; 2] = [840.0, 520.0];
+const UNIFIED_WINDOW_SIZE: [f32; 2] = [900.0, 580.0];
+const UNIFIED_MIN_WINDOW_SIZE: [f32; 2] = [800.0, 500.0];
 const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
+/// Cap on the two workbench panes so a tall tiled window does not stretch two
+/// mostly empty cards across the whole screen.
+const UNIFIED_CONTENT_HEIGHT: f32 = 640.0;
 const UNIFIED_COLUMN_GAP: f32 = 12.0;
-const UNIFIED_SETTINGS_WIDTH: f32 = 460.0;
+const UNIFIED_SETTINGS_MODAL_WIDTH: f32 = 520.0;
 /// Width reserved for the title column. It is wide enough for the longest
 /// translations at the normal font size, and labels wrap instead of running
 /// into the controls when a language needs more room.
@@ -69,7 +72,7 @@ const LABEL_WIDTH: f32 = 136.0;
 /// grid line while the column stays as narrow as the current language allows.
 const ROW_LABEL_WIDTH: &str = "row_label_width";
 const ROW_HEIGHT: f32 = widgets::ROW_HEIGHT;
-const ROW_GAP: f32 = 4.0;
+const ROW_GAP: f32 = 3.0;
 /// Shared width and height for the language and theme selector pills so both
 /// rows line up on the same right edge and baseline.
 const CHOICE_PILL_WIDTH: f32 = 190.0;
@@ -862,9 +865,11 @@ impl GuiApp {
                 ctx.request_repaint();
             } else {
                 // The tray icon could not be created. Never leave a hidden
-                // process without any way to open or close it.
+                // process without any way to open or close it. Request a frame
+                // so the visible command is actually applied.
                 app.start_hidden = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.request_repaint();
             }
         }
 
@@ -2532,7 +2537,7 @@ impl GuiApp {
         let mut pause_resume = false;
 
         // One card holds the report, the power button and the layout switch.
-        theme::card_show(ui, |ui| {
+        theme::card_show_compact(ui, |ui| {
             ui.set_width(ui.available_width());
 
             let pinned = always_on_top_supported();
@@ -2636,10 +2641,10 @@ impl GuiApp {
             ui.set_max_width(ui.available_width().min(UNIFIED_CONTENT_WIDTH));
             self.draw_unified_top_bar(ui);
             if self.notice_visible() {
-                ui.add_space(8.0);
+                ui.add_space(6.0);
                 self.draw_notice(ui);
             }
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             self.draw_unified_columns(ui);
         });
     }
@@ -2652,7 +2657,7 @@ impl GuiApp {
         let mut pause_resume = false;
         let mut history_response = None;
 
-        theme::card_show(ui, |ui| {
+        theme::card_show_compact(ui, |ui| {
             ui.set_width(ui.available_width());
 
             let pinned = always_on_top_supported();
@@ -2686,7 +2691,7 @@ impl GuiApp {
             );
 
             self.draw_hero(ui, controls_width + 10.0);
-            self.draw_metrics(ui);
+            self.draw_unified_metrics(ui);
 
             let mut controls = ui.new_child(
                 egui::UiBuilder::new()
@@ -2786,10 +2791,104 @@ impl GuiApp {
         }
     }
 
+    /// Compact one-line metrics strip for the unified top bar.
+    fn draw_unified_metrics(&self, ui: &mut Ui) {
+        ui.add_space(5.0);
+        egui::Frame::new()
+            .fill(theme::inset())
+            .corner_radius(egui::CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(12, 5))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let active = self.online && self.enabled;
+                let paused = self.online && self.paused;
+                let timer_remaining = ((active || paused) && self.deadline_left_ms > 0)
+                    .then_some(self.deadline_left_ms);
+                let eta_remaining = active
+                    .then(|| {
+                        timer_remaining
+                            .is_none()
+                            .then(|| self.session_eta_ms())
+                            .flatten()
+                    })
+                    .flatten();
+                let column_count = if timer_remaining.is_some() || eta_remaining.is_some() {
+                    3
+                } else {
+                    2
+                };
+                ui.columns(column_count, |columns| {
+                    compact_metric(
+                        &mut columns[0],
+                        self.t(Key::MetricCps),
+                        &format!("{:.0}", self.actual_cps),
+                        "CPS",
+                        active,
+                        None,
+                    );
+                    let session = group_digits(self.session_clicks);
+                    let limit = if self.settings.limit > 0 {
+                        format!("/ {}", group_digits(self.settings.limit))
+                    } else {
+                        self.t(Key::UnitPieces).to_string()
+                    };
+                    let progress = (self.settings.limit > 0).then(|| {
+                        (self.session_clicks as f64 / self.settings.limit as f64).clamp(0.0, 1.0)
+                            as f32
+                    });
+                    compact_metric(
+                        &mut columns[1],
+                        self.t(if self.settings.mode == ClickMode::Keys {
+                            Key::MetricKeyPresses
+                        } else {
+                            Key::MetricSession
+                        }),
+                        &session,
+                        &limit,
+                        false,
+                        progress,
+                    );
+                    if let Some(remaining) = timer_remaining {
+                        let total = self
+                            .daemon_settings
+                            .map(|settings| settings.duration.as_millis() as u64)
+                            .filter(|&total| remaining <= total)
+                            .unwrap_or(0);
+                        let value = format_clock(remaining);
+                        let unit = if total > 0 {
+                            format!("/ {}", format_clock(total))
+                        } else {
+                            String::new()
+                        };
+                        let progress = (total > 0).then(|| {
+                            (total.saturating_sub(remaining) as f32 / total as f32).clamp(0.0, 1.0)
+                        });
+                        compact_metric(
+                            &mut columns[2],
+                            self.t(Key::MetricTimeLeft),
+                            &value,
+                            &unit,
+                            false,
+                            progress,
+                        );
+                    } else if let Some(remaining) = eta_remaining {
+                        compact_metric(
+                            &mut columns[2],
+                            self.t(Key::MetricEta),
+                            &format_clock(remaining),
+                            "",
+                            false,
+                            None,
+                        );
+                    }
+                });
+            });
+    }
+
     fn draw_unified_columns(&mut self, ui: &mut Ui) {
         let gap = UNIFIED_COLUMN_GAP;
         let width = ui.available_width();
-        let height = ui.available_height();
+        let height = ui.available_height().min(UNIFIED_CONTENT_HEIGHT);
         let column_width = ((width - gap) / 2.0).max(240.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -2832,7 +2931,7 @@ impl GuiApp {
         salt: &'static str,
         body: fn(&mut Self, &mut Ui),
     ) {
-        theme::card_show(ui, |ui| {
+        theme::card_show_compact(ui, |ui| {
             ui.set_width(ui.available_width());
             let full_height = ui.available_height();
             ui.set_min_height(full_height);
@@ -2849,10 +2948,10 @@ impl GuiApp {
                         .color(theme::muted()),
                 );
             });
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             theme::rule(ui);
-            ui.add_space(6.0);
-            let body_height = (full_height - 36.0).max(120.0);
+            ui.add_space(4.0);
+            let body_height = (full_height - 31.0).max(120.0);
             egui::ScrollArea::vertical()
                 .id_salt(("unified_column_scroll", salt))
                 .max_height(body_height)
@@ -2885,169 +2984,122 @@ impl GuiApp {
         open
     }
 
-    fn draw_unified_settings_overlay(&mut self, ctx: &egui::Context) {
-        if self.settings_open
-            && !self.overlay_modal_open()
-            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
-        {
-            self.settings_open = false;
-        }
-
-        let t = ctx.animate_bool_with_time(
-            egui::Id::new("unified_settings_slide"),
-            self.settings_open,
-            theme::motion_time(0.22),
-        );
-        if !self.settings_open && t <= 0.001 {
+    fn draw_unified_settings(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
             return;
         }
-
-        let screen = ctx.content_rect();
-        let width = (screen.width() * 0.48)
-            .clamp(400.0, UNIFIED_SETTINGS_WIDTH)
-            .min((screen.width() - 24.0).max(280.0));
-        let panel_left = screen.right() - 10.0 - (width + 10.0) * t;
-        let panel_rect = egui::Rect::from_min_max(
-            egui::pos2(panel_left, screen.top() + 10.0),
-            egui::pos2(panel_left + width, screen.bottom() - 10.0),
-        );
-
         let mut close = false;
         #[cfg(not(windows))]
         let mut quit = false;
-        egui::Area::new(egui::Id::new("unified_settings_overlay"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let _ = ui.allocate_exact_size(screen.size(), Sense::hover());
-                let backdrop = egui::Rect::from_min_max(
-                    screen.min,
-                    egui::pos2(panel_rect.left().min(screen.right()), screen.bottom()),
-                );
-                if backdrop.width() > 0.0 {
-                    ui.painter().rect_filled(
-                        backdrop,
-                        egui::CornerRadius::ZERO,
-                        theme::alpha(
-                            Color32::from_rgb(0, 0, 0),
-                            (90.0 * t).round().clamp(0.0, 255.0) as u8,
-                        ),
+        // Escape belongs to the topmost dialog. While another modal is open we
+        // must not consume it while lowering the settings modal first.
+        let blocked_by_modal = self.overlay_modal_open();
+        let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
+        let close_label = i18n::title_case(self.t(Key::SettingsClose));
+
+        let modal = show_modal(ctx, egui::Id::new("unified_settings"), |ui| {
+            ui.set_width(modal_width(ui.ctx(), UNIFIED_SETTINGS_MODAL_WIDTH));
+            ui.horizontal(|ui| {
+                modal_eyebrow(ui, &settings_label);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(
+                        ui,
+                        widgets::Icon::Close,
+                        self.t(Key::SettingsClose),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            theme::rule(ui);
+            ui.add_space(8.0);
+
+            let max_height = modal_max_height(ui.ctx());
+            egui::ScrollArea::vertical()
+                .id_salt("unified_settings_scroll")
+                .max_height(max_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(i18n::title_case(self.t(Key::TabHotkeys)))
+                            .font(theme::sans_medium(10.0))
+                            .color(theme::dim()),
                     );
-                    if ui
-                        .interact(
-                            backdrop,
-                            ui.id().with("unified_settings_backdrop"),
-                            Sense::click(),
-                        )
+                    ui.add_space(3.0);
+                    self.draw_hotkeys_tab(ui);
+
+                    section_label(ui, self.t(Key::TabSystem));
+                    self.draw_system_tab(ui);
+
+                    #[cfg(not(windows))]
+                    {
+                        ui.add_space(8.0);
+                        row_divider(ui);
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                            ui.painter().circle_filled(
+                                dot.center(),
+                                3.0,
+                                if self.online {
+                                    theme::accent()
+                                } else {
+                                    theme::dim()
+                                },
+                            );
+                            let status = i18n::title_case(self.t(if self.online {
+                                Key::DaemonRunning
+                            } else {
+                                Key::DaemonStopped
+                            }));
+                            let response = ui.label(
+                                RichText::new(status)
+                                    .font(theme::sans_medium(10.5))
+                                    .color(theme::muted()),
+                            );
+                            if let Some(reason) = &self.offline_reason {
+                                let _ = response.on_hover_text(reason);
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add_enabled_ui(self.online, |ui| {
+                                    let label = i18n::title_case(self.t(Key::QuitDaemon));
+                                    if widgets::text_button(
+                                        ui,
+                                        &label,
+                                        theme::muted(),
+                                        theme::danger(),
+                                    )
+                                    .clicked()
+                                    {
+                                        quit = true;
+                                    }
+                                });
+                            });
+                        });
+                    }
+                });
+
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::text_button(ui, &close_label, theme::muted(), theme::text())
                         .clicked()
                     {
                         close = true;
                     }
-                }
-
-                let mut panel_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(panel_rect)
-                        .layout(Layout::top_down(Align::Min)),
-                );
-                panel_ui.set_clip_rect(screen);
-                let modal = theme::dialog().show(&mut panel_ui, |ui| {
-                    let inner_width = (panel_rect.width() - 48.0).max(220.0);
-                    let inner_height = (panel_rect.height() - 48.0).max(180.0);
-                    ui.set_width(inner_width);
-                    ui.set_min_height(inner_height);
-
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(i18n::title_case(self.t(Key::SettingsTitle)))
-                                .font(theme::sans_semibold(18.0))
-                                .color(theme::text()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if widgets::icon_button(
-                                ui,
-                                widgets::Icon::Close,
-                                self.t(Key::SettingsClose),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                close = true;
-                            }
-                        });
-                    });
-                    ui.add_space(2.0);
-                    theme::rule(ui);
-                    ui.add_space(2.0);
-
-                    let scroll_height = (inner_height - 40.0).max(120.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("unified_settings_scroll")
-                        .max_height(scroll_height)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            section_label(ui, self.t(Key::TabHotkeys));
-                            self.draw_hotkeys_tab(ui);
-
-                            section_label(ui, self.t(Key::TabSystem));
-                            self.draw_system_tab(ui);
-
-                            #[cfg(not(windows))]
-                            {
-                                ui.add_space(8.0);
-                                row_divider(ui);
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 7.0;
-                                    let (dot, _) =
-                                        ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                                    ui.painter().circle_filled(
-                                        dot.center(),
-                                        3.0,
-                                        if self.online {
-                                            theme::accent()
-                                        } else {
-                                            theme::dim()
-                                        },
-                                    );
-                                    let status = i18n::title_case(self.t(if self.online {
-                                        Key::DaemonRunning
-                                    } else {
-                                        Key::DaemonStopped
-                                    }));
-                                    let response = ui.label(
-                                        RichText::new(status)
-                                            .font(theme::sans_medium(10.5))
-                                            .color(theme::muted()),
-                                    );
-                                    if let Some(reason) = &self.offline_reason {
-                                        let _ = response.on_hover_text(reason);
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.add_enabled_ui(self.online, |ui| {
-                                            let label = i18n::title_case(self.t(Key::QuitDaemon));
-                                            if widgets::text_button(
-                                                ui,
-                                                &label,
-                                                theme::muted(),
-                                                theme::danger(),
-                                            )
-                                            .clicked()
-                                            {
-                                                quit = true;
-                                            }
-                                        });
-                                    });
-                                });
-                            }
-                        });
                 });
-                if theme::glass() {
-                    theme::paint_dialog_edge(ctx, panel_ui.layer_id(), modal.response.rect);
-                }
             });
+        });
 
+        if !blocked_by_modal && modal.should_close() {
+            close = true;
+        }
         if close {
             self.settings_open = false;
         }
@@ -8276,7 +8328,11 @@ impl egui_software_backend::App for GuiApp {
             .frame(
                 Frame::new()
                     .fill(theme::backdrop_fill())
-                    .inner_margin(Margin::symmetric(12, 10)),
+                    .inner_margin(if unified {
+                        Margin::symmetric(10, 8)
+                    } else {
+                        Margin::symmetric(12, 10)
+                    }),
             )
             .show_inside(ui, |ui| {
                 if unified {
@@ -8326,7 +8382,7 @@ impl egui_software_backend::App for GuiApp {
             });
 
         if unified {
-            self.draw_unified_settings_overlay(ui.ctx());
+            self.draw_unified_settings(ui.ctx());
         }
 
         #[cfg(not(windows))]
@@ -8657,7 +8713,7 @@ fn compact_slider_row_simple(
 /// card edges so it groups the controls without cutting the card in half.
 fn row_divider(ui: &mut Ui) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 3.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 2.0), Sense::hover());
     ui.painter().line_segment(
         [
             egui::pos2(rect.left() + 12.0, rect.center().y),
@@ -9637,6 +9693,58 @@ fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, accent: bool, progr
     }
 }
 
+/// One inline metric for the compact unified top bar.
+fn compact_metric(
+    ui: &mut Ui,
+    label: &str,
+    value: &str,
+    unit: &str,
+    accent: bool,
+    progress: Option<f32>,
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label(
+            RichText::new(value)
+                .font(theme::mono_medium(15.5))
+                .color(if accent {
+                    theme::accent()
+                } else {
+                    theme::text()
+                }),
+        );
+        if !unit.is_empty() {
+            ui.label(
+                RichText::new(unit)
+                    .font(theme::mono_medium(8.5))
+                    .color(theme::dim()),
+            );
+        }
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(i18n::title_case(label))
+                .font(theme::sans(9.5))
+                .color(theme::muted()),
+        );
+    });
+    if let Some(progress) = progress {
+        ui.add_space(2.0);
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0), Sense::hover());
+        let radius = egui::CornerRadius::same(1);
+        ui.painter()
+            .rect_filled(rect, radius, theme::alpha(theme::accent(), 28));
+        let progress = progress.clamp(0.0, 1.0);
+        if progress > 0.0 {
+            let fill = egui::Rect::from_min_size(
+                rect.min,
+                Vec2::new(rect.width() * progress, rect.height()),
+            );
+            ui.painter().rect_filled(fill, radius, theme::accent());
+        }
+    }
+}
+
 /// Quick preset choices shown next to the time limit row.
 const DURATION_PRESETS: [u64; 4] = [30, 60, 300, 900];
 
@@ -9933,10 +10041,9 @@ mod tests {
         // 12 px on each side and a card adds 15 px of inner margin per side.
         let min_row_width = MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
         let unified_inner = (UNIFIED_MIN_WINDOW_SIZE[0] - 24.0 - UNIFIED_COLUMN_GAP) / 2.0 - 30.0;
-        let drawer_inner =
-            (UNIFIED_MIN_WINDOW_SIZE[0] * 0.48).clamp(400.0, UNIFIED_SETTINGS_WIDTH) - 48.0;
+        let settings_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0;
         assert!(unified_inner >= min_row_width);
-        assert!(drawer_inner >= min_row_width);
+        assert!(settings_inner >= min_row_width);
         let tab_inner = (MIN_WINDOW_SIZE[0] - 24.0) / 4.0 - 6.0;
         let control_width = min_row_width - LABEL_WIDTH - 8.0;
         let toggle_inner = widgets::LAYOUT_TOGGLE_WIDTH - 12.0 - 17.0;

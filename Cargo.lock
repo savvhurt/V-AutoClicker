@@ -642,6 +642,7 @@ dependencies = [
  "constify",
  "egui",
  "egui-winit",
+ "libc",
  "softbuffer",
  "strength_reduce",
  "winit",

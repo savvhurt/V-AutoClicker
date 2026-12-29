@@ -20,6 +20,189 @@ use winit::event::{Event, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
 use winit::window::{CursorGrabMode, Fullscreen, Icon, Theme, Window, WindowButtons, WindowId};
 
+/// Wayland has no `set_visible` request on xdg_toplevel. Attaching a null
+/// buffer and committing the surface is the protocol-defined way to unmap a
+/// toplevel. Re-mapping requires re-applying the toplevel attributes, committing
+/// without a buffer and waiting for the next configure event. Resolve the
+/// libwayland-client entry points lazily so X11-only systems do not need the
+/// Wayland client library installed.
+#[cfg(target_os = "linux")]
+mod wayland_visibility {
+    use std::ffi::{CString, c_void};
+    use std::sync::OnceLock;
+
+    type GetVersion = unsafe extern "C" fn(*mut c_void) -> u32;
+    type MarshalFlags =
+        unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32, u32, ...) -> *mut c_void;
+
+    struct Bindings {
+        get_version: GetVersion,
+        marshal_flags: MarshalFlags,
+        display_roundtrip: unsafe extern "C" fn(*mut c_void) -> i32,
+    }
+
+    static BINDINGS: OnceLock<Option<Bindings>> = OnceLock::new();
+
+    fn bindings() -> Option<&'static Bindings> {
+        BINDINGS
+            .get_or_init(|| unsafe {
+                let name = c"libwayland-client.so.0";
+                let library = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+                if library.is_null() {
+                    return None;
+                }
+                let get_version = libc::dlsym(library, c"wl_proxy_get_version".as_ptr());
+                let marshal_flags = libc::dlsym(library, c"wl_proxy_marshal_flags".as_ptr());
+                let display_roundtrip = libc::dlsym(library, c"wl_display_roundtrip".as_ptr());
+                if get_version.is_null() || marshal_flags.is_null() || display_roundtrip.is_null()
+                {
+                    return None;
+                }
+                Some(Bindings {
+                    get_version: std::mem::transmute::<*mut c_void, GetVersion>(get_version),
+                    marshal_flags: std::mem::transmute::<*mut c_void, MarshalFlags>(marshal_flags),
+                    display_roundtrip: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(*mut c_void) -> i32,
+                    >(display_roundtrip),
+                })
+            })
+            .as_ref()
+    }
+
+    const WL_SURFACE_ATTACH: u32 = 1;
+    const WL_SURFACE_COMMIT: u32 = 6;
+    const XDG_TOPLEVEL_SET_APP_ID: u32 = 3;
+
+    fn commit(surface: *mut c_void, bindings: &Bindings) {
+        let version = unsafe { (bindings.get_version)(surface) };
+        unsafe {
+            let _ = (bindings.marshal_flags)(
+                surface,
+                WL_SURFACE_COMMIT,
+                std::ptr::null(),
+                version,
+                0,
+            );
+        }
+    }
+
+    pub(super) fn unmap(surface: *mut c_void) -> bool {
+        let Some(bindings) = bindings() else {
+            return false;
+        };
+        let version = unsafe { (bindings.get_version)(surface) };
+        unsafe {
+            // wl_surface.attach(NULL, 0, 0)
+            let _ = (bindings.marshal_flags)(
+                surface,
+                WL_SURFACE_ATTACH,
+                std::ptr::null(),
+                version,
+                0,
+                std::ptr::null_mut::<c_void>(),
+                0i32,
+                0i32,
+            );
+        }
+        commit(surface, bindings);
+        true
+    }
+
+    pub(super) fn begin_remap(
+        surface: *mut c_void,
+        toplevel: *mut c_void,
+        display: *mut c_void,
+        app_id: Option<&str>,
+    ) -> bool {
+        let Some(bindings) = bindings() else {
+            return false;
+        };
+        if let Some(app_id) = app_id.and_then(|id| CString::new(id).ok()) {
+            let version = unsafe { (bindings.get_version)(toplevel) };
+            unsafe {
+                let _ = (bindings.marshal_flags)(
+                    toplevel,
+                    XDG_TOPLEVEL_SET_APP_ID,
+                    std::ptr::null(),
+                    version,
+                    0,
+                    app_id.as_ptr().cast::<c_void>(),
+                );
+            }
+        }
+        // The initial buffer-less commit after an unmap makes the compositor
+        // send a fresh configure event before a buffer may be attached again.
+        commit(surface, bindings);
+        // Wait for the server to process the commit and deliver the configure
+        // event. The event is queued for winit's event queue by this roundtrip;
+        // the backend waits one event-loop turn before allowing presentation.
+        unsafe { (bindings.display_roundtrip)(display) >= 0 }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_handles(
+    window: &Window,
+) -> Option<(
+    *mut std::ffi::c_void,
+    *mut std::ffi::c_void,
+    *mut std::ffi::c_void,
+)> {
+    use winit::platform::wayland::WindowExtWayland;
+    use winit::raw_window_handle::{
+        HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
+    };
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::Wayland(wayland) = handle.as_raw() else {
+        return None;
+    };
+    let display_handle = window.display_handle().ok()?;
+    let RawDisplayHandle::Wayland(display) = display_handle.as_raw() else {
+        return None;
+    };
+    let toplevel = window.xdg_toplevel()?.as_ptr();
+    Some((
+        wayland.surface.as_ptr(),
+        toplevel,
+        display.display.as_ptr(),
+    ))
+}
+
+/// Hide a window. Returns true when the underlying surface is now unmapped
+/// and needs an xdg configure round-trip before it can render again.
+fn hide_wayland_surface(window: &Window) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some((surface, _, _)) = wayland_handles(window) {
+        if wayland_visibility::unmap(surface) {
+            return true;
+        }
+    }
+    let _ = window;
+    false
+}
+
+/// Start mapping an unmapped Wayland surface. Returns true when the buffer-less
+/// commit was sent and the backend must wait for the configure redraw.
+fn begin_wayland_remap(window: &Window, app_id: Option<&str>) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some((surface, toplevel, display)) = wayland_handles(window) {
+        if wayland_visibility::begin_remap(surface, toplevel, display, app_id) {
+            return true;
+        }
+    }
+    let _ = (window, app_id);
+    false
+}
+
+/// Hide or show a winit window. Non-Wayland platforms use winit directly.
+fn set_window_visible(window: &Window, visible: bool) {
+    if !visible && hide_wayland_surface(window) {
+        return;
+    }
+    window.set_visible(visible);
+}
+
 /// Errors that can occur when using the egui software backend with winit.
 #[derive(Debug)]
 pub enum SoftwareBackendAppError {
@@ -151,6 +334,21 @@ struct RunningEguiAppState<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiA
     egui_app: EguiApp,
     fullscreen: bool,
     visible: bool,
+    /// Whether a buffer has been presented to the window at least once since
+    /// it was last unmapped. Initially hidden Wayland windows are already
+    /// unmapped by winit, so they must not be unmapped a second time.
+    presented: bool,
+    /// Wayland surface is currently unmapped.
+    wayland_hidden: bool,
+    /// A buffer-less remap commit was sent and we are waiting for configure.
+    wayland_remapping: bool,
+    /// At least one event-loop turn has passed since the remap roundtrip, so
+    /// the queued configure event has been dispatched before the next redraw.
+    wayland_remap_ready: bool,
+    window_title: String,
+    app_id: Option<String>,
+    min_inner_size: Option<egui::Vec2>,
+    max_inner_size: Option<egui::Vec2>,
     input_events: Vec<egui::Event>,
     pending_textures: egui::TexturesDelta,
     close_requested: bool,
@@ -227,6 +425,19 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
         let egui_app = (self.egui_app_factory)(self.egui_context.clone());
         let fullscreen = self.config.viewport_builder.fullscreen.unwrap_or_default();
         let visible = self.config.viewport_builder.visible.unwrap_or(true);
+        let window_title = self
+            .config
+            .viewport_builder
+            .title
+            .clone()
+            .unwrap_or_default();
+        let app_id = self.config.viewport_builder.app_id.clone();
+        let min_inner_size = self.config.viewport_builder.min_inner_size;
+        let max_inner_size = self.config.viewport_builder.max_inner_size;
+        // winit creates Wayland surfaces without a buffer, so a window that
+        // starts hidden is already unmapped and keeps its initial configure
+        // until the first present.
+        let wayland_hidden = false;
 
         Ok(RunningEguiAppState {
             config: self.config,
@@ -240,6 +451,14 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             egui_app,
             fullscreen,
             visible,
+            presented: false,
+            wayland_hidden,
+            wayland_remapping: false,
+            wayland_remap_ready: false,
+            window_title,
+            app_id,
+            min_inner_size,
+            max_inner_size,
             input_events: Vec::new(),
             pending_textures: egui::TexturesDelta::default(),
             close_requested: false,
@@ -483,20 +702,52 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                 ViewportCommand::CancelClose => {
                     close = false;
                 }
-                ViewportCommand::Title(title) => self.window.set_title(title),
+                ViewportCommand::Title(title) => {
+                    self.window_title.clone_from(title);
+                    self.window.set_title(title);
+                }
                 ViewportCommand::Transparent(trans) => self.window.set_transparent(*trans),
                 ViewportCommand::Visible(true) => {
-                    self.visible = true;
-                    self.window.set_visible(true);
-                    if self.fullscreen {
+                    if self.wayland_hidden && !self.wayland_remapping {
+                        // xdg_toplevel attributes are discarded when a surface
+                        // is unmapped, so restore them before the remap commit.
+                        let title = self.window_title.clone();
+                        self.window.set_title(&title);
                         self.window
-                            .set_fullscreen(Some(Fullscreen::Borderless(None)));
-                    } else {
+                            .set_min_inner_size(self.min_inner_size.map(|size| {
+                                winit::dpi::LogicalSize::new(size.x as f64, size.y as f64)
+                            }));
+                        self.window
+                            .set_max_inner_size(self.max_inner_size.map(|size| {
+                                winit::dpi::LogicalSize::new(size.x as f64, size.y as f64)
+                            }));
+                        if self.fullscreen {
+                            self.window
+                                .set_fullscreen(Some(Fullscreen::Borderless(None)));
+                        }
+                        if begin_wayland_remap(&self.window, self.app_id.as_deref()) {
+                            // Keep the surface hidden until the configure event
+                            // generated by the remap commit has been dispatched.
+                            self.wayland_remapping = true;
+                            self.wayland_remap_ready = false;
+                        } else {
+                            self.wayland_hidden = false;
+                            self.visible = true;
+                            set_window_visible(&self.window, true);
+                        }
+                    } else if !self.wayland_remapping {
+                        self.wayland_hidden = false;
+                        self.visible = true;
+                        set_window_visible(&self.window, true);
+                    }
+                    if self.visible && !self.fullscreen {
                         self.window.set_fullscreen(None);
                     }
                 }
                 ViewportCommand::Visible(false) => {
                     self.visible = false;
+                    self.wayland_remapping = false;
+                    self.wayland_remap_ready = false;
                     // Needed because otherwise fullscreen mode never works again.
                     self.window.set_fullscreen(None);
 
@@ -504,7 +755,15 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     // can be enabled again
                     _ = self.window.set_cursor_grab(CursorGrabMode::None);
 
-                    self.window.set_visible(false)
+                    if !self.wayland_hidden {
+                        if self.presented {
+                            self.presented = false;
+                            self.wayland_hidden = hide_wayland_surface(&self.window);
+                        }
+                        if !self.wayland_hidden {
+                            set_window_visible(&self.window, false);
+                        }
+                    }
                 }
                 ViewportCommand::OuterPosition(state) => {
                     self.window
@@ -516,11 +775,13 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                         .request_inner_size(winit::dpi::LogicalSize::new(state.x, state.y));
                 }
                 ViewportCommand::MinInnerSize(state) => {
+                    self.min_inner_size = Some(*state);
                     self.window.set_min_inner_size(Some(
                         winit::dpi::LogicalSize::new(state.x, state.y),
                     ));
                 }
                 ViewportCommand::MaxInnerSize(state) => {
+                    self.max_inner_size = Some(*state);
                     self.window.set_max_inner_size(Some(
                         winit::dpi::LogicalSize::new(state.x, state.y),
                     ));
@@ -714,6 +975,16 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
 
         elwt.set_control_flow(ControlFlow::Wait);
 
+        if matches!(event, Event::AboutToWait) {
+            if self.wayland_remapping {
+                // The roundtrip queued the configure event for winit's Wayland
+                // queue. On the next event-loop turn it is dispatched before
+                // any redraw, so a redraw from then on may attach a buffer.
+                self.wayland_remap_ready = true;
+            }
+            return Ok(());
+        }
+
         let Event::WindowEvent {
             window_id,
             event: window_event,
@@ -728,6 +999,17 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
 
         match window_event {
             WindowEvent::RedrawRequested => {
+                if self.wayland_remapping {
+                    if !self.wayland_remap_ready {
+                        // Stale redraw requested before the remap roundtrip;
+                        // the configure event has not been dispatched yet.
+                        return Ok(());
+                    }
+                    self.wayland_remapping = false;
+                    self.wayland_remap_ready = false;
+                    self.wayland_hidden = false;
+                    self.visible = true;
+                }
                 if !self.visible {
                     return Ok(());
                 }
@@ -800,6 +1082,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     .map_err(SoftwareBackendAppError::soft_buffer(
                         "softbuffer::Buffer::present",
                     ))?;
+                self.presented = true;
 
                 self.software_backend.last_frame_time = start.map(|a| a.elapsed());
             }

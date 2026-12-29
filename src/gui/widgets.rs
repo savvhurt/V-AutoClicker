@@ -17,7 +17,7 @@ const SUFFIX_SLOT: f32 = 22.0;
 const INPUT_GAP: f32 = 4.0;
 
 /// Height shared by setting rows and their controls.
-pub const ROW_HEIGHT: f32 = 34.0;
+pub const ROW_HEIGHT: f32 = 32.0;
 pub const ROW_RADIUS: u8 = 10;
 
 /// Widths of a numeric field. The compact variant keeps the value readable but

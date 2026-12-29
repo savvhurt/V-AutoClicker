@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassW, SW_RESTORE, SetForegroundWindow, ShowWindow,
     TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE,
     WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-    WM_RBUTTONUP, WNDCLASS_STYLES, WNDCLASSW, WS_OVERLAPPED,
+    WM_NULL, WM_RBUTTONUP, WNDCLASS_STYLES, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::PCWSTR;
 
@@ -54,6 +54,7 @@ static STATE: Mutex<Option<WinState>> = Mutex::new(None);
 
 pub struct Tray {
     id: u64,
+    handle: Option<thread::JoinHandle<()>>,
 }
 
 impl Tray {
@@ -75,17 +76,22 @@ impl Tray {
                     super::log_error(format!("tray thread: {error:#}"));
                 }
             });
-        if let Err(error) = spawned {
-            clear_state(id);
-            super::log_error(format!("could not start the tray thread: {error}"));
-            return Err(error.into());
-        }
+        let handle = match spawned {
+            Ok(handle) => handle,
+            Err(error) => {
+                clear_state(id);
+                super::log_error(format!("could not start the tray thread: {error}"));
+                return Err(error.into());
+            }
+        };
 
         match receiver.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(hwnd)) => Ok(Self {
                 id: id_of(hwnd, id),
+                handle: Some(handle),
             }),
             Ok(Err(error)) => {
+                let _ = handle.join();
                 clear_state(id);
                 super::log_error(format!("tray start: {error:#}"));
                 Err(error)
@@ -115,6 +121,11 @@ impl Drop for Tray {
             unsafe {
                 let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
+        }
+        // Wait for the tray thread to remove the notification icon before the
+        // GUI can exit or start a replacement tray.
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
         }
         clear_state(self.id);
     }
@@ -416,6 +427,9 @@ fn show_menu(hwnd: HWND) {
             None,
         );
         let _ = DestroyMenu(menu);
+        // Let the shell finish the menu loop so the next right click opens the
+        // tray menu instead of being swallowed by the stale modal loop.
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
 
         let command = command.0 as usize;
         if command >= MENU_PROFILE_BASE {
