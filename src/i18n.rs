@@ -2547,6 +2547,14 @@ define_strings! {
         "Diagnóstico"
     ],
     ChatQuickUndo: ["Undo", "Отменить", "Rückgängig", "Annuler la modification", "Deshacer", "Desfazer"],
+    ChatClearHistory: [
+        "Clear history",
+        "Очистить историю",
+        "Verlauf löschen",
+        "Effacer l'historique",
+        "Borrar historial",
+        "Limpar histórico"
+    ],
     ChatCopyDiagnostics: [
         "Copy diagnostics",
         "Скопировать диагностику",

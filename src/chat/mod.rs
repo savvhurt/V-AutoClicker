@@ -474,6 +474,7 @@ fn needs_confirmation(changes: &[Change], confidence: f32) -> bool {
                     | Change::Language(_)
                     | Change::Profile(_)
                     | Change::Simple(_)
+                    | Change::ClearHistory
                     | Change::RandomTheme(_)
             )
         })
@@ -866,6 +867,48 @@ mod tests {
                 ),
                 "{lang:?} {text:?} produced {:?}",
                 response.action
+            );
+        }
+    }
+
+    #[test]
+    fn assistant_clears_session_history_in_all_languages() {
+        let bot = trained();
+        let cases = [
+            (Lang::En, "clear session history"),
+            (Lang::Ru, "очисти историю сессий"),
+            (Lang::De, "sitzungsverlauf löschen"),
+            (Lang::Fr, "effacer l'historique des sessions"),
+            (Lang::Es, "borrar el historial de sesiones"),
+            (Lang::Pt, "limpar o histórico de sessões"),
+        ];
+        for (lang, text) in cases {
+            let response = bot.respond(text, lang);
+            assert!(
+                matches!(
+                    response.action,
+                    Action::Plan { ref changes } if changes == &[Change::ClearHistory]
+                ),
+                "{lang:?} {text:?} produced {:?}",
+                response.action
+            );
+            assert_eq!(response.intent, Intent::ClearHistory);
+            assert!(
+                !response.reply.is_empty() && response.reply.contains(':'),
+                "{lang:?} {text:?} reply {:?}",
+                response.reply
+            );
+        }
+    }
+
+    #[test]
+    fn assistant_mentions_clear_history_in_every_language() {
+        for lang in [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt] {
+            let text = help(lang);
+            let word = Intent::ClearHistory.label(lang);
+            assert!(
+                text.to_lowercase().contains(&word.to_lowercase()),
+                "{lang:?} help missing {word:?}: {text}"
             );
         }
     }

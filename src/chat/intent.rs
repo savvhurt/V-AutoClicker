@@ -33,6 +33,7 @@ pub enum Intent {
     Theme,
     Profile,
     Simple,
+    ClearHistory,
     RandomTheme,
     Faster,
     Slower,
@@ -47,7 +48,7 @@ pub enum Intent {
 }
 
 impl Intent {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::Speed,
         Self::Hold,
         Self::Jitter,
@@ -67,6 +68,7 @@ impl Intent {
         Self::Theme,
         Self::Profile,
         Self::Simple,
+        Self::ClearHistory,
         Self::RandomTheme,
         Self::Faster,
         Self::Slower,
@@ -113,6 +115,7 @@ impl Intent {
             Self::Theme => Key::RowTheme,
             Self::Profile => Key::RowProfile,
             Self::Simple => Key::ModeSimple,
+            Self::ClearHistory => Key::ChatClearHistory,
             Self::RandomTheme => Key::RowRandomTheme,
             Self::Pause => Key::Pause,
             Self::Resume => Key::Resume,
@@ -194,6 +197,7 @@ pub enum Change {
     Theme(String),
     Profile(String),
     Simple(bool),
+    ClearHistory,
     RandomTheme(bool),
     Faster,
     Slower,
@@ -221,6 +225,7 @@ impl Change {
             Self::Theme(_) => Intent::Theme,
             Self::Profile(_) => Intent::Profile,
             Self::Simple(_) => Intent::Simple,
+            Self::ClearHistory => Intent::ClearHistory,
             Self::RandomTheme(_) => Intent::RandomTheme,
             Self::Faster => Intent::Faster,
             Self::Slower => Intent::Slower,
@@ -264,6 +269,9 @@ pub fn rule_intent(text: &str, slots: &Slots) -> Option<Intent> {
     }
     if slots.simple.is_some() {
         return Some(Intent::Simple);
+    }
+    if clear_history_request(&lower) {
+        return Some(Intent::ClearHistory);
     }
     // Read-only questions are recognized before the setting rules, so
     // “what is the current speed” does not become a Speed change.
@@ -454,6 +462,7 @@ pub fn change_for(intent: Intent, slots: &Slots) -> Result<Change, Intent> {
             slots.profile.clone().ok_or(Intent::Profile)?,
         )),
         Intent::Simple => Ok(Change::Simple(slots.simple.ok_or(Intent::Simple)?)),
+        Intent::ClearHistory => Ok(Change::ClearHistory),
         Intent::RandomTheme => Ok(Change::RandomTheme(
             slots.random_theme.ok_or(Intent::RandomTheme)?,
         )),
@@ -2297,6 +2306,72 @@ fn stop_word(text: &str) -> bool {
     )
 }
 
+fn clear_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "clear",
+            "erase",
+            "delete",
+            "remove",
+            "wipe",
+            "reset",
+            "очист",
+            "удали",
+            "удаля",
+            "сотри",
+            "стереть",
+            "убери",
+            "lösch",
+            "loesch",
+            "entfern",
+            "leeren",
+            "bereinig",
+            "effac",
+            "supprim",
+            "vider",
+            "nettoy",
+            "borra",
+            "limpi",
+            "elimin",
+            "vaciar",
+            "quitar",
+            "limpa",
+            "apaga",
+            "remov",
+            "exclu",
+            "esvazi",
+        ],
+    )
+}
+
+fn history_word(text: &str) -> bool {
+    any_phrase(text, &["history", "histor", "histór", "verlauf", "истори"])
+}
+
+fn session_word(text: &str) -> bool {
+    any_phrase(
+        text,
+        &[
+            "session",
+            "sessions",
+            "сесси",
+            "sitzung",
+            "sitzungen",
+            "sesión",
+            "sesion",
+            "sessão",
+            "sessao",
+            "sessões",
+            "sessoes",
+        ],
+    )
+}
+
+fn clear_history_request(text: &str) -> bool {
+    clear_word(text) && (history_word(text) || session_word(text))
+}
+
 /// True when a phrase names a control, even if it carries no value yet. Used
 /// to decide whether two clauses joined with “and” are separate commands.
 pub fn has_control_hint(text: &str) -> bool {
@@ -2842,6 +2917,33 @@ mod tests {
             let (_, intent) = parsed(text);
             assert_eq!(intent, Some(expected), "{text}");
         }
+    }
+
+    #[test]
+    fn clear_history_is_recognised_in_every_language() {
+        for text in [
+            "clear history",
+            "clear session history",
+            "clear recent sessions",
+            "очисти историю",
+            "очисти историю сессий",
+            "verlauf löschen",
+            "sitzungsverlauf löschen",
+            "effacer l'historique",
+            "supprimer l'historique des sessions",
+            "borrar historial",
+            "borrar el historial de sesiones",
+            "limpar histórico",
+            "limpar o histórico de sessões",
+        ] {
+            let (_, intent) = parsed(text);
+            assert_eq!(intent, Some(Intent::ClearHistory), "{text}");
+        }
+        // Clearing an ordinary setting must not be mistaken for clearing history.
+        let (_, intent) = parsed("reset speed");
+        assert_ne!(intent, Some(Intent::ClearHistory));
+        let (_, intent) = parsed("clear");
+        assert_ne!(intent, Some(Intent::ClearHistory));
     }
 
     #[test]

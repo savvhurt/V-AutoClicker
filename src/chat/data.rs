@@ -110,6 +110,17 @@ pub fn dataset() -> Vec<Sample> {
                     "modo simple|cambia al modo simple|modo unificado|cambia al modo unificado|interfaz unificada",
                     "modo simples|mude para o modo simples|modo unificado|mude para o modo unificado|interface unificada",
                 ),
+                Intent::ClearHistory => add_phrases(
+                    &mut local,
+                    lang,
+                    Intent::ClearHistory,
+                    "clear history|clear session history|clear recent sessions|erase session history|delete session history|wipe session history|reset history",
+                    "очисти историю|очистить историю|очисти историю сессий|очисти последние сессии|удали историю|удали историю сессий|сотри историю",
+                    "verlauf löschen|sitzungsverlauf löschen|letzte sitzungen löschen|verlauf leeren|verlauf entfernen|verlauf zurücksetzen",
+                    "effacer l'historique|efface l'historique|supprimer l'historique|effacer l'historique des sessions|effacer les sessions récentes|vider l'historique",
+                    "borrar historial|borra el historial|eliminar historial|borrar el historial de sesiones|borrar las sesiones recientes|limpiar historial",
+                    "limpar histórico|limpe o histórico|apagar histórico|limpar o histórico de sessões|limpar as sessões recentes|remover histórico",
+                ),
                 Intent::RandomTheme => add_phrases(
                     &mut local,
                     lang,

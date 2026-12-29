@@ -203,9 +203,9 @@ impl ChatMessage {
     }
 }
 
-/// A settings snapshot taken before the assistant changes anything. Keeping
-/// the hotkeys, layout and theme here makes one “undo” restore what the user
-/// actually sees, not just the four numeric fields.
+/// A snapshot taken before the assistant changes anything. Keeping the
+/// hotkeys, layout, theme and session history here makes one “undo” restore
+/// what the user actually sees, not just the four numeric fields.
 #[derive(Clone)]
 struct ChatSnapshot {
     settings: DraftSettings,
@@ -217,6 +217,7 @@ struct ChatSnapshot {
     simple_mode: bool,
     interface_scale: f32,
     active_profile: ActiveProfile,
+    sessions: Vec<config::SessionRecord>,
 }
 
 struct ChatUi {
@@ -4644,6 +4645,7 @@ impl GuiApp {
             simple_mode: self.simple_mode,
             interface_scale: self.interface_scale,
             active_profile: self.active_profile.clone(),
+            sessions: self.sessions.clone(),
         });
         if self.chat.undo.len() > MAX_UNDO {
             self.chat.undo.remove(0);
@@ -4695,6 +4697,7 @@ impl GuiApp {
         if self.theme != snapshot.theme {
             self.apply_theme(ctx, snapshot.theme);
         }
+        self.sessions = snapshot.sessions;
         self.flush_settings();
         self.save_config();
         chat::undo_done(self.lang)
@@ -4869,6 +4872,12 @@ impl GuiApp {
             }
             ChatChange::Simple(simple) => {
                 self.set_simple_mode(ctx, *simple);
+                return None;
+            }
+            ChatChange::ClearHistory => {
+                self.sessions.clear();
+                self.save_config();
+                self.notice = Some(self.t(Key::SessionCleared).to_string());
                 return None;
             }
             ChatChange::RandomTheme(enabled) => {
