@@ -674,7 +674,6 @@ define_strings! {
         "Los cambios se aplican automáticamente.",
         "As alterações são aplicadas automaticamente."
     ],
-    TabClicks: ["CLICKS", "КЛИКИ", "KLICKEN", "CLICS", "CLICS", "CLIQUES"],
     TabMode: ["MODE", "РЕЖИМ", "MODUS", "MODE", "MODO", "MODO"],
     TabHotkeys: ["HOTKEYS", "КЛАВИШИ", "TASTEN", "TOUCHES", "TECLAS", "ATALHOS"],
     TabSystem: ["SYSTEM", "СИСТЕМА", "SYSTEM", "SYSTÈME", "SISTEMA", "SISTEMA"],
@@ -694,22 +693,6 @@ define_strings! {
         "Basculer entre l'interface compacte et complète",
         "Cambiar entre la interfaz compacta y completa",
         "Alternar entre a interface compacta e completa"
-    ],
-    RowUnifiedUi: [
-        "New interface (test)",
-        "Новый интерфейс (тест)",
-        "Neue Oberfläche (Test)",
-        "Nouvelle interface (test)",
-        "Nueva interfaz (prueba)",
-        "Nova interface (teste)"
-    ],
-    HintUnifiedUi: [
-        "Wide single-page layout with a settings drawer; the classic tabs stay available.",
-        "Широкий одностраничный макет с выезжающей панелью настроек; классические вкладки остаются доступны.",
-        "Breites einseitiges Layout mit ausfahrbarer Einstellungsleiste; die klassischen Tabs bleiben verfügbar.",
-        "Mise en page large sur une page avec panneau de réglages coulissant ; les onglets classiques restent disponibles.",
-        "Diseño ancho de una sola página con panel de ajustes deslizante; las pestañas clásicas siguen disponibles.",
-        "Layout largo de página única com painel de configurações deslizante; as abas clássicas continuam disponíveis."
     ],
     UnifiedTargets: [
         "TARGET & MODE",

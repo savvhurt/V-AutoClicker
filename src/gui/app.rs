@@ -15,7 +15,7 @@ use egui_software_backend::{SoftwareBackend, SoftwareBackendAppConfiguration};
 
 use super::config::{
     self, BackgroundFit, CustomTheme, DEFAULT_THEME_BACKGROUND_COLOR, MAX_CUSTOM_THEMES,
-    MAX_THEME_NAME_CHARS, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, ThemeChoice, UiLayout,
+    MAX_THEME_NAME_CHARS, MAX_THEME_TRANSPARENCY, Theme, ThemeBackground, ThemeChoice,
     format_hex_color,
 };
 use super::profiles::{self, ActiveProfile, Preset, Profile};
@@ -43,16 +43,7 @@ const TOGGLE_TIMEOUT: Duration = Duration::from_secs(3);
 const STATUS_STALE_AFTER: Duration = Duration::from_secs(3);
 const WORKER_RESTART_COOLDOWN: Duration = Duration::from_secs(10);
 const START_GUARD: Duration = Duration::from_millis(1500);
-const CONTENT_WIDTH: f32 = 404.0;
-// Windows has no daemon footer, so the advanced layout can be shorter there.
-#[cfg(windows)]
-const WINDOW_SIZE: [f32; 2] = [440.0, 520.0];
-#[cfg(not(windows))]
-const WINDOW_SIZE: [f32; 2] = [440.0, 580.0];
-#[cfg(windows)]
-const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 480.0];
-#[cfg(not(windows))]
-const MIN_WINDOW_SIZE: [f32; 2] = [400.0, 514.0];
+const SIMPLE_CONTENT_WIDTH: f32 = 404.0;
 const SIMPLE_WINDOW_SIZE: [f32; 2] = [400.0, 225.0];
 const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 218.0];
 const UNIFIED_WINDOW_SIZE: [f32; 2] = [900.0, 580.0];
@@ -81,14 +72,6 @@ const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
 const SCREEN_MARGIN_X: f32 = 48.0;
 const SCREEN_MARGIN_Y: f32 = 96.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Tab {
-    Clicks,
-    Mode,
-    Hotkeys,
-    System,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecordTarget {
@@ -620,7 +603,6 @@ impl FilePicker {
 
 pub struct GuiApp {
     settings: DraftSettings,
-    tab: Tab,
     hotkey: String,
     hold_hotkey: String,
     recording: Option<RecordTarget>,
@@ -643,7 +625,6 @@ pub struct GuiApp {
     lang: Lang,
     applied_scale: Option<f32>,
     simple_mode: bool,
-    ui_layout: UiLayout,
     settings_open: bool,
     always_on_top: bool,
     minimize_to_tray: bool,
@@ -753,7 +734,6 @@ impl GuiApp {
 
         let mut app = Self {
             settings: config.settings.into(),
-            tab: Tab::Clicks,
             hotkey: config.hotkey,
             hold_hotkey: config.hold_hotkey,
             recording: None,
@@ -776,7 +756,6 @@ impl GuiApp {
             lang,
             applied_scale: None,
             simple_mode: config.simple_mode,
-            ui_layout: config.ui_layout,
             settings_open: false,
             // Keep the saved preference on unsupported sessions (Wayland) so
             // switching back to X11 or Windows restores it at startup.
@@ -1686,7 +1665,6 @@ impl GuiApp {
                 interface_scale: self.interface_scale,
                 language: self.language,
                 simple_mode: self.simple_mode,
-                ui_layout: self.ui_layout,
                 always_on_top: self.always_on_top,
                 minimize_to_tray: self.minimize_to_tray,
                 check_updates: self.check_updates,
@@ -1816,7 +1794,7 @@ impl GuiApp {
 
     fn apply_auto_scale(&mut self, ctx: &egui::Context) {
         let monitor = ctx.input(|input| input.viewport().monitor_size);
-        let size = window_size(self.simple_mode, self.ui_layout);
+        let size = window_size(self.simple_mode);
         let current = ctx.zoom_factor();
         let scale = if self.interface_scale > 0.0 {
             manual_scale_for(monitor, current, size, self.interface_scale)
@@ -1836,12 +1814,7 @@ impl GuiApp {
         // its designed points after zooming.
         if self.applied_scale != Some(scale) {
             self.applied_scale = Some(scale);
-            set_viewport_size(
-                ctx,
-                size,
-                min_window_size(self.simple_mode, self.ui_layout),
-                scale,
-            );
+            set_viewport_size(ctx, size, min_window_size(self.simple_mode), scale);
         }
     }
 
@@ -1858,30 +1831,7 @@ impl GuiApp {
         }
 
         let scale = ctx.zoom_factor();
-        set_viewport_size(
-            ctx,
-            window_size(simple, self.ui_layout),
-            min_window_size(simple, self.ui_layout),
-            scale,
-        );
-    }
-
-    fn set_ui_layout(&mut self, ctx: &egui::Context, layout: UiLayout) {
-        if self.ui_layout == layout {
-            return;
-        }
-        self.ui_layout = layout;
-        self.settings_open = false;
-        self.save_config();
-        if !self.simple_mode {
-            let scale = ctx.zoom_factor();
-            set_viewport_size(
-                ctx,
-                window_size(false, layout),
-                min_window_size(false, layout),
-                scale,
-            );
-        }
+        set_viewport_size(ctx, window_size(simple), min_window_size(simple), scale);
     }
 
     fn set_always_on_top(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -2463,15 +2413,9 @@ impl GuiApp {
         )
     }
 
-    fn draw_session_summary(&mut self, ui: &mut Ui) {
-        ui.add_space(2.0);
-        row_divider(ui);
-        ui.add_space(4.0);
-        self.draw_session_history_body(ui);
-    }
-
-    /// Title, copy action and recent-session list. Shared by the classic
-    /// Clicks tab footer and the unified top-bar history popover.
+    /// Title, copy action and recent-session list.
+    /// Title, copy action and recent-session list shown in the unified top-bar
+    /// history popover.
     fn draw_session_history_body(&mut self, ui: &mut Ui) {
         let mut copy = false;
         ui.set_width(ui.available_width());
@@ -2536,10 +2480,9 @@ impl GuiApp {
         }
     }
 
-    fn draw_header(&mut self, ui: &mut Ui, advanced: bool) {
+    fn draw_header(&mut self, ui: &mut Ui) {
         let mut toggle_mode = false;
         let mut toggle_pin = false;
-        let mut open_chat = false;
         let mut pause_resume = false;
 
         // One card holds the report, the power button and the layout switch.
@@ -2550,11 +2493,6 @@ impl GuiApp {
             let can_pause = self.online && (self.enabled || self.paused);
             let controls_width = widgets::LAYOUT_TOGGLE_WIDTH
                 + if pinned { 6.0 + 28.0 } else { 0.0 }
-                + if self.chat_experimental && advanced {
-                    6.0 + widgets::ICON_BUTTON_SIZE
-                } else {
-                    0.0
-                }
                 + if can_pause {
                     6.0 + widgets::ICON_BUTTON_SIZE
                 } else {
@@ -2566,22 +2504,15 @@ impl GuiApp {
             );
 
             self.draw_hero(ui, controls_width + 10.0);
-            if advanced {
-                self.draw_metrics(ui);
-            }
 
-            // The toggle sits in the card's top-right corner, above the
-            // metrics, instead of taking a full column beside the report.
+            // The toggle sits in the card's top-right corner instead of
+            // taking a full column beside the report.
             let mut controls = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(controls_rect)
                     .layout(Layout::right_to_left(Align::Min)),
             );
-            let layout_label = i18n::title_case(self.t(if self.simple_mode {
-                Key::ModeSimple
-            } else {
-                Key::ModeAdvanced
-            }));
+            let layout_label = i18n::title_case(self.t(Key::ModeSimple));
             if widgets::layout_toggle(&mut controls, &layout_label)
                 .on_hover_text(self.t(Key::HintLayout))
                 .clicked()
@@ -2595,19 +2526,6 @@ impl GuiApp {
                     .clicked()
                 {
                     toggle_pin = true;
-                }
-            }
-            if self.chat_experimental && advanced {
-                controls.add_space(4.0);
-                if widgets::icon_button(
-                    &mut controls,
-                    widgets::Icon::Chat,
-                    self.t(Key::ChatOpen),
-                    false,
-                )
-                .clicked()
-                {
-                    open_chat = true;
                 }
             }
             if can_pause {
@@ -2631,17 +2549,14 @@ impl GuiApp {
             let enabled = !self.always_on_top;
             self.set_always_on_top(ui.ctx(), enabled);
         }
-        if open_chat {
-            self.open_chat(ui.ctx());
-        }
         if pause_resume {
             self.request_pause_resume();
         }
     }
 
-    /// Unified experimental layout: a wide session bar on top and the merged
-    /// Clicks + Mode controls in two horizontal columns. Settings live in a
-    /// slide-out drawer instead of tabs.
+    /// Unified layout: a wide session bar on top and the merged target and
+    /// click-parameter controls in two horizontal columns. Settings live in a
+    /// centered modal instead of tabs.
     fn draw_unified_ui(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
             ui.set_max_width(ui.available_width().min(UNIFIED_CONTENT_WIDTH));
@@ -3537,99 +3452,6 @@ impl GuiApp {
         });
     }
 
-    fn draw_metrics(&self, ui: &mut Ui) {
-        ui.add_space(8.0);
-        egui::Frame::new()
-            .fill(theme::inset())
-            .corner_radius(egui::CornerRadius::same(11))
-            .inner_margin(Margin::symmetric(13, 8))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let active = self.online && self.enabled;
-                let paused = self.online && self.paused;
-                let timer_remaining = ((active || paused) && self.deadline_left_ms > 0)
-                    .then_some(self.deadline_left_ms);
-                let eta_remaining = active
-                    .then(|| {
-                        timer_remaining
-                            .is_none()
-                            .then(|| self.session_eta_ms())
-                            .flatten()
-                    })
-                    .flatten();
-                let column_count = if timer_remaining.is_some() || eta_remaining.is_some() {
-                    3
-                } else {
-                    2
-                };
-                ui.columns(column_count, |columns| {
-                    metric(
-                        &mut columns[0],
-                        self.t(Key::MetricCps),
-                        &format!("{:.0}", self.actual_cps),
-                        "CPS",
-                        active,
-                        None,
-                    );
-                    let session = group_digits(self.session_clicks);
-                    let limit = if self.settings.limit > 0 {
-                        format!("/ {}", group_digits(self.settings.limit))
-                    } else {
-                        self.t(Key::UnitPieces).to_string()
-                    };
-                    let progress = (self.settings.limit > 0).then(|| {
-                        (self.session_clicks as f64 / self.settings.limit as f64).clamp(0.0, 1.0)
-                            as f32
-                    });
-                    metric(
-                        &mut columns[1],
-                        self.t(if self.settings.mode == ClickMode::Keys {
-                            Key::MetricKeyPresses
-                        } else {
-                            Key::MetricSession
-                        }),
-                        &session,
-                        &limit,
-                        false,
-                        progress,
-                    );
-                    if let Some(remaining) = timer_remaining {
-                        let total = self
-                            .daemon_settings
-                            .map(|settings| settings.duration.as_millis() as u64)
-                            .filter(|&total| remaining <= total)
-                            .unwrap_or(0);
-                        let value = format_clock(remaining);
-                        let unit = if total > 0 {
-                            format!("/ {}", format_clock(total))
-                        } else {
-                            String::new()
-                        };
-                        let progress = (total > 0).then(|| {
-                            (total.saturating_sub(remaining) as f32 / total as f32).clamp(0.0, 1.0)
-                        });
-                        metric(
-                            &mut columns[2],
-                            self.t(Key::MetricTimeLeft),
-                            &value,
-                            &unit,
-                            false,
-                            progress,
-                        );
-                    } else if let Some(remaining) = eta_remaining {
-                        metric(
-                            &mut columns[2],
-                            self.t(Key::MetricEta),
-                            &format_clock(remaining),
-                            "",
-                            false,
-                            None,
-                        );
-                    }
-                });
-            });
-    }
-
     fn notice_data(&self) -> (Color32, &'static str, Cow<'_, str>) {
         if let Some(error) = &self.daemon_error {
             return (
@@ -3696,29 +3518,7 @@ impl GuiApp {
         title != self.t(Key::NoticeReady)
     }
 
-    fn draw_tabs(&mut self, ui: &mut Ui) {
-        let mut tab = self.tab;
-        let options = [
-            (Tab::Clicks, i18n::title_case(self.t(Key::TabClicks))),
-            (Tab::Mode, i18n::title_case(self.t(Key::TabMode))),
-            (Tab::Hotkeys, i18n::title_case(self.t(Key::TabHotkeys))),
-            (Tab::System, i18n::title_case(self.t(Key::TabSystem))),
-        ];
-        let changed = widgets::tabs(ui, "main_tabs", &mut tab, &options);
-        if changed {
-            self.tab = tab;
-            self.notice = None;
-            self.pending_paste_at = None;
-        }
-    }
-
-    fn draw_clicks_tab(&mut self, ui: &mut Ui) {
-        self.draw_clicks_controls(ui);
-        self.draw_session_summary(ui);
-    }
-
-    /// Click-parameter controls without the session-history footer, so the
-    /// unified layout can place them in its right-hand column.
+    /// Click-parameter controls for the right-hand unified column.
     fn draw_clicks_controls(&mut self, ui: &mut Ui) {
         // The mode-specific rows plus their hints should fit without scrolling
         // at the default window sizes. The card layout adds padding, so use the
@@ -3992,17 +3792,9 @@ impl GuiApp {
         }
     }
 
-    fn draw_mode_tab(&mut self, ui: &mut Ui) {
-        self.draw_mode_tab_body(ui, true);
-    }
-
-    /// Unified left pane already has a "TARGET & MODE" card heading, so the
-    /// inner Mode label is redundant there.
+    /// Target and mode controls for the left-hand unified column. The panel
+    /// heading already names the card, so no inner label is needed.
     fn draw_unified_targets(&mut self, ui: &mut Ui) {
-        self.draw_mode_tab_body(ui, false);
-    }
-
-    fn draw_mode_tab_body(&mut self, ui: &mut Ui, show_mode_label: bool) {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         ui.add_space(2.0);
         self.set_row_label_width(
@@ -4068,14 +3860,6 @@ impl GuiApp {
             (ClickMode::Hold, i18n::title_case(self.t(Key::TargetHold))),
             (ClickMode::Keys, i18n::title_case(self.t(Key::TargetKeys))),
         ];
-        if show_mode_label {
-            ui.label(
-                RichText::new(i18n::title_case(self.t(Key::RowTarget)))
-                    .font(theme::sans_medium(10.0))
-                    .color(theme::muted()),
-            );
-            ui.add_space(4.0);
-        }
         let mode_changed = widgets::choice_grid(ui, "click_mode", &mut mode, &mode_options);
         ui.add_space(4.0);
         let hint_response = ui.add(
@@ -6033,7 +5817,6 @@ impl GuiApp {
         let loaded = config::load();
         let config = loaded.config;
         let simple_changed = self.simple_mode != config.simple_mode;
-        let layout_changed = self.ui_layout != config.ui_layout;
         let on_top_changed = self.always_on_top != config.always_on_top;
         let hotkey_changed = self.hotkey != config.hotkey;
         let hold_hotkey_changed = self.hold_hotkey != config.hold_hotkey;
@@ -6050,7 +5833,6 @@ impl GuiApp {
         self.language = config.language;
         self.lang = self.language.resolve();
         self.simple_mode = config.simple_mode;
-        self.ui_layout = config.ui_layout;
         self.settings_open = false;
         self.always_on_top = config.always_on_top;
         self.minimize_to_tray = config.minimize_to_tray;
@@ -6079,12 +5861,12 @@ impl GuiApp {
         theme::set_reduce_motion(ctx, config.reduce_motion);
         theme::set_glass_opacity(ctx, config.glass_opacity);
         self.apply_theme(ctx, config.theme);
-        if simple_changed || layout_changed {
+        if simple_changed {
             let scale = ctx.zoom_factor();
             set_viewport_size(
                 ctx,
-                window_size(self.simple_mode, self.ui_layout),
-                min_window_size(self.simple_mode, self.ui_layout),
+                window_size(self.simple_mode),
+                min_window_size(self.simple_mode),
                 scale,
             );
         }
@@ -6280,7 +6062,6 @@ impl GuiApp {
                 Key::RowProfile,
                 Key::RowLanguage,
                 Key::RowInterfaceScale,
-                Key::RowUnifiedUi,
                 Key::RowTheme,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
@@ -6330,27 +6111,6 @@ impl GuiApp {
         if scale_changed {
             self.interface_scale = scale;
             self.save_config();
-        }
-
-        let mut unified = self.ui_layout == UiLayout::Unified;
-        let layout_changed = compact_choice_row(
-            ui,
-            self.t(Key::RowUnifiedUi),
-            self.t(Key::HintUnifiedUi),
-            |ui| {
-                widgets::checkbox(ui, &mut unified, self.t(Key::Enabled));
-                unified != (self.ui_layout == UiLayout::Unified)
-            },
-        );
-        if layout_changed {
-            self.set_ui_layout(
-                ui.ctx(),
-                if unified {
-                    UiLayout::Unified
-                } else {
-                    UiLayout::Classic
-                },
-            );
         }
 
         self.refresh_theme_thumbs(ui.ctx());
@@ -8217,58 +7977,6 @@ impl GuiApp {
     }
 
     #[cfg(not(windows))]
-    fn draw_footer(&mut self, ui: &mut Ui) {
-        let mut quit_clicked = false;
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 7.0;
-            let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-            ui.painter().circle_filled(
-                dot.center(),
-                3.0,
-                if self.online {
-                    theme::accent()
-                } else {
-                    theme::dim()
-                },
-            );
-
-            let response = ui.label(
-                RichText::new(i18n::title_case(self.t(if self.online {
-                    Key::DaemonRunning
-                } else {
-                    Key::DaemonStopped
-                })))
-                .font(theme::sans_medium(10.5))
-                .color(theme::muted()),
-            );
-            if let Some(reason) = &self.offline_reason {
-                let _ = response.on_hover_text(reason);
-            }
-
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                    .font(theme::mono(9.0))
-                    .color(theme::dim()),
-            );
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(self.online, |ui| {
-                    let label = i18n::title_case(self.t(Key::QuitDaemon));
-                    if widgets::text_button(ui, &label, theme::muted(), theme::danger()).clicked() {
-                        quit_clicked = true;
-                    }
-                });
-            });
-        });
-
-        if quit_clicked {
-            self.confirm_quit = true;
-        }
-    }
-
-    #[cfg(not(windows))]
     fn draw_quit_confirmation(&mut self, ctx: &egui::Context) {
         if !self.confirm_quit {
             return;
@@ -8331,33 +8039,7 @@ impl egui_software_backend::App for GuiApp {
 
         theme::paint_backdrop(ui);
 
-        let unified = !self.simple_mode && self.ui_layout == UiLayout::Unified;
-
-        // Reserve the footer before the central panel: nesting the bottom panel
-        // inside the central panel makes the content area keep its full height
-        // instead of shrinking around the footer.
-        #[cfg(not(windows))]
-        if !self.simple_mode && !unified {
-            // Keep the footer pinned as a slim status line instead of a second
-            // card, so the content panel reads as the main surface.
-            egui::Panel::bottom("daemon_footer")
-                .frame(
-                    Frame::new()
-                        .fill(theme::backdrop_fill())
-                        .inner_margin(Margin::symmetric(0, 0)),
-                )
-                .show_separator_line(false)
-                .show_inside(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                        ui.add_space(5.0);
-                        theme::rule(ui);
-                        ui.add_space(2.0);
-                        self.draw_footer(ui);
-                        ui.add_space(5.0);
-                    });
-                });
-        }
+        let unified = !self.simple_mode;
 
         egui::CentralPanel::default()
             .frame(
@@ -8374,36 +8056,10 @@ impl egui_software_backend::App for GuiApp {
                     self.draw_unified_ui(ui);
                 } else {
                     ui.vertical_centered(|ui| {
-                        ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                        let advanced = !self.simple_mode;
-                        self.draw_header(ui, advanced);
+                        ui.set_max_width(ui.available_width().min(SIMPLE_CONTENT_WIDTH));
+                        self.draw_header(ui);
                         ui.add_space(8.0);
-
-                        if advanced {
-                            self.draw_tabs(ui);
-                            ui.add_space(8.0);
-
-                            theme::card_show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                // Fill the viewport so a short tab does not leave a
-                                // bare gap between the card and the footer.
-                                ui.set_min_height(ui.available_height());
-                                egui::ScrollArea::vertical()
-                                    .id_salt(("tab_scroll", self.tab))
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        match self.tab {
-                                            Tab::Clicks => self.draw_clicks_tab(ui),
-                                            Tab::Mode => self.draw_mode_tab(ui),
-                                            Tab::Hotkeys => self.draw_hotkeys_tab(ui),
-                                            Tab::System => self.draw_system_tab(ui),
-                                        }
-                                    });
-                            });
-                        } else {
-                            self.draw_simple_body(ui);
-                        }
+                        self.draw_simple_body(ui);
                     });
                 }
             });
@@ -8466,8 +8122,8 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     // be known before the window is created.
     let loaded = config::load();
     let start_hidden = start_hidden && super::tray::SUPPORTED && loaded.config.minimize_to_tray;
-    let window = window_size(loaded.config.simple_mode, loaded.config.ui_layout);
-    let min_window = min_window_size(loaded.config.simple_mode, loaded.config.ui_layout);
+    let window = window_size(loaded.config.simple_mode);
+    let min_window = min_window_size(loaded.config.simple_mode);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("v-autoclicker")
@@ -8604,23 +8260,19 @@ fn tray_state_key(
     hasher.finish()
 }
 
-fn window_size(simple: bool, layout: UiLayout) -> [f32; 2] {
+fn window_size(simple: bool) -> [f32; 2] {
     if simple {
         SIMPLE_WINDOW_SIZE
-    } else if layout == UiLayout::Unified {
-        UNIFIED_WINDOW_SIZE
     } else {
-        WINDOW_SIZE
+        UNIFIED_WINDOW_SIZE
     }
 }
 
-fn min_window_size(simple: bool, layout: UiLayout) -> [f32; 2] {
+fn min_window_size(simple: bool) -> [f32; 2] {
     if simple {
         SIMPLE_MIN_WINDOW_SIZE
-    } else if layout == UiLayout::Unified {
-        UNIFIED_MIN_WINDOW_SIZE
     } else {
-        MIN_WINDOW_SIZE
+        UNIFIED_MIN_WINDOW_SIZE
     }
 }
 
@@ -9677,49 +9329,6 @@ fn hotkey_label(combo: &str) -> String {
         .unwrap_or_else(|_| combo.to_ascii_uppercase())
 }
 
-fn metric(ui: &mut Ui, label: &str, value: &str, unit: &str, accent: bool, progress: Option<f32>) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        ui.label(
-            RichText::new(value)
-                .font(theme::mono_medium(19.0))
-                .color(if accent {
-                    theme::accent()
-                } else {
-                    theme::text()
-                }),
-        );
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new(unit)
-                .font(theme::mono_medium(9.0))
-                .color(theme::dim()),
-        );
-    });
-    ui.add_space(1.0);
-    ui.label(
-        RichText::new(i18n::title_case(label))
-            .font(theme::sans(9.5))
-            .color(theme::muted()),
-    );
-    if let Some(progress) = progress {
-        ui.add_space(3.0);
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 3.0), Sense::hover());
-        let radius = egui::CornerRadius::same(2);
-        ui.painter()
-            .rect_filled(rect, radius, theme::alpha(theme::accent(), 28));
-        let progress = progress.clamp(0.0, 1.0);
-        if progress > 0.0 {
-            let fill = egui::Rect::from_min_size(
-                rect.min,
-                Vec2::new(rect.width() * progress, rect.height()),
-            );
-            ui.painter().rect_filled(fill, radius, theme::accent());
-        }
-    }
-}
-
 /// One inline metric for the compact unified top bar.
 fn compact_metric(
     ui: &mut Ui,
@@ -9854,19 +9463,11 @@ mod tests {
     }
 
     #[test]
-    fn window_sizes_follow_layout_and_simple_mode() {
-        assert_eq!(window_size(false, UiLayout::Unified), UNIFIED_WINDOW_SIZE);
-        assert_eq!(
-            min_window_size(false, UiLayout::Unified),
-            UNIFIED_MIN_WINDOW_SIZE
-        );
-        assert_eq!(window_size(false, UiLayout::Classic), WINDOW_SIZE);
-        assert_eq!(min_window_size(false, UiLayout::Classic), MIN_WINDOW_SIZE);
-        assert_eq!(window_size(true, UiLayout::Unified), SIMPLE_WINDOW_SIZE);
-        assert_eq!(
-            min_window_size(true, UiLayout::Unified),
-            SIMPLE_MIN_WINDOW_SIZE
-        );
+    fn window_sizes_follow_simple_mode() {
+        assert_eq!(window_size(false), UNIFIED_WINDOW_SIZE);
+        assert_eq!(min_window_size(false), UNIFIED_MIN_WINDOW_SIZE);
+        assert_eq!(window_size(true), SIMPLE_WINDOW_SIZE);
+        assert_eq!(min_window_size(true), SIMPLE_MIN_WINDOW_SIZE);
     }
 
     #[test]
@@ -9886,12 +9487,12 @@ mod tests {
     #[test]
     fn automatic_scale_is_stable_after_zooming() {
         let unscaled = Vec2::new(910.0, 512.0);
-        let first = auto_scale_for(unscaled, 1.0, WINDOW_SIZE);
+        let first = auto_scale_for(unscaled, 1.0, UNIFIED_WINDOW_SIZE);
         assert!((MIN_AUTO_SCALE..=MAX_AUTO_SCALE).contains(&first));
 
         // At the applied zoom the viewport reports the monitor in smaller points.
         let reported = unscaled / first;
-        assert!((auto_scale_for(reported, first, WINDOW_SIZE) - first).abs() < 0.001);
+        assert!((auto_scale_for(reported, first, UNIFIED_WINDOW_SIZE) - first).abs() < 0.001);
     }
 
     #[test]
@@ -10082,44 +9683,30 @@ mod tests {
             (Lang::Es, "es"),
             (Lang::Pt, "pt"),
         ];
-        // Smallest supported window: 400 px wide. The central panel removes
-        // 12 px on each side and a card adds 15 px of inner margin per side.
-        let min_row_width = MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
+        // Smallest supported Simple window: 380 px wide. The central panel
+        // removes 12 px on each side and a card adds 15 px per side.
+        let min_row_width = SIMPLE_MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
         let unified_inner = (UNIFIED_MIN_WINDOW_SIZE[0] - 24.0 - UNIFIED_COLUMN_GAP) / 2.0 - 30.0;
-        let settings_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0;
+        let modal_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0;
         assert!(unified_inner >= min_row_width);
-        assert!(settings_inner >= min_row_width);
-        let tab_inner = (MIN_WINDOW_SIZE[0] - 24.0) / 4.0 - 6.0;
+        assert!(modal_inner >= min_row_width);
         let control_width = min_row_width - LABEL_WIDTH - 8.0;
         let toggle_inner = widgets::LAYOUT_TOGGLE_WIDTH - 12.0 - 17.0;
         let settings_inner = widgets::SETTINGS_BUTTON_WIDTH - 33.0 - 10.0;
         assert!(
-            7.0 * widgets::ICON_BUTTON_SIZE + 6.0 * 6.0 + 80.0 + 8.0 <= min_row_width + 0.5,
-            "profile actions must leave room for the summary at minimum width"
+            7.0 * widgets::ICON_BUTTON_SIZE + 6.0 * 6.0 + 80.0 + 8.0 <= modal_inner + 0.5,
+            "profile actions must leave room for the summary at minimum modal width"
         );
 
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::pos2(0.0, 0.0),
-                Vec2::new(440.0, 580.0),
+                Vec2::new(UNIFIED_WINDOW_SIZE[0], UNIFIED_WINDOW_SIZE[1]),
             )),
             ..Default::default()
         };
         let _ = ctx.run_ui(input, |ui| {
             for (lang, code) in langs {
-                for key in [Key::TabClicks, Key::TabMode, Key::TabHotkeys, Key::TabSystem] {
-                    let label = i18n::title_case(i18n::tr(lang, key));
-                    let width = ui
-                        .painter()
-                        .layout_no_wrap(label.clone(), theme::sans_medium(11.5), theme::text())
-                        .size()
-                        .x;
-                    assert!(
-                        width <= tab_inner,
-                        "{code} tab label {label:?} is {width:.1} px, only {tab_inner:.1} px fit"
-                    );
-                }
-
                 for key in [Key::ModeSimple, Key::ModeAdvanced] {
                     let label = i18n::title_case(i18n::tr(lang, key));
                     let width = ui

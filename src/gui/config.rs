@@ -240,33 +240,6 @@ impl ThemeChoice {
     }
 }
 
-/// Which main window layout to render. `Classic` keeps the original tabbed
-/// interface, while `Unified` is the wide single-page workbench with the
-/// settings drawer. Both share the same persisted settings and worker.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UiLayout {
-    Classic,
-    #[default]
-    Unified,
-}
-
-impl UiLayout {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Classic => "classic",
-            Self::Unified => "unified",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "classic" | "old" | "legacy" | "tabs" => Some(Self::Classic),
-            "unified" | "new" | "test" | "single" => Some(Self::Unified),
-            _ => None,
-        }
-    }
-}
-
 /// Picks a theme for the optional startup shuffle. The current choice is
 /// excluded when possible so the change is visible, and the built-in themes
 /// are always part of the pool. The seed is passed in so tests can be
@@ -452,7 +425,6 @@ pub struct Config {
     pub interface_scale: f32,
     pub language: Language,
     pub simple_mode: bool,
-    pub ui_layout: UiLayout,
     pub always_on_top: bool,
     pub minimize_to_tray: bool,
     pub check_updates: bool,
@@ -477,7 +449,6 @@ impl Default for Config {
             interface_scale: 0.0,
             language: Language::Auto,
             simple_mode: false,
-            ui_layout: UiLayout::default(),
             always_on_top: false,
             minimize_to_tray: false,
             check_updates: true,
@@ -604,8 +575,6 @@ struct PersistedSettings {
     language: String,
     #[serde(default)]
     simple_mode: bool,
-    #[serde(default = "default_ui_layout")]
-    ui_layout: String,
     #[serde(default)]
     always_on_top: bool,
     #[serde(default)]
@@ -638,7 +607,6 @@ impl PersistedSettings {
             interface_scale: config.interface_scale,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
-            ui_layout: config.ui_layout.as_str().to_string(),
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
@@ -813,10 +781,6 @@ fn default_random_interval() -> u32 {
 
 fn default_language() -> String {
     Language::Auto.as_str().to_string()
-}
-
-fn default_ui_layout() -> String {
-    UiLayout::Unified.as_str().to_string()
 }
 
 fn default_check_updates() -> bool {
@@ -1051,16 +1015,6 @@ fn parse_config(text: &str) -> Result<Loaded> {
         interface_scale,
         language,
         simple_mode: persisted.simple_mode,
-        ui_layout: match UiLayout::parse(&persisted.ui_layout) {
-            Some(layout) => layout,
-            None => {
-                warnings.push(format!(
-                    "Unknown UI layout `{}`. Using the unified layout.",
-                    persisted.ui_layout
-                ));
-                UiLayout::Unified
-            }
-        },
         always_on_top: persisted.always_on_top,
         minimize_to_tray: persisted.minimize_to_tray,
         check_updates: persisted.check_updates,
@@ -1613,7 +1567,6 @@ mod tests {
             interface_scale: 1.25,
             language: Language::De,
             simple_mode: true,
-            ui_layout: UiLayout::Classic,
             always_on_top: true,
             minimize_to_tray: true,
             check_updates: false,
@@ -1684,7 +1637,6 @@ mod tests {
         assert_eq!(parsed.glass_opacity, 70);
         assert_eq!(parsed.interface_scale, 1.25);
         assert_eq!(parsed.language, "de");
-        assert_eq!(parsed.ui_layout, "classic");
         assert_eq!(parsed.click.multi_click, 2);
         assert_eq!(parsed.click.mode, "sequence");
         assert_eq!(parsed.click.duration_secs, 90);
@@ -1737,24 +1689,17 @@ mod tests {
         assert!(!persisted.random_theme_on_start);
         assert!(!persisted.high_contrast);
         assert_eq!(persisted.interface_scale, 0.0);
-        assert_eq!(persisted.ui_layout, "unified");
         assert!(persisted.check_updates);
     }
 
     #[test]
-    fn ui_layout_round_trips_and_rejects_unknown_names() {
-        assert_eq!(UiLayout::parse("classic"), Some(UiLayout::Classic));
-        assert_eq!(UiLayout::parse("OLD"), Some(UiLayout::Classic));
-        assert_eq!(UiLayout::parse(" unified "), Some(UiLayout::Unified));
-        assert_eq!(UiLayout::parse("something-else"), None);
-        assert_eq!(UiLayout::default(), UiLayout::Unified);
-
-        let mut config = sample_config();
-        config.ui_layout = UiLayout::Unified;
-        let text = serialize(&config).unwrap();
-        let loaded = parse_config(&text).unwrap();
-        assert_eq!(loaded.config.ui_layout, UiLayout::Unified);
-        assert!(text.contains("ui_layout = \"unified\""));
+    fn legacy_ui_layout_keys_are_ignored_on_load() {
+        let text =
+            "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\nui_layout = \"classic\"\n";
+        let loaded = parse_config(text).unwrap();
+        assert!(loaded.warning.is_none());
+        assert!(!loaded.config.simple_mode);
+        assert!(!serialize(&loaded.config).unwrap().contains("ui_layout"));
     }
 
     #[test]

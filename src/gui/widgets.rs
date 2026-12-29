@@ -378,22 +378,13 @@ pub fn paint_power_glyph(painter: &Painter, center: Pos2, radius: f32, color: Co
     );
 }
 
-pub fn tabs<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    id_salt: impl std::hash::Hash,
-    selected: &mut T,
-    options: &[(T, String)],
-) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 36.0, true)
-}
-
 pub fn segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
     id_salt: impl std::hash::Hash,
     selected: &mut T,
     options: &[(T, String)],
 ) -> bool {
-    segmented_impl(ui, id_salt, selected, options, 32.0, false)
+    segmented_impl(ui, id_salt, selected, options, 32.0)
 }
 
 fn segmented_impl<T: Copy + PartialEq>(
@@ -402,7 +393,6 @@ fn segmented_impl<T: Copy + PartialEq>(
     selected: &mut T,
     options: &[(T, String)],
     height: f32,
-    emphasize: bool,
 ) -> bool {
     if options.is_empty() {
         return false;
@@ -440,7 +430,7 @@ fn segmented_impl<T: Copy + PartialEq>(
 
     let before = *selected;
     let glass = theme::glass();
-    let radius = CornerRadius::same(if emphasize { 12 } else { 10 });
+    let radius = CornerRadius::same(10);
     let painter = ui.painter();
     painter.rect_filled(
         rect,
@@ -504,18 +494,11 @@ fn segmented_impl<T: Copy + PartialEq>(
                     painter.rect_filled(segment, segment_radius, theme::glass_surface(150.0, 1.62));
                 }
             } else {
-                painter.rect_filled(
-                    segment,
-                    segment_radius,
-                    theme::alpha(theme::accent(), if emphasize { 34 } else { 27 }),
-                );
+                painter.rect_filled(segment, segment_radius, theme::alpha(theme::accent(), 27));
                 painter.rect_stroke(
                     segment,
                     segment_radius,
-                    Stroke::new(
-                        1.0_f32,
-                        theme::alpha(theme::accent(), if emphasize { 190 } else { 150 }),
-                    ),
+                    Stroke::new(1.0_f32, theme::alpha(theme::accent(), 150)),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -538,7 +521,7 @@ fn segmented_impl<T: Copy + PartialEq>(
         } else {
             theme::muted()
         };
-        let font = theme::sans_medium(if emphasize { 11.5 } else { 11.0 });
+        let font = theme::sans_medium(11.0);
         let galley = painter.layout_no_wrap(label.clone(), font, color);
         paint_centered(painter, segment.center(), galley, color);
     }
