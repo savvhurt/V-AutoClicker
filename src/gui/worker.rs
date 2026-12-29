@@ -51,7 +51,7 @@ pub enum Command {
 
 #[derive(Debug)]
 pub enum Event {
-    Status(Box<Status>),
+    Status(Arc<Status>),
     Offline(String),
     Error(String),
     #[cfg(not(windows))]
@@ -74,7 +74,7 @@ impl Worker {
 struct Session {
     online: bool,
     last_offline: Option<String>,
-    last_status: Option<Status>,
+    last_status: Option<Arc<Status>>,
     last_status_sent: Instant,
     hotkey: String,
     hold_hotkey: String,
@@ -446,23 +446,22 @@ fn poll(
     match ipc::send("STATUS") {
         Ok(response) => match Status::from_wire(&response) {
             Ok(status) => {
+                let status = Arc::new(status);
                 session.online = true;
                 session.last_offline = None;
                 let hidden = !visible.load(Ordering::Relaxed);
-                let changed = session.last_status.as_ref() != Some(&status);
+                let changed = session.last_status.as_deref() != Some(status.as_ref());
                 if hidden {
                     // A hidden window only feeds the tray menu: skip counter
                     // updates and heartbeats while the session state is the
                     // same, so clicking in the tray does not wake the GUI ten
                     // times a second.
-                    if hidden_status_changed(session.last_status.as_ref(), &status) {
+                    if hidden_status_changed(session.last_status.as_deref(), status.as_ref()) {
                         // Keep the previous status if the queue is full so the
                         // next poll retries instead of waiting for another
-                        // session transition to forward the new state.
-                        if events
-                            .try_send(Event::Status(Box::new(status.clone())))
-                            .is_ok()
-                        {
+                        // session transition to forward the new state. Sharing
+                        // the allocation avoids copying the hotkey strings.
+                        if events.try_send(Event::Status(Arc::clone(&status))).is_ok() {
                             session.last_status = Some(status);
                             session.last_status_sent = Instant::now();
                             ctx.request_repaint();
@@ -479,11 +478,11 @@ fn poll(
 
                 if changed || heartbeat {
                     if changed {
-                        session.last_status = Some(status.clone());
+                        session.last_status = Some(Arc::clone(&status));
                     }
                     // Dropping a status when the queue is full is safe: the
                     // next heartbeat carries an even newer one.
-                    let _ = events.try_send(Event::Status(Box::new(status)));
+                    let _ = events.try_send(Event::Status(status));
                     session.last_status_sent = Instant::now();
                     ctx.request_repaint();
                 }
@@ -604,7 +603,7 @@ mod tests {
         Session {
             online: last.is_some(),
             last_offline: None,
-            last_status: last,
+            last_status: last.map(Arc::new),
             last_status_sent: Instant::now(),
             hotkey: String::new(),
             hold_hotkey: String::new(),

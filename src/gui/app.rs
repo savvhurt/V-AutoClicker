@@ -1116,7 +1116,7 @@ impl GuiApp {
             match event {
                 Event::Status(status) => {
                     self.last_status_at = Some(Instant::now());
-                    self.apply_status(*status);
+                    self.apply_status(&status);
                 }
                 Event::Offline(reason) => {
                     self.clear_daemon_state();
@@ -1561,7 +1561,7 @@ impl GuiApp {
         }
     }
 
-    fn apply_status(&mut self, status: Status) {
+    fn apply_status(&mut self, status: &Status) {
         let first_status = !self.initialized;
         let draft_was_dirty = self.draft_changed_at.is_some();
 
@@ -1581,11 +1581,11 @@ impl GuiApp {
         if status.enabled || status.starting {
             self.start_guard = None;
         }
-        self.daemon_error = status.last_error;
-        self.daemon_hotkey_active = status.hotkey_active;
-        self.daemon_hold_hotkey_active = status.hold_hotkey_active;
+        self.daemon_error = status.last_error.clone();
+        self.daemon_hotkey_active = status.hotkey_active.clone();
+        self.daemon_hold_hotkey_active = status.hold_hotkey_active.clone();
         self.daemon_hotkey_paused = status.hotkey_paused;
-        self.daemon_hotkey_error = status.hotkey_error;
+        self.daemon_hotkey_error = status.hotkey_error.clone();
         self.daemon_settings = Some(status.settings);
         self.daemon_protocol = status.protocol;
 
