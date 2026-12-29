@@ -63,9 +63,11 @@ Native input, six click modes, fifteen themes, one small binary.
   languages, ignores filler words and small typos, accepts several changes in
   one message ("speed 20 and theme ocean") and remembers the previous question
   and setting for short answers ("speed", then "12"). It also understands
-  "time limit 60 s", "interface scale 125%" and pause/resume commands while
+  "time limit 60 s", "interface scale 125%", "clear history" and pause/resume
+  commands while
   keeping stop and hold separate. Risky changes such as
-  hotkeys, language, layout switches and profiles ask for confirmation first;
+  hotkeys, language, layout switches, profiles and clearing session history ask
+  for confirmation first;
   click **Apply** or answer "yes"/"no" in the chat. It can also answer
   read-only questions about the current speed, status, profile, settings and
   click count, explain the active setup field by field, and run a local
@@ -458,9 +460,11 @@ settings and answering basic questions, it supports:
   Windows it reports elevation. **Copy diagnostics** copies the report for a
   bug report. The check never changes settings, uses no network and needs no
   separate CLI command.
+- **Clear history** - "clear history" removes the recent session summary after
+  confirmation; **Undo** restores the session history as well.
 - **Start/Stop** and **Undo** - common runtime actions in one click; **Undo**
-  restores the state before the previous assistant change. Pause and resume
-  can also be requested in the chat.
+  restores the state before the previous assistant change, including session
+  history. Pause and resume can also be requested in the chat.
 
 ### Themes
 
