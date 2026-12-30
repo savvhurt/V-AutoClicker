@@ -84,12 +84,11 @@ Native input, six click modes, fifteen themes, one small binary.
   `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
 - **Global hotkeys** on Windows and Linux/X11, compositor bindings on Wayland.
 - **Hold-to-click** on Windows and Linux/X11 with a second hotkey.
-- **Autostart and system tray** on Windows and Linux. On Windows, optional
-  **minimize to tray** hides the window on close while the daemon keeps
-  running and the tray menu offers Start/Stop, Pause/Resume, Profile switching,
-  Show and Exit. On Linux the tray uses StatusNotifierItem and DBusMenu (KDE,
-  XFCE, GNOME AppIndicator, Waybar and similar hosts) with Profiles, Show and
-  Exit.
+- **Autostart and system tray** on Windows and Linux. Optional **minimize to
+  tray** hides the window on close while the daemon keeps running. The tray
+  menu offers Start/Stop, profile switching, Show and Exit; on Windows it also
+  offers Pause/Resume. On Linux the tray uses StatusNotifierItem and DBusMenu
+  (KDE, XFCE, GNOME AppIndicator, Waybar and similar hosts).
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: **Settings > System > Updates** checks GitHub, verifies
   the SHA-256 and installs a new version in place.
@@ -132,14 +131,15 @@ Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 ### Autostart and hotkey
 
 Enable **Minimize to tray** in **Settings > System > Behavior** to show the tray
-icon and allow hidden login startup. The Linux tray menu has only **Profiles**,
-**Show** and **Exit**;
-closing the window (including a compositor `window-close` keybind) quits the app
-window and stops clicking. The tray icon and menu use the session
-StatusNotifierItem watcher and DBusMenu (KDE, XFCE, GNOME with AppIndicator,
-Waybar and similar hosts). Left-click the icon or choose **Show** to restore the window, and
-**Exit** to quit. If no tray host is available the option turns itself off and
-the app shows the reason instead of leaving an unreachable tray icon.
+icon, hide the window on close while clicking keeps running, and allow hidden
+login startup. The Linux tray menu offers **Start**/**Stop**, **Profiles**,
+**Show** and **Exit**. Closing the window (including a compositor `window-close`
+keybind) hides it in the tray instead of quitting. The tray icon and menu use
+the session StatusNotifierItem watcher and DBusMenu (KDE, XFCE, GNOME with
+AppIndicator, Waybar and similar hosts). Left-click the icon or choose **Show**
+to restore the window, and **Exit** to stop the daemon and quit. If no tray host
+is available the option turns itself off and the app shows the reason instead of
+leaving an unreachable tray icon.
 
 Enable **Start at login** in **Settings > System > Behavior**. The app writes
 `~/.config/autostart/v-autoclicker.desktop`, installs a launcher entry and a
