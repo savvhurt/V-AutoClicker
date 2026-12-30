@@ -5,6 +5,8 @@ pub mod backend;
 pub mod chat;
 pub mod cli;
 pub mod daemon;
+#[cfg(target_os = "linux")]
+pub(crate) mod dbus;
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod hotkey;
