@@ -41,9 +41,11 @@ const WATCHER_IFACE: &str = "org.kde.StatusNotifierWatcher";
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/v-autoclicker-256.png");
 
 const ID_ROOT: i32 = 0;
-const ID_PROFILES: i32 = 1;
-const ID_SHOW: i32 = 2;
-const ID_EXIT: i32 = 3;
+const ID_TOGGLE: i32 = 1;
+const ID_PROFILES: i32 = 2;
+const ID_SHOW: i32 = 3;
+const ID_SEPARATOR: i32 = 4;
+const ID_EXIT: i32 = 5;
 const ID_PROFILE_BASE: i32 = 100;
 
 const WAKE_TOOLTIP: u32 = 1;
@@ -1410,6 +1412,7 @@ impl Client {
     fn handle_menu_click(&self, id: i32) {
         let snapshot = snapshot();
         match id {
+            ID_TOGGLE => push_action(Action::Toggle),
             ID_SHOW => super::show_window(),
             ID_EXIT => super::exit_app(),
             _ if id >= ID_PROFILE_BASE => {
@@ -1573,12 +1576,14 @@ fn write_menu_property(writer: &mut Writer, property: &str) -> bool {
 }
 
 fn menu_node_exists(id: i32, snapshot: &Snapshot) -> bool {
-    matches!(id, ID_ROOT | ID_PROFILES | ID_SHOW | ID_EXIT)
-        || (id >= ID_PROFILE_BASE
-            && snapshot
-                .profiles
-                .get((id - ID_PROFILE_BASE) as usize)
-                .is_some())
+    matches!(
+        id,
+        ID_ROOT | ID_TOGGLE | ID_PROFILES | ID_SHOW | ID_SEPARATOR | ID_EXIT
+    ) || (id >= ID_PROFILE_BASE
+        && snapshot
+            .profiles
+            .get((id - ID_PROFILE_BASE) as usize)
+            .is_some())
 }
 
 fn menu_node_properties<'a>(
@@ -1586,8 +1591,23 @@ fn menu_node_properties<'a>(
     lang: Lang,
     snapshot: &'a Snapshot,
 ) -> Vec<(&'static str, PropValue<'a>)> {
+    let toggle_enabled = snapshot.online || snapshot.running;
     match id {
         ID_ROOT => vec![("children-display", PropValue::Str(Cow::Borrowed("submenu")))],
+        ID_TOGGLE => vec![
+            (
+                "label",
+                PropValue::Str(Cow::Borrowed(crate::i18n::tr(
+                    lang,
+                    if snapshot.running {
+                        Key::TrayStop
+                    } else {
+                        Key::TrayStart
+                    },
+                ))),
+            ),
+            ("enabled", PropValue::Bool(toggle_enabled)),
+        ],
         ID_PROFILES => vec![
             (
                 "label",
@@ -1603,6 +1623,7 @@ fn menu_node_properties<'a>(
             ),
             ("enabled", PropValue::Bool(true)),
         ],
+        ID_SEPARATOR => vec![("type", PropValue::Str(Cow::Borrowed("separator")))],
         ID_EXIT => vec![
             (
                 "label",
@@ -1659,7 +1680,7 @@ fn write_menu_children(writer: &mut Writer, id: i32, lang: Lang, snapshot: &Snap
         };
         match id {
             ID_ROOT => {
-                for child in [ID_PROFILES, ID_SHOW, ID_EXIT] {
+                for child in [ID_TOGGLE, ID_PROFILES, ID_SHOW, ID_SEPARATOR, ID_EXIT] {
                     write_child(child);
                 }
             }
@@ -1900,7 +1921,7 @@ mod tests {
         let Value::Array(children) = &root[2] else {
             panic!("expected children array");
         };
-        assert_eq!(children.len(), 3);
+        assert_eq!(children.len(), 5);
         // Find the Profiles child and inspect its submenu.
         let profiles = children
             .iter()
@@ -2079,7 +2100,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_has_only_profiles_show_and_exit() {
+    fn menu_has_start_stop_profiles_show_and_exit() {
         let snapshot = Snapshot::default();
         let mut body = Writer::new();
         body.u32(1);
@@ -2101,7 +2122,7 @@ mod tests {
         let Value::Array(children) = &root[2] else {
             panic!("expected children");
         };
-        assert_eq!(children.len(), 3);
+        assert_eq!(children.len(), 5);
         let ids: Vec<i32> = children
             .iter()
             .map(|child| match child {
@@ -2115,7 +2136,58 @@ mod tests {
                 _ => panic!("expected variant node"),
             })
             .collect();
-        assert_eq!(ids, vec![ID_PROFILES, ID_SHOW, ID_EXIT]);
+        assert_eq!(
+            ids,
+            vec![ID_TOGGLE, ID_PROFILES, ID_SHOW, ID_SEPARATOR, ID_EXIT]
+        );
+    }
+
+    #[test]
+    fn toggle_label_and_enabled_state_follow_session() {
+        let label = |snapshot: &Snapshot| {
+            menu_node_properties(ID_TOGGLE, Lang::En, snapshot)
+                .into_iter()
+                .find_map(|(key, value)| match (key, value) {
+                    ("label", PropValue::Str(value)) => Some(value.into_owned()),
+                    _ => None,
+                })
+                .expect("toggle label")
+        };
+        let enabled = |snapshot: &Snapshot| {
+            menu_node_properties(ID_TOGGLE, Lang::En, snapshot)
+                .into_iter()
+                .find_map(|(key, value)| match (key, value) {
+                    ("enabled", PropValue::Bool(value)) => Some(value),
+                    _ => None,
+                })
+                .expect("toggle enabled")
+        };
+
+        let stopped = Snapshot::default();
+        assert_eq!(label(&stopped), "Start");
+        assert!(!enabled(&stopped));
+
+        let online = Snapshot {
+            online: true,
+            ..Default::default()
+        };
+        assert_eq!(label(&online), "Start");
+        assert!(enabled(&online));
+
+        let running = Snapshot {
+            online: true,
+            running: true,
+            ..Default::default()
+        };
+        assert_eq!(label(&running), "Stop");
+        assert!(enabled(&running));
+
+        let stale = Snapshot {
+            running: true,
+            ..Default::default()
+        };
+        assert_eq!(label(&stale), "Stop");
+        assert!(enabled(&stale));
     }
 
     #[test]

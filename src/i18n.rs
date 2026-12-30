@@ -1306,14 +1306,6 @@ define_strings! {
         "Ocultar la ventana en el área de notificación al cerrarla. Minimizar sigue usando la barra de tareas.",
         "Ocultar a janela na área de notificação ao fechar. Minimizar continua usando a barra de tarefas."
     ],
-    HintMinimizeTrayLinux: [
-        "Keep the tray icon and start hidden at login. Closing the window quits the app.",
-        "Оставить значок в трее и запускать скрыто при входе. Закрытие окна завершает приложение.",
-        "Symbol im Infobereich behalten und beim Anmelden versteckt starten. Schließen des Fensters beendet die App.",
-        "Garder l'icône de la zone de notification et démarrer masqué à la connexion. Fermer la fenêtre quitte l'application.",
-        "Mantener el icono de la bandeja e iniciar oculto al iniciar sesión. Cerrar la ventana sale de la aplicación.",
-        "Manter o ícone da bandeja e iniciar oculto ao entrar. Fechar a janela encerra o aplicativo."
-    ],
     TrayStart: ["Start", "Старт", "Starten", "Démarrer", "Iniciar", "Iniciar"],
     TrayStop: ["Stop", "Стоп", "Stoppen", "Arrêter", "Detener", "Parar"],
     TrayPause: ["Pause", "Пауза", "Pausieren", "Pause", "Pausar", "Pausar"],

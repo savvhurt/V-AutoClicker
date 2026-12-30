@@ -2191,17 +2191,11 @@ impl GuiApp {
         // Persist the draft even if the window is closed before the next
         // debounce tick has a chance to save it.
         self.save_config();
-        // On Linux a compositor window-close keybind arrives through the same
-        // close request as the titlebar button; let it quit the app instead of
-        // trapping the process in the tray. Windows keeps hide-on-close.
-        #[cfg(not(target_os = "linux"))]
         if self.minimize_to_tray && self.tray.is_some() && !super::tray::force_exit_requested() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.visible.store(false, Ordering::Relaxed);
         }
-        #[cfg(target_os = "linux")]
-        let _ = ctx;
     }
 
     /// Mirror the parts of the session the tray menu shows: whether clicking
@@ -6356,11 +6350,7 @@ impl GuiApp {
             let changed = compact_choice_row(
                 ui,
                 self.t(Key::RowMinimizeTray),
-                self.t(if cfg!(target_os = "linux") {
-                    Key::HintMinimizeTrayLinux
-                } else {
-                    Key::HintMinimizeTray
-                }),
+                self.t(Key::HintMinimizeTray),
                 |ui| {
                     widgets::checkbox(ui, &mut tray, self.t(Key::Enabled));
                     tray != self.minimize_to_tray
