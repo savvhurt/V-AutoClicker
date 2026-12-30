@@ -8656,12 +8656,19 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     let min_window = min_window_size(loaded.config.simple_mode, loaded.config.custom_titlebar);
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_app_id("v-autoclicker")
         .with_inner_size(window)
         .with_min_inner_size(min_window)
         .with_title("V-AutoClicker")
         .with_decorations(!loaded.config.custom_titlebar)
         .with_visible(!start_hidden);
+    #[cfg(target_os = "linux")]
+    {
+        viewport = viewport.with_app_id(crate::linux_desktop::APP_ID);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        viewport = viewport.with_app_id("v-autoclicker");
+    }
 
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(icon);

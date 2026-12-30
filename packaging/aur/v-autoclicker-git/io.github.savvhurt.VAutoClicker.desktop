@@ -7,4 +7,4 @@ Icon=v-autoclicker
 Terminal=false
 Categories=Utility;
 Keywords=autoclicker;clicker;mouse;macro;
-StartupWMClass=v-autoclicker
+StartupWMClass=io.github.savvhurt.VAutoClicker

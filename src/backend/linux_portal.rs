@@ -23,6 +23,7 @@ use super::linux::{
 };
 use crate::dbus::{Message, SyncConn, Value, Writer};
 use crate::hotkey::Hotkey;
+use crate::linux_desktop::{self, APP_ID};
 use crate::state::SharedState;
 
 const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
@@ -31,7 +32,6 @@ const SHORTCUTS_IFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REQUEST_IFACE: &str = "org.freedesktop.portal.Request";
 const SESSION_IFACE: &str = "org.freedesktop.portal.Session";
 const HOST_REGISTRY_IFACE: &str = "org.freedesktop.host.portal.Registry";
-const APP_ID: &str = "v-autoclicker";
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -200,25 +200,55 @@ impl PortalClient {
         Ok(())
     }
 
-    fn register_app_id(&mut self) -> std::result::Result<(), CallError> {
-        // xdg-desktop-portal 1.20+ exposes this host registry so unsandboxed
-        // applications can identify themselves to portals. Older portals
-        // reject it with UnknownInterface; the portal may still work there.
+    fn register_app_id_call(&mut self) -> std::result::Result<(), CallError> {
         let mut body = Writer::new();
         body.string(APP_ID);
         body.array(8, |_| {});
-        match self.call_sync(
+        self.call_sync(
             PORTAL_DEST,
             PORTAL_PATH,
             HOST_REGISTRY_IFACE,
             "Register",
             "sa{sv}",
             &body,
-        ) {
-            Ok(_) => Ok(()),
-            Err(error) if error.unsupported() => Ok(()),
-            Err(error) => Err(error),
+        )
+        .map(|_| ())
+    }
+
+    fn register_app_id(&mut self) -> std::result::Result<(), String> {
+        // xdg-desktop-portal 1.20+ exposes this host registry so unsandboxed
+        // applications can identify themselves to portals. Older portals
+        // reject it with UnknownInterface; the portal may still work there.
+        let error = match self.register_app_id_call() {
+            Ok(()) => return Ok(()),
+            Err(error) if error.unsupported() => return Ok(()),
+            Err(error) => error,
+        };
+
+        // The registry resolves the ID through the XDG application directories.
+        // Packaged installs already have the entry; portable and development
+        // builds need a user entry before the retry. The portal notices a new
+        // desktop file asynchronously through GAppInfoMonitor, so give it a
+        // few short retries instead of failing on the first lookup.
+        if let Err(install_error) = linux_desktop::ensure_menu_entry_for_current_exe() {
+            return Err(format!(
+                "the desktop portal could not register app id {APP_ID} ({error}); \
+                 also failed to install {APP_ID}.desktop: {install_error:#}"
+            ));
         }
+        let mut last_error = error;
+        for _ in 0..5 {
+            thread::sleep(Duration::from_millis(100));
+            match self.register_app_id_call() {
+                Ok(()) => return Ok(()),
+                Err(retry_error) if retry_error.unsupported() => return Ok(()),
+                Err(retry_error) => last_error = retry_error,
+            }
+        }
+        Err(format!(
+            "the desktop portal could not register app id {APP_ID} \
+             (ensure {APP_ID}.desktop is installed in an XDG data directory): {last_error}"
+        ))
     }
 
     fn portal_version(&mut self) -> std::result::Result<u32, CallError> {
@@ -952,11 +982,6 @@ pub(super) fn spawn_hotkey(
                         .add_match(interface)
                         .map_err(|error| StartError::Unavailable(format!("{error:#}")))?;
                 }
-                client.register_app_id().map_err(|error| {
-                    StartError::Unavailable(format!(
-                        "the desktop portal could not register app id {APP_ID} (install v-autoclicker.desktop and keep v-autoclicker in PATH): {error}"
-                    ))
-                })?;
                 match client.portal_version() {
                     Ok(version) if version >= 1 => {}
                     Ok(version) => {
@@ -975,6 +1000,7 @@ pub(super) fn spawn_hotkey(
                         )));
                     }
                 }
+                client.register_app_id().map_err(StartError::Unavailable)?;
 
                 let mut runtime = PortalRuntime {
                     client,

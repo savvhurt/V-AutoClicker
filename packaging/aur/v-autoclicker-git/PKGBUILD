@@ -17,14 +17,14 @@ conflicts=('v-autoclicker' 'v-autoclicker-bin')
 options=('!lto')
 source=(
   "$pkgname::git+$url.git"
-  "v-autoclicker.desktop"
+  "io.github.savvhurt.VAutoClicker.desktop"
   "v-autoclicker.svg"
   "99-v-autoclicker-uinput.rules"
   "v-autoclicker-uinput.conf"
 )
 sha256sums=(
   'SKIP'
-  '0313fb88868c0df964cb9664bdc6d0302c0fbc9ba51d3ebb01e856aeb3272f90'
+  '95c9d5abbdd318df133db9f7c46461df8d21765d171525dfe7698c9230065bed'
   '8d9061138035344699b451febae9b2310ee9e59c47733cbe55d1b63d4b3a6292'
   'f53aceea0ecc6b689e9dc5f3cd19b0ba8dc16dc1e2fd11d32b9cf18db2bb3a77'
   'a771c9695d7283f7771adc00b680bd27391e6ac00e9fd026f4796067ee9a87eb'
@@ -49,8 +49,8 @@ build() {
 package() {
   cd "$pkgname"
   install -Dm755 target/release/v-autoclicker "$pkgdir/usr/bin/v-autoclicker"
-  install -Dm644 "$srcdir/v-autoclicker.desktop" \
-    "$pkgdir/usr/share/applications/v-autoclicker.desktop"
+  install -Dm644 "$srcdir/io.github.savvhurt.VAutoClicker.desktop" \
+    "$pkgdir/usr/share/applications/io.github.savvhurt.VAutoClicker.desktop"
   install -Dm644 "$srcdir/v-autoclicker.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/v-autoclicker.svg"
   install -Dm644 "$srcdir/99-v-autoclicker-uinput.rules" \

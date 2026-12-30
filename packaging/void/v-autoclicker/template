@@ -16,7 +16,7 @@ wrksrc="V-AutoClicker-${version}"
 export V_AUTOCLICKER_DISTRO=1
 
 post_install() {
-	vinstall packaging/aur/v-autoclicker-git/v-autoclicker.desktop 644 usr/share/applications
+	vinstall packaging/aur/v-autoclicker-git/io.github.savvhurt.VAutoClicker.desktop 644 usr/share/applications
 	vinstall assets/icon/v-autoclicker.svg 644 usr/share/icons/hicolor/scalable/apps
 	vinstall packaging/aur/v-autoclicker-git/99-v-autoclicker-uinput.rules 644 usr/lib/udev/rules.d
 	vinstall packaging/aur/v-autoclicker-git/v-autoclicker-uinput.conf 644 usr/lib/modules-load.d

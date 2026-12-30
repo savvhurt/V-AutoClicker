@@ -13,6 +13,8 @@ pub mod hotkey;
 #[cfg(feature = "gui")]
 pub mod i18n;
 pub mod ipc;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_desktop;
 pub mod platform;
 pub mod scheduler;
 pub mod state;

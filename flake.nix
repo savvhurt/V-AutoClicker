@@ -25,8 +25,8 @@
             env.V_AUTOCLICKER_DISTRO = "1";
 
             postInstall = ''
-              install -Dm644 packaging/aur/v-autoclicker-git/v-autoclicker.desktop \
-                "$out/share/applications/v-autoclicker.desktop"
+              install -Dm644 packaging/aur/v-autoclicker-git/io.github.savvhurt.VAutoClicker.desktop \
+                "$out/share/applications/io.github.savvhurt.VAutoClicker.desktop"
               install -Dm644 assets/icon/v-autoclicker.svg \
                 "$out/share/icons/hicolor/scalable/apps/v-autoclicker.svg"
               install -Dm644 packaging/aur/v-autoclicker-git/99-v-autoclicker-uinput.rules \

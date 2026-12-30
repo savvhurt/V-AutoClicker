@@ -371,7 +371,7 @@ src_install() {
 	cargo_src_install
 
 	insinto /usr/share/applications
-	doins packaging/aur/v-autoclicker-git/v-autoclicker.desktop
+	doins packaging/aur/v-autoclicker-git/io.github.savvhurt.VAutoClicker.desktop
 	insinto /usr/share/icons/hicolor/scalable/apps
 	newins assets/icon/v-autoclicker.svg v-autoclicker.svg
 	insinto /usr/lib/udev/rules.d
