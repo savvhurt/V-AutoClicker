@@ -18,7 +18,9 @@ use std::vec::Vec;
 use winit::application::ApplicationHandler;
 use winit::event::{Event, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
-use winit::window::{CursorGrabMode, Fullscreen, Icon, Theme, Window, WindowButtons, WindowId};
+use winit::window::{
+    CursorGrabMode, Fullscreen, Icon, ResizeDirection, Theme, Window, WindowButtons, WindowId,
+};
 
 /// Wayland has no `set_visible` request on xdg_toplevel. Attaching a null
 /// buffer and committing the surface is the protocol-defined way to unmap a
@@ -333,6 +335,7 @@ struct RunningEguiAppState<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiA
     softbuffer_context: softbuffer::Context<OwnedDisplayHandle>,
     egui_app: EguiApp,
     fullscreen: bool,
+    decorations: bool,
     visible: bool,
     /// Whether a buffer has been presented to the window at least once since
     /// it was last unmapped. Initially hidden Wayland windows are already
@@ -424,6 +427,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
 
         let egui_app = (self.egui_app_factory)(self.egui_context.clone());
         let fullscreen = self.config.viewport_builder.fullscreen.unwrap_or_default();
+        let decorations = self.config.viewport_builder.decorations.unwrap_or(true);
         let visible = self.config.viewport_builder.visible.unwrap_or(true);
         let window_title = self
             .config
@@ -450,6 +454,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             egui_winit,
             egui_app,
             fullscreen,
+            decorations,
             visible,
             presented: false,
             wayland_hidden,
@@ -721,6 +726,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                             .set_max_inner_size(self.max_inner_size.map(|size| {
                                 winit::dpi::LogicalSize::new(size.x as f64, size.y as f64)
                             }));
+                        self.window.set_decorations(self.decorations);
                         if self.fullscreen {
                             self.window
                                 .set_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -834,7 +840,10 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                             .set_fullscreen(Some(Fullscreen::Borderless(None)))
                     }
                 }
-                ViewportCommand::Decorations(dec) => self.window.set_decorations(*dec),
+                ViewportCommand::Decorations(dec) => {
+                    self.decorations = *dec;
+                    self.window.set_decorations(*dec);
+                }
                 ViewportCommand::WindowLevel(WindowLevel::Normal) => {
                     self.window
                         .set_window_level(winit::window::WindowLevel::Normal);
@@ -904,8 +913,18 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                 ViewportCommand::Screenshot(_) => {
                     //UNSUPPORTED (YET)
                 }
-                ViewportCommand::BeginResize(_) => {
-                    //UNSUPPORTED
+                ViewportCommand::BeginResize(direction) => {
+                    let direction = match *direction {
+                        egui::viewport::ResizeDirection::North => ResizeDirection::North,
+                        egui::viewport::ResizeDirection::South => ResizeDirection::South,
+                        egui::viewport::ResizeDirection::East => ResizeDirection::East,
+                        egui::viewport::ResizeDirection::West => ResizeDirection::West,
+                        egui::viewport::ResizeDirection::NorthEast => ResizeDirection::NorthEast,
+                        egui::viewport::ResizeDirection::SouthEast => ResizeDirection::SouthEast,
+                        egui::viewport::ResizeDirection::NorthWest => ResizeDirection::NorthWest,
+                        egui::viewport::ResizeDirection::SouthWest => ResizeDirection::SouthWest,
+                    };
+                    let _ = self.window.drag_resize_window(direction);
                 }
                 ViewportCommand::IMERect(_) => {
                     //UNSUPPORTED
@@ -923,7 +942,11 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
                     //UNSUPPORTED
                 }
                 ViewportCommand::StartDrag => {
-                    //UNSUPPORTED
+                    // On X11 dragging without focus can grab input until the
+                    // application is killed, so match egui-winit's guard.
+                    if self.window.has_focus() {
+                        let _ = self.window.drag_window();
+                    }
                 }
             }
         }
