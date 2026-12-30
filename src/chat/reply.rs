@@ -1353,11 +1353,16 @@ pub enum DiagnosticKind {
     UdevRule {
         present: bool,
     },
+    InputRule {
+        present: bool,
+    },
     Config {
         path: String,
         writable: bool,
     },
     Hotkey {
+        backend: String,
+        fallback: Option<String>,
         error: Option<String>,
     },
     Session {
@@ -1639,6 +1644,31 @@ pub fn answer_diagnostics(lang: Lang, items: &[DiagnosticItem]) -> String {
                     .to_string()
                 }
             }
+            DiagnosticKind::InputRule { present } => {
+                if *present {
+                    pick(
+                        lang,
+                        "keyboard input-device udev rule found",
+                        "udev-правило для клавиатур найдено",
+                        "udev-Regel für Tastatur-Eingabegeräte gefunden",
+                        "règle udev pour les claviers trouvée",
+                        "regla udev para teclados encontrada",
+                        "regra udev para teclados encontrada",
+                    )
+                    .to_string()
+                } else {
+                    pick(
+                        lang,
+                        "no input-device udev rule found; Wayland fallback needs read access to /dev/input/event* (install the package rule or join the input group)",
+                        "не найдено udev-правило для устройств ввода; резервному режиму Wayland нужен доступ на чтение к /dev/input/event* (установите правило из пакета или добавьте пользователя в группу input)",
+                        "keine udev-Regel für Eingabegeräte gefunden; der Wayland-Ausweichmodus braucht Leserecht auf /dev/input/event* (installiere die Paketregel oder füge den Benutzer zur Gruppe input hinzu)",
+                        "aucune règle udev pour les périphériques d'entrée ; le repli Wayland a besoin d'un accès en lecture à /dev/input/event* (installez la règle du paquet ou ajoutez l'utilisateur au groupe input)",
+                        "no se encontró una regla udev para dispositivos de entrada; el respaldo de Wayland necesita acceso de lectura a /dev/input/event* (instala la regla del paquete o añade el usuario al grupo input)",
+                        "nenhuma regra udev para dispositivos de entrada encontrada; a alternativa do Wayland precisa de acesso de leitura a /dev/input/event* (instale a regra do pacote ou adicione o usuário ao grupo input)",
+                    )
+                    .to_string()
+                }
+            }
             DiagnosticKind::Config { path, writable } => {
                 if *writable {
                     fill(
@@ -1668,30 +1698,72 @@ pub fn answer_diagnostics(lang: Lang, items: &[DiagnosticItem]) -> String {
                     )
                 }
             }
-            DiagnosticKind::Hotkey { error } => match error {
-                Some(error) => fill(
-                    pick(
-                        lang,
-                        "global hotkey error: {}",
-                        "ошибка глобальной горячей клавиши: {}",
-                        "Fehler bei der globalen Tastenkombination: {}",
-                        "erreur du raccourci global : {}",
-                        "error del atajo global: {}",
-                        "erro do atalho global: {}",
+            DiagnosticKind::Hotkey {
+                backend,
+                fallback,
+                error,
+            } => {
+                let mut message = match error {
+                    Some(error) => fill(
+                        pick(
+                            lang,
+                            "global hotkey error: {}",
+                            "ошибка глобальной горячей клавиши: {}",
+                            "Fehler bei der globalen Tastenkombination: {}",
+                            "erreur du raccourci global : {}",
+                            "error del atajo global: {}",
+                            "erro do atalho global: {}",
+                        ),
+                        std::slice::from_ref(error),
                     ),
-                    std::slice::from_ref(error),
-                ),
-                None => pick(
-                    lang,
-                    "global hotkey has no reported errors",
-                    "глобальная горячая клавиша работает без ошибок",
-                    "globale Tastenkombination meldet keine Fehler",
-                    "le raccourci global ne signale aucune erreur",
-                    "el atajo global no informa errores",
-                    "o atalho global não reporta erros",
-                )
-                .to_string(),
-            },
+                    None => pick(
+                        lang,
+                        "global hotkey has no reported errors",
+                        "глобальная горячая клавиша работает без ошибок",
+                        "globale Tastenkombination meldet keine Fehler",
+                        "le raccourci global ne signale aucune erreur",
+                        "el atajo global no informa errores",
+                        "o atalho global não reporta erros",
+                    )
+                    .to_string(),
+                };
+                if !backend.is_empty() {
+                    let backend = match backend.as_str() {
+                        "portal" => i18n::tr(lang, Key::BackendPortal).to_string(),
+                        "evdev" => i18n::tr(lang, Key::BackendEvdev).to_string(),
+                        "compositor" => i18n::tr(lang, Key::BackendCompositor).to_string(),
+                        "x11" => i18n::tr(lang, Key::BackendX11).to_string(),
+                        other => other.to_string(),
+                    };
+                    message.push_str(&fill(
+                        pick(
+                            lang,
+                            " (backend: {})",
+                            " (бэкенд: {})",
+                            " (Backend: {})",
+                            " (moteur : {})",
+                            " (motor: {})",
+                            " (mecanismo: {})",
+                        ),
+                        std::slice::from_ref(&backend),
+                    ));
+                }
+                if let Some(fallback) = fallback {
+                    message.push_str(&fill(
+                        pick(
+                            lang,
+                            "; fallback: {}",
+                            "; резервный режим: {}",
+                            "; Ausweichmodus: {}",
+                            "; repli : {}",
+                            "; respaldo: {}",
+                            "; alternativa: {}",
+                        ),
+                        std::slice::from_ref(fallback),
+                    ));
+                }
+                message
+            }
             DiagnosticKind::Session {
                 profile,
                 cps,

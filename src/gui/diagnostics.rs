@@ -31,6 +31,8 @@ pub struct Runtime {
     pub expected_protocol: u32,
     pub clicking: bool,
     pub starting: bool,
+    pub hotkey_backend: String,
+    pub hotkey_fallback: String,
     pub hotkey_error: Option<String>,
     pub profile: String,
     pub cps: f64,
@@ -42,6 +44,7 @@ pub struct Runtime {
     pub uinput_access: Option<bool>,
     pub uinput_module: Option<bool>,
     pub udev_rule: Option<bool>,
+    pub input_rule: Option<bool>,
     pub elevated: Option<bool>,
 }
 
@@ -112,13 +115,19 @@ pub fn collect(runtime: &Runtime) -> Vec<DiagnosticItem> {
         });
     }
 
+    let hotkey_level = if runtime.hotkey_error.is_some() {
+        DiagnosticLevel::Fail
+    } else if !runtime.hotkey_fallback.is_empty() {
+        DiagnosticLevel::Warn
+    } else {
+        DiagnosticLevel::Ok
+    };
     items.push(DiagnosticItem {
-        level: if runtime.hotkey_error.is_some() {
-            DiagnosticLevel::Fail
-        } else {
-            DiagnosticLevel::Ok
-        },
+        level: hotkey_level,
         kind: DiagnosticKind::Hotkey {
+            backend: runtime.hotkey_backend.clone(),
+            fallback: (!runtime.hotkey_fallback.is_empty())
+                .then(|| runtime.hotkey_fallback.clone()),
             error: runtime.hotkey_error.clone(),
         },
     });
@@ -169,6 +178,17 @@ pub fn collect(runtime: &Runtime) -> Vec<DiagnosticItem> {
                 DiagnosticLevel::Warn
             },
             kind: DiagnosticKind::UdevRule { present },
+        });
+    }
+
+    if let Some(present) = runtime.input_rule {
+        items.push(DiagnosticItem {
+            level: if present {
+                DiagnosticLevel::Ok
+            } else {
+                DiagnosticLevel::Warn
+            },
+            kind: DiagnosticKind::InputRule { present },
         });
     }
 
@@ -256,13 +276,43 @@ pub fn find_udev_rule(directories: &[PathBuf]) -> bool {
     false
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub fn find_input_rule(directories: &[PathBuf]) -> bool {
+    for directory in directories {
+        let Ok(entries) = fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.ends_with(".rules") {
+                continue;
+            }
+            let Ok(contents) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            if contents.contains("ID_INPUT_KEYBOARD")
+                && contents.contains("SUBSYSTEM==\"input\"")
+                && contents.contains("uaccess")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "linux")]
-pub fn probes() -> (
+pub type Probes = (
     Option<DisplayInfo>,
     Option<bool>,
     Option<bool>,
     Option<bool>,
-) {
+    Option<bool>,
+);
+
+#[cfg(target_os = "linux")]
+pub fn probes() -> Probes {
     use std::env;
 
     let wayland = env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
@@ -281,29 +331,36 @@ pub fn probes() -> (
         .is_ok();
     let modules = fs::read_to_string("/proc/modules").unwrap_or_default();
     let module = Path::new("/sys/module/uinput").exists() || module_loaded_from(&modules);
-    let udev = find_udev_rule(&[
+    let rule_dirs = [
         PathBuf::from("/etc/udev/rules.d"),
         PathBuf::from("/usr/lib/udev/rules.d"),
         PathBuf::from("/lib/udev/rules.d"),
         PathBuf::from("/run/udev/rules.d"),
-    ]);
+    ];
+    let udev = find_udev_rule(&rule_dirs);
+    let input_rule = find_input_rule(&rule_dirs);
 
     (
         Some(DisplayInfo { session, available }),
         Some(access),
         Some(module),
         Some(udev),
+        Some(input_rule),
     )
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn probes() -> (
+pub type Probes = (
     Option<DisplayInfo>,
     Option<bool>,
     Option<bool>,
     Option<bool>,
-) {
-    (None, None, None, None)
+    Option<bool>,
+);
+
+#[cfg(not(target_os = "linux"))]
+pub fn probes() -> Probes {
+    (None, None, None, None, None)
 }
 
 pub fn elevation_probe() -> Option<bool> {
@@ -328,6 +385,8 @@ mod tests {
             expected_protocol: 10,
             clicking: false,
             starting: false,
+            hotkey_backend: "x11".to_string(),
+            hotkey_fallback: String::new(),
             hotkey_error: None,
             profile: "Default".to_string(),
             cps: 12.5,
@@ -342,8 +401,25 @@ mod tests {
             uinput_access: Some(true),
             uinput_module: Some(true),
             udev_rule: Some(true),
+            input_rule: Some(true),
             elevated: None,
         }
+    }
+
+    #[test]
+    fn hotkey_fallback_is_a_warning() {
+        let mut runtime = sample_runtime();
+        runtime.hotkey_backend = "evdev".to_string();
+        runtime.hotkey_fallback = "desktop portal unavailable".to_string();
+        let items = collect(&runtime);
+        assert_eq!(
+            items
+                .iter()
+                .find(|item| matches!(item.kind, DiagnosticKind::Hotkey { .. }))
+                .map(|item| item.level),
+            Some(DiagnosticLevel::Warn)
+        );
+        assert!(items.iter().all(|item| item.level != DiagnosticLevel::Fail));
     }
 
     #[test]
@@ -369,6 +445,7 @@ mod tests {
         runtime.uinput_access = Some(false);
         runtime.uinput_module = Some(false);
         runtime.udev_rule = Some(false);
+        runtime.input_rule = Some(false);
         runtime.display = Some(DisplayInfo {
             session: "headless".to_string(),
             available: false,
@@ -406,6 +483,10 @@ mod tests {
             Some(DiagnosticLevel::Warn)
         );
         assert_eq!(
+            level(|kind| matches!(kind, DiagnosticKind::InputRule { .. })),
+            Some(DiagnosticLevel::Warn)
+        );
+        assert_eq!(
             level(|kind| matches!(kind, DiagnosticKind::Display { .. })),
             Some(DiagnosticLevel::Fail)
         );
@@ -430,6 +511,13 @@ mod tests {
         assert!(!find_udev_rule(std::slice::from_ref(&directory)));
         fs::write(directory.join("99-v-autoclicker-uinput.rules"), "").unwrap();
         assert!(find_udev_rule(std::slice::from_ref(&directory)));
+        assert!(!find_input_rule(std::slice::from_ref(&directory)));
+        fs::write(
+            directory.join("99-v-autoclicker-uinput.rules"),
+            "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\"\nKERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\"\n",
+        )
+        .unwrap();
+        assert!(find_input_rule(std::slice::from_ref(&directory)));
         let _ = fs::remove_dir_all(&directory);
     }
 }

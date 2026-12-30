@@ -1017,12 +1017,61 @@ define_strings! {
         "O compositor gerencia o atalho global. Clique em MOD+ALT+C para copiar um bind do niri pronto."
     ],
     HoldWindowsOnly: [
-        "Hold-to-click and native global hotkeys are not available on Wayland. Use X11 or Windows.",
-        "Клик по удержанию и нативные горячие клавиши недоступны в Wayland. Используйте X11 или Windows.",
-        "Halten und native Tastenkürzel sind unter Wayland nicht verfügbar. X11 oder Windows verwenden.",
-        "Le maintien et les raccourcis globaux natifs ne sont pas disponibles sous Wayland. Utilisez X11 ou Windows.",
-        "El mantenimiento y los atajos globales nativos no están disponibles en Wayland. Usa X11 o Windows.",
-        "O modo segurar e atalhos globais nativos não estão disponíveis no Wayland. Use X11 ou Windows."
+        "Hold-to-click and native global hotkeys are unavailable in this Wayland session. Use the compositor binding, X11 or Windows.",
+        "Клик по удержанию и нативные горячие клавиши недоступны в этом сеансе Wayland. Используйте привязку композитора, X11 или Windows.",
+        "Halten und native Tastenkürzel sind in dieser Wayland-Sitzung nicht verfügbar. Verwenden Sie die Compositor-Bindung, X11 oder Windows.",
+        "Le maintien et les raccourcis globaux natifs ne sont pas disponibles dans cette session Wayland. Utilisez la liaison du compositeur, X11 ou Windows.",
+        "El mantenimiento y los atajos globales nativos no están disponibles en esta sesión de Wayland. Usa la vinculación del compositor, X11 o Windows.",
+        "O modo segurar e atalhos globais nativos não estão disponíveis nesta sessão Wayland. Use a associação do compositor, X11 ou Windows."
+    ],
+    HotkeyBackendLabel: [
+        "Hotkey backend: {}",
+        "Источник горячих клавиш: {}",
+        "Hotkey-Backend: {}",
+        "Moteur des raccourcis : {}",
+        "Motor de atajos: {}",
+        "Mecanismo de atalhos: {}"
+    ],
+    BackendPortal: [
+        "Desktop portal",
+        "Портал рабочего стола",
+        "Desktop-Portal",
+        "Portail du bureau",
+        "Portal del escritorio",
+        "Portal da área de trabalho"
+    ],
+    BackendEvdev: [
+        "Input devices",
+        "Устройства ввода",
+        "Eingabegeräte",
+        "Périphériques d'entrée",
+        "Dispositivos de entrada",
+        "Dispositivos de entrada"
+    ],
+    BackendCompositor: [
+        "Compositor shortcut",
+        "Комбинация композитора",
+        "Compositor-Kürzel",
+        "Raccourci du compositeur",
+        "Atajo del compositor",
+        "Atalho do compositor"
+    ],
+    BackendX11: ["X11", "X11", "X11", "X11", "X11", "X11"],
+    HotkeyFallback: [
+        "Fallback: {}",
+        "Резервный режим: {}",
+        "Ausweichmodus: {}",
+        "Repli : {}",
+        "Respaldo: {}",
+        "Alternativa: {}"
+    ],
+    HotkeyHintWayland: [
+        "The desktop portal or input devices register the key; your desktop layout applies.",
+        "Клавишу регистрирует портал рабочего стола или устройства ввода; учитывается раскладка рабочего стола.",
+        "Das Desktop-Portal oder Eingabegeräte registrieren die Taste; es gilt das Desktop-Layout.",
+        "Le portail du bureau ou les périphériques d'entrée enregistrent la touche ; la disposition du bureau s'applique.",
+        "El portal del escritorio o los dispositivos de entrada registran la tecla; se usa la distribución del escritorio.",
+        "O portal da área de trabalho ou os dispositivos de entrada registram a tecla; vale o layout da área de trabalho."
     ],
     BindingFailed: [
         "Could not assign the key: {}. Supported keys: A-Z, 0-9, F1-F24, Space, Tab, Enter, Esc, arrows and punctuation.",

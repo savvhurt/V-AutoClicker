@@ -689,6 +689,8 @@ pub struct GuiApp {
     daemon_hotkey_active: String,
     daemon_hold_hotkey_active: String,
     daemon_hotkey_paused: bool,
+    daemon_hotkey_backend: String,
+    daemon_hotkey_fallback: String,
     daemon_hotkey_error: Option<String>,
     daemon_settings: Option<Settings>,
     daemon_protocol: u32,
@@ -898,6 +900,8 @@ impl GuiApp {
             daemon_hotkey_active: String::new(),
             daemon_hold_hotkey_active: String::new(),
             daemon_hotkey_paused: false,
+            daemon_hotkey_backend: String::new(),
+            daemon_hotkey_fallback: String::new(),
             daemon_hotkey_error: None,
             daemon_settings: None,
             daemon_protocol: 0,
@@ -997,6 +1001,8 @@ impl GuiApp {
         self.daemon_hotkey_active.clear();
         self.daemon_hold_hotkey_active.clear();
         self.daemon_hotkey_paused = false;
+        self.daemon_hotkey_backend.clear();
+        self.daemon_hotkey_fallback.clear();
         self.daemon_hotkey_error = None;
         self.last_hotkey_sync = None;
         self.last_hold_hotkey_sync = None;
@@ -1586,6 +1592,8 @@ impl GuiApp {
         self.daemon_hotkey_active = status.hotkey_active.clone();
         self.daemon_hold_hotkey_active = status.hold_hotkey_active.clone();
         self.daemon_hotkey_paused = status.hotkey_paused;
+        self.daemon_hotkey_backend = status.hotkey_backend.clone();
+        self.daemon_hotkey_fallback = status.hotkey_fallback.clone();
         self.daemon_hotkey_error = status.hotkey_error.clone();
         self.daemon_settings = Some(status.settings);
         self.daemon_protocol = status.protocol;
@@ -2369,14 +2377,16 @@ impl GuiApp {
                     self.notice = Some(self.t(Key::KeyAlreadyHold).to_string());
                     return;
                 }
-                self.stop_recording(true);
                 if combo == self.hotkey && self.daemon_hotkey_error.is_none() {
+                    self.stop_recording(true);
                     return;
                 }
+                self.stop_recording(false);
                 self.hotkey = combo;
                 self.daemon_hotkey_error = None;
                 self.last_hotkey_sync = Some(Instant::now());
                 let _ = self.commands.send(Command::SetHotkey(self.hotkey.clone()));
+                let _ = self.commands.send(Command::ResumeHotkey);
             }
             RecordTarget::Hold => {
                 if combo == self.hotkey {
@@ -2384,16 +2394,18 @@ impl GuiApp {
                     self.notice = Some(self.t(Key::KeyAlreadyToggle).to_string());
                     return;
                 }
-                self.stop_recording(true);
                 if combo == self.hold_hotkey && self.daemon_hotkey_error.is_none() {
+                    self.stop_recording(true);
                     return;
                 }
+                self.stop_recording(false);
                 self.hold_hotkey = combo;
                 self.daemon_hotkey_error = None;
                 self.last_hold_hotkey_sync = Some(Instant::now());
                 let _ = self
                     .commands
                     .send(Command::SetHoldHotkey(self.hold_hotkey.clone()));
+                let _ = self.commands.send(Command::ResumeHotkey);
             }
         }
 
@@ -4754,7 +4766,7 @@ impl GuiApp {
     }
 
     fn diagnostics_text(&self) -> String {
-        let (display, uinput_access, uinput_module, udev_rule) = diagnostics::probes();
+        let (display, uinput_access, uinput_module, udev_rule, input_rule) = diagnostics::probes();
         let (config_path, config_writable) = diagnostics::config_status();
         let runtime = diagnostics::Runtime {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -4765,6 +4777,8 @@ impl GuiApp {
             expected_protocol: crate::state::PROTOCOL,
             clicking: self.enabled,
             starting: self.starting || self.start_guard.is_some(),
+            hotkey_backend: self.daemon_hotkey_backend.clone(),
+            hotkey_fallback: self.daemon_hotkey_fallback.clone(),
             hotkey_error: self.daemon_hotkey_error.clone(),
             profile: self.profile_label(&self.active_profile),
             cps: self.settings.cps,
@@ -4776,6 +4790,7 @@ impl GuiApp {
             uinput_access,
             uinput_module,
             udev_rule,
+            input_rule,
             elevated: diagnostics::elevation_probe(),
         };
         chat::answer_diagnostics(self.lang, &diagnostics::collect(&runtime))
@@ -7881,9 +7896,76 @@ impl GuiApp {
     fn hotkey_hint(&self) -> &'static str {
         #[cfg(target_os = "linux")]
         if crate::backend::hotkey_supported() {
+            if crate::backend::linux::is_wayland() {
+                return self.t(Key::HotkeyHintWayland);
+            }
             return self.t(Key::HotkeyHintX11);
         }
         self.t(Key::HotkeyHint)
+    }
+
+    fn hotkey_backend_label(&self) -> String {
+        match self.daemon_hotkey_backend.as_str() {
+            "portal" => self.t(Key::BackendPortal).to_string(),
+            "evdev" => self.t(Key::BackendEvdev).to_string(),
+            "compositor" => self.t(Key::BackendCompositor).to_string(),
+            "x11" => self.t(Key::BackendX11).to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn draw_hotkey_status(&self, ui: &mut Ui) {
+        let backend = self.hotkey_backend_label();
+        if !backend.is_empty() {
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.fill(Key::HotkeyBackendLabel, &[backend]))
+                        .font(theme::sans(10.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        }
+        if !self.daemon_hotkey_active.is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        self.fill(Key::Registered, &[hotkey_label(&self.daemon_hotkey_active)]),
+                    )
+                    .font(theme::sans(10.0))
+                    .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        }
+        if !self.daemon_hold_hotkey_active.is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.fill(
+                        Key::Registered,
+                        &[hotkey_label(&self.daemon_hold_hotkey_active)],
+                    ))
+                    .font(theme::sans(10.0))
+                    .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        }
+        if !self.daemon_hotkey_fallback.is_empty() {
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.fill(
+                        Key::HotkeyFallback,
+                        std::slice::from_ref(&self.daemon_hotkey_fallback),
+                    ))
+                    .font(theme::sans(10.0))
+                    .color(theme::warning()),
+                )
+                .wrap(),
+            );
+        }
     }
 
     fn draw_hotkeys_tab(&mut self, ui: &mut Ui) {
@@ -7996,6 +8078,7 @@ impl GuiApp {
                 egui::Label::new(RichText::new(text).font(theme::sans(10.0)).color(color)).wrap(),
             );
         }
+        self.draw_hotkey_status(ui);
 
         if let Some(target) = start {
             if self.recording == Some(target) {
@@ -8053,6 +8136,36 @@ impl GuiApp {
             )
             .wrap(),
         );
+        let backend = if self.daemon_hotkey_backend.is_empty() {
+            self.t(Key::BackendCompositor).to_string()
+        } else {
+            self.hotkey_backend_label()
+        };
+        if !backend.is_empty() {
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.fill(Key::HotkeyBackendLabel, &[backend]))
+                        .font(theme::sans(10.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        }
+        if !self.daemon_hotkey_fallback.is_empty() {
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.fill(
+                        Key::HotkeyFallback,
+                        std::slice::from_ref(&self.daemon_hotkey_fallback),
+                    ))
+                    .font(theme::sans(10.0))
+                    .color(theme::warning()),
+                )
+                .wrap(),
+            );
+        }
     }
 
     #[cfg(not(windows))]
