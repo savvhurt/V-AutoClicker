@@ -26,7 +26,9 @@ Usage, hotkeys, themes and the assistant are described in
   app uses the desktop `GlobalShortcuts` portal when available, then readable
   keyboard input devices, and otherwise compositor bindings
   (`v-autoclicker toggle`); see
-  [Autostart and hotkey](README.md#autostart-and-hotkey).
+  [Autostart and hotkey](README.md#autostart-and-hotkey). The portal identifies
+  the app by `io.github.savvhurt.VAutoClicker.desktop`; portable builds install
+  a user entry automatically if no packaged one is present.
 - The Linux tray uses StatusNotifierItem and DBusMenu on the session D-Bus.
   KDE, XFCE, GNOME with an AppIndicator/KStatusNotifierItem extension, Waybar
   and similar hosts provide a watcher; if none is available the app disables

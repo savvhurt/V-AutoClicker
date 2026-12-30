@@ -159,7 +159,10 @@ On Wayland the same settings first ask the desktop `GlobalShortcuts` portal
 standard permission dialog; accept it to register the requested keys without
 extra permissions. **Settings > Hotkeys** then shows the backend and the actual
 keys bound by the desktop. If you cancel the dialog the app reports the error
-and does not switch backends; record the hotkey again to retry.
+and does not switch backends; record the hotkey again to retry. The portal
+identifies the app by `io.github.savvhurt.VAutoClicker.desktop`; packaged builds
+install it system-wide, while portable builds add a user entry in
+`~/.local/share/applications` when the portal is first used.
 
 If the portal has no `GlobalShortcuts` support, V-AutoClicker falls back to
 reading `/dev/input/event*` without consuming key presses. That path needs the
