@@ -371,7 +371,13 @@ range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
 size, a manual scale is used as chosen.
 
-The window opens at 400×225 in Simple and 900×580 in Unified (minimum 800×500).
+**Custom title bar** in **Settings > System > Interface** is enabled by default
+and replaces native window decorations with the app's own title bar and window
+controls. Turn it off to return to the system title bar; the choice is saved as
+`custom_titlebar` in `gui.toml`.
+
+The content area opens at 400×225 in Simple and 900×580 in Unified (minimum
+800×500), with the custom title bar added above it when enabled.
 A tiling compositor may override this: on **niri** the GUI is tiled
 by default, so the designed size only applies when the window floats. To keep
 it at the designed size, add:
