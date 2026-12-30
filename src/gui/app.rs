@@ -48,6 +48,9 @@ const SIMPLE_WINDOW_SIZE: [f32; 2] = [400.0, 225.0];
 const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 218.0];
 const UNIFIED_WINDOW_SIZE: [f32; 2] = [900.0, 580.0];
 const UNIFIED_MIN_WINDOW_SIZE: [f32; 2] = [800.0, 500.0];
+/// Height of the in-app title bar, in egui points. Window sizing adds this
+/// on top of the content size whenever the custom title bar is enabled.
+const CUSTOM_TITLEBAR_HEIGHT: f32 = 36.0;
 const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
 /// Cap on the two workbench panes so a tall tiled window does not stretch two
 /// mostly empty cards across the whole screen.
@@ -643,6 +646,8 @@ pub struct GuiApp {
     row_titles: Vec<Option<String>>,
     applied_scale: Option<f32>,
     simple_mode: bool,
+    custom_titlebar: bool,
+    titlebar_icon: Option<egui::TextureHandle>,
     settings_open: bool,
     always_on_top: bool,
     minimize_to_tray: bool,
@@ -812,6 +817,13 @@ impl GuiApp {
         theme::set_reduce_motion(&ctx, config.reduce_motion);
         let _theme_warning = theme::install_choice(&ctx, initial_theme, &config.custom_themes);
         theme::set_glass_opacity(&ctx, config.glass_opacity);
+        let titlebar_icon = load_icon().map(|icon| {
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            ctx.load_texture("titlebar-app-icon", image, egui::TextureOptions::LINEAR)
+        });
         let visible = Arc::new(AtomicBool::new(!start_hidden));
         let worker = Worker::spawn(
             ctx.clone(),
@@ -853,6 +865,8 @@ impl GuiApp {
             row_titles: build_row_titles(lang),
             applied_scale: None,
             simple_mode: config.simple_mode,
+            custom_titlebar: config.custom_titlebar,
+            titlebar_icon,
             settings_open: false,
             // Keep the saved preference on unsupported sessions (Wayland) so
             // switching back to X11 or Windows restores it at startup.
@@ -1759,6 +1773,7 @@ impl GuiApp {
                 interface_scale: self.interface_scale,
                 language: self.language,
                 simple_mode: self.simple_mode,
+                custom_titlebar: self.custom_titlebar,
                 always_on_top: self.always_on_top,
                 minimize_to_tray: self.minimize_to_tray,
                 check_updates: self.check_updates,
@@ -1889,7 +1904,7 @@ impl GuiApp {
 
     fn apply_auto_scale(&mut self, ctx: &egui::Context) {
         let monitor = ctx.input(|input| input.viewport().monitor_size);
-        let size = window_size(self.simple_mode);
+        let size = window_size(self.simple_mode, self.custom_titlebar);
         let current = ctx.zoom_factor();
         let scale = if self.interface_scale > 0.0 {
             manual_scale_for(monitor, current, size, self.interface_scale)
@@ -1909,7 +1924,12 @@ impl GuiApp {
         // its designed points after zooming.
         if self.applied_scale != Some(scale) {
             self.applied_scale = Some(scale);
-            set_viewport_size(ctx, size, min_window_size(self.simple_mode), scale);
+            set_viewport_size(
+                ctx,
+                size,
+                min_window_size(self.simple_mode, self.custom_titlebar),
+                scale,
+            );
         }
     }
 
@@ -1926,7 +1946,30 @@ impl GuiApp {
         }
 
         let scale = ctx.zoom_factor();
-        set_viewport_size(ctx, window_size(simple), min_window_size(simple), scale);
+        set_viewport_size(
+            ctx,
+            window_size(simple, self.custom_titlebar),
+            min_window_size(simple, self.custom_titlebar),
+            scale,
+        );
+    }
+
+    fn set_custom_titlebar(&mut self, ctx: &egui::Context, enabled: bool) {
+        if self.custom_titlebar == enabled {
+            return;
+        }
+
+        self.custom_titlebar = enabled;
+        self.save_config();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!enabled));
+        let scale = ctx.zoom_factor();
+        set_viewport_size(
+            ctx,
+            window_size(self.simple_mode, enabled),
+            min_window_size(self.simple_mode, enabled),
+            scale,
+        );
+        ctx.request_repaint();
     }
 
     fn set_always_on_top(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -2116,6 +2159,7 @@ impl GuiApp {
         theme::set_glass_opacity(ctx, 55);
         self.interface_scale = 0.0;
         self.set_simple_mode(ctx, false);
+        self.set_custom_titlebar(ctx, true);
         self.set_always_on_top(ctx, false);
         self.check_updates = true;
         self.chat_experimental = false;
@@ -2189,6 +2233,18 @@ impl GuiApp {
         }
     }
 
+    /// Hide the window in the tray when close-to-tray is active. Returns true
+    /// when the close was intercepted.
+    fn hide_to_tray(&mut self, ctx: &egui::Context) -> bool {
+        if self.minimize_to_tray && self.tray.is_some() && !super::tray::force_exit_requested() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.visible.store(false, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Intercept an OS close request when the window should hide to the tray.
     /// The backend translates the close request to an egui viewport event, so
     /// cancelling it works on every platform with the same code path.
@@ -2199,10 +2255,255 @@ impl GuiApp {
         // Persist the draft even if the window is closed before the next
         // debounce tick has a chance to save it.
         self.save_config();
-        if self.minimize_to_tray && self.tray.is_some() && !super::tray::force_exit_requested() {
+        if self.hide_to_tray(ctx) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.visible.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Close button of the custom title bar. It deliberately goes through the
+    /// same close-to-tray decision as an OS close request instead of sending
+    /// ViewportCommand::Close directly, which would bypass hiding to the tray.
+    fn request_window_close(&mut self, ctx: &egui::Context) {
+        self.save_config();
+        if !self.hide_to_tray(ctx) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// In-app title bar used when native window decorations are disabled.
+    fn draw_custom_titlebar(&mut self, ui: &mut Ui) {
+        let maximized = ui
+            .ctx()
+            .input(|input| input.viewport().maximized.unwrap_or(false));
+        let mut minimize = false;
+        let mut toggle_maximize = false;
+        let mut close = false;
+
+        egui::Panel::top("custom_titlebar")
+            .exact_size(CUSTOM_TITLEBAR_HEIGHT)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(theme::titlebar_fill()))
+            .show_inside(ui, |ui| {
+                let rect = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(rect.left(), rect.bottom() - 0.5),
+                        egui::pos2(rect.right(), rect.bottom() - 0.5),
+                    ],
+                    egui::Stroke::new(1.0_f32, theme::line_soft()),
+                );
+
+                let controls_width = widgets::TITLEBAR_BUTTON_WIDTH * 3.0;
+                let controls_rect = egui::Rect::from_min_max(
+                    egui::pos2(rect.right() - controls_width, rect.top()),
+                    rect.max,
+                );
+                let drag_rect = egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(controls_rect.left(), rect.bottom()),
+                );
+                let drag = ui.interact(
+                    drag_rect,
+                    ui.id().with("custom_titlebar_drag"),
+                    Sense::click_and_drag(),
+                );
+                if drag.double_clicked() {
+                    toggle_maximize = true;
+                } else if drag.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+
+                let icon_size = 18.0;
+                let icon_rect = egui::Rect::from_center_size(
+                    egui::pos2(drag_rect.left() + 13.0 + icon_size * 0.5, rect.center().y),
+                    Vec2::splat(icon_size),
+                );
+                if let Some(texture) = &self.titlebar_icon {
+                    ui.painter().image(
+                        texture.id(),
+                        icon_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().circle_filled(
+                        icon_rect.center(),
+                        icon_size * 0.4,
+                        theme::accent(),
+                    );
+                }
+
+                let title = "V-AutoClicker";
+                let galley = ui.painter().layout_no_wrap(
+                    title.to_owned(),
+                    theme::sans_medium(12.0),
+                    theme::text(),
+                );
+                let title_pos = egui::pos2(
+                    icon_rect.right() + 8.0,
+                    rect.center().y - galley.size().y * 0.5,
+                );
+                ui.painter()
+                    .with_clip_rect(drag_rect)
+                    .galley(title_pos, galley, theme::text());
+
+                let controls_rect = controls_rect.shrink2(egui::vec2(
+                    0.0,
+                    (rect.height() - widgets::TITLEBAR_BUTTON_HEIGHT) * 0.5,
+                ));
+                let mut controls = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(controls_rect)
+                        .layout(Layout::right_to_left(Align::Center)),
+                );
+                if widgets::titlebar_button(
+                    &mut controls,
+                    widgets::TitlebarIcon::Close,
+                    self.t(Key::WindowClose),
+                )
+                .clicked()
+                {
+                    close = true;
+                }
+                let (maximize_icon, maximize_tooltip) = if maximized {
+                    (widgets::TitlebarIcon::Restore, Key::WindowRestore)
+                } else {
+                    (widgets::TitlebarIcon::Maximize, Key::WindowMaximize)
+                };
+                if widgets::titlebar_button(&mut controls, maximize_icon, self.t(maximize_tooltip))
+                    .clicked()
+                {
+                    toggle_maximize = true;
+                }
+                if widgets::titlebar_button(
+                    &mut controls,
+                    widgets::TitlebarIcon::Minimize,
+                    self.t(Key::WindowMinimize),
+                )
+                .clicked()
+                {
+                    minimize = true;
+                }
+            });
+
+        let ctx = ui.ctx();
+        if minimize {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if toggle_maximize {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+        if close {
+            self.request_window_close(ctx);
+        }
+    }
+
+    /// Invisible resize borders for the frameless window. They sit on their
+    /// own layer so they work even though the central panel fills the window.
+    fn draw_resize_handles(&self, ctx: &egui::Context) {
+        if !self.custom_titlebar || ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+            return;
+        }
+
+        use egui::CursorIcon;
+        use egui::viewport::ResizeDirection;
+
+        let area = ctx.content_rect();
+        let edge = 5.0;
+        let corner = 10.0;
+        let left = area.left();
+        let right = area.right();
+        let top = area.top();
+        let bottom = area.bottom();
+        let zones = [
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(left, top),
+                    egui::pos2(left + corner, top + corner),
+                ),
+                ResizeDirection::NorthWest,
+                CursorIcon::ResizeNorthWest,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(right - corner, top),
+                    egui::pos2(right, top + corner),
+                ),
+                ResizeDirection::NorthEast,
+                CursorIcon::ResizeNorthEast,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(left, bottom - corner),
+                    egui::pos2(left + corner, bottom),
+                ),
+                ResizeDirection::SouthWest,
+                CursorIcon::ResizeSouthWest,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(right - corner, bottom - corner),
+                    egui::pos2(right, bottom),
+                ),
+                ResizeDirection::SouthEast,
+                CursorIcon::ResizeSouthEast,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(left + corner, top),
+                    egui::pos2(right - corner, top + edge),
+                ),
+                ResizeDirection::North,
+                CursorIcon::ResizeNorth,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(left + corner, bottom - edge),
+                    egui::pos2(right - corner, bottom),
+                ),
+                ResizeDirection::South,
+                CursorIcon::ResizeSouth,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(left, top + corner),
+                    egui::pos2(left + edge, bottom - corner),
+                ),
+                ResizeDirection::West,
+                CursorIcon::ResizeWest,
+            ),
+            (
+                egui::Rect::from_min_max(
+                    egui::pos2(right - edge, top + corner),
+                    egui::pos2(right, bottom - corner),
+                ),
+                ResizeDirection::East,
+                CursorIcon::ResizeEast,
+            ),
+        ];
+
+        for (index, (rect, direction, cursor)) in zones.into_iter().enumerate() {
+            egui::Area::new(egui::Id::new(("custom_resize", index)))
+                .order(egui::Order::Middle)
+                .fixed_pos(rect.min)
+                .show(ctx, |ui| {
+                    let response = ui
+                        .allocate_exact_size(rect.size(), Sense::click())
+                        .1
+                        .on_hover_cursor(cursor);
+                    let pressed = ui.input(|input| {
+                        input.pointer.primary_pressed()
+                            && input
+                                .pointer
+                                .interact_pos()
+                                .is_some_and(|pos| rect.contains(pos))
+                    });
+                    if pressed && response.hovered() {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+                    }
+                });
         }
     }
 
@@ -5924,6 +6225,7 @@ impl GuiApp {
         let loaded = config::load();
         let config = loaded.config;
         let simple_changed = self.simple_mode != config.simple_mode;
+        let titlebar_changed = self.custom_titlebar != config.custom_titlebar;
         let on_top_changed = self.always_on_top != config.always_on_top;
         let hotkey_changed = self.hotkey != config.hotkey;
         let hold_hotkey_changed = self.hold_hotkey != config.hold_hotkey;
@@ -5940,6 +6242,7 @@ impl GuiApp {
         self.language = config.language;
         self.lang = self.language.resolve();
         self.simple_mode = config.simple_mode;
+        self.custom_titlebar = config.custom_titlebar;
         self.settings_open = false;
         self.always_on_top = config.always_on_top;
         self.minimize_to_tray = config.minimize_to_tray;
@@ -5968,12 +6271,15 @@ impl GuiApp {
         theme::set_reduce_motion(ctx, config.reduce_motion);
         theme::set_glass_opacity(ctx, config.glass_opacity);
         self.apply_theme(ctx, config.theme);
-        if simple_changed {
+        if titlebar_changed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!self.custom_titlebar));
+        }
+        if simple_changed || titlebar_changed {
             let scale = ctx.zoom_factor();
             set_viewport_size(
                 ctx,
-                window_size(self.simple_mode),
-                min_window_size(self.simple_mode),
+                window_size(self.simple_mode, self.custom_titlebar),
+                min_window_size(self.simple_mode, self.custom_titlebar),
                 scale,
             );
         }
@@ -6170,6 +6476,7 @@ impl GuiApp {
                 Key::RowLanguage,
                 Key::RowInterfaceScale,
                 Key::RowTheme,
+                Key::RowCustomTitlebar,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
                 Key::RowHighContrast,
@@ -6222,6 +6529,20 @@ impl GuiApp {
 
         self.refresh_theme_thumbs(ui.ctx());
         self.draw_theme_choice_row(ui, Key::RowTheme, Key::HintTheme, self.theme);
+
+        let mut custom_titlebar = self.custom_titlebar;
+        let titlebar_changed = compact_choice_row(
+            ui,
+            self.t(Key::RowCustomTitlebar),
+            self.t(Key::HintCustomTitlebar),
+            |ui| {
+                widgets::checkbox(ui, &mut custom_titlebar, self.t(Key::Enabled));
+                custom_titlebar != self.custom_titlebar
+            },
+        );
+        if titlebar_changed {
+            self.set_custom_titlebar(ui.ctx(), custom_titlebar);
+        }
 
         let mut random_theme = self.random_theme_on_start;
         let random_changed = compact_choice_row(
@@ -8240,6 +8561,10 @@ impl egui_software_backend::App for GuiApp {
 
         theme::paint_backdrop(ui);
 
+        if self.custom_titlebar {
+            self.draw_custom_titlebar(ui);
+        }
+
         let unified = !self.simple_mode;
 
         egui::CentralPanel::default()
@@ -8264,6 +8589,10 @@ impl egui_software_backend::App for GuiApp {
                     });
                 }
             });
+
+        if self.custom_titlebar {
+            self.draw_resize_handles(ui.ctx());
+        }
 
         if unified {
             self.draw_unified_settings(ui.ctx());
@@ -8323,14 +8652,15 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     // be known before the window is created.
     let loaded = config::load();
     let start_hidden = start_hidden && super::tray::SUPPORTED && loaded.config.minimize_to_tray;
-    let window = window_size(loaded.config.simple_mode);
-    let min_window = min_window_size(loaded.config.simple_mode);
+    let window = window_size(loaded.config.simple_mode, loaded.config.custom_titlebar);
+    let min_window = min_window_size(loaded.config.simple_mode, loaded.config.custom_titlebar);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id("v-autoclicker")
         .with_inner_size(window)
         .with_min_inner_size(min_window)
         .with_title("V-AutoClicker")
+        .with_decorations(!loaded.config.custom_titlebar)
         .with_visible(!start_hidden);
 
     if let Some(icon) = load_icon() {
@@ -8461,20 +8791,28 @@ fn tray_state_key(
     hasher.finish()
 }
 
-fn window_size(simple: bool) -> [f32; 2] {
-    if simple {
+fn window_size(simple: bool, custom_titlebar: bool) -> [f32; 2] {
+    let mut size = if simple {
         SIMPLE_WINDOW_SIZE
     } else {
         UNIFIED_WINDOW_SIZE
+    };
+    if custom_titlebar {
+        size[1] += CUSTOM_TITLEBAR_HEIGHT;
     }
+    size
 }
 
-fn min_window_size(simple: bool) -> [f32; 2] {
-    if simple {
+fn min_window_size(simple: bool, custom_titlebar: bool) -> [f32; 2] {
+    let mut size = if simple {
         SIMPLE_MIN_WINDOW_SIZE
     } else {
         UNIFIED_MIN_WINDOW_SIZE
+    };
+    if custom_titlebar {
+        size[1] += CUSTOM_TITLEBAR_HEIGHT;
     }
+    size
 }
 
 fn auto_scale_for(monitor_size: Vec2, zoom_factor: f32, window: [f32; 2]) -> f32 {
@@ -9664,11 +10002,19 @@ mod tests {
     }
 
     #[test]
-    fn window_sizes_follow_simple_mode() {
-        assert_eq!(window_size(false), UNIFIED_WINDOW_SIZE);
-        assert_eq!(min_window_size(false), UNIFIED_MIN_WINDOW_SIZE);
-        assert_eq!(window_size(true), SIMPLE_WINDOW_SIZE);
-        assert_eq!(min_window_size(true), SIMPLE_MIN_WINDOW_SIZE);
+    fn window_sizes_follow_simple_mode_and_titlebar() {
+        assert_eq!(window_size(false, false), UNIFIED_WINDOW_SIZE);
+        assert_eq!(min_window_size(false, false), UNIFIED_MIN_WINDOW_SIZE);
+        assert_eq!(window_size(true, false), SIMPLE_WINDOW_SIZE);
+        assert_eq!(min_window_size(true, false), SIMPLE_MIN_WINDOW_SIZE);
+        assert_eq!(
+            window_size(false, true)[1],
+            UNIFIED_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+        );
+        assert_eq!(
+            min_window_size(true, true)[1],
+            SIMPLE_MIN_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+        );
     }
 
     #[test]

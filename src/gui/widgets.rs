@@ -653,6 +653,95 @@ pub fn keycap(ui: &mut Ui, label: &str, color: Color32) -> Response {
     response
 }
 
+/// Width of each window control in the custom title bar.
+pub const TITLEBAR_BUTTON_WIDTH: f32 = 40.0;
+/// Height of the window controls; the title bar center aligns them vertically.
+pub const TITLEBAR_BUTTON_HEIGHT: f32 = 30.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitlebarIcon {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+/// Window control used by the in-app title bar. Unlike the content icon
+/// buttons these have no rounded tile and use a full-button danger hover for
+/// Close, matching the familiar desktop chrome.
+pub fn titlebar_button(ui: &mut Ui, icon: TitlebarIcon, tooltip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(TITLEBAR_BUTTON_WIDTH, TITLEBAR_BUTTON_HEIGHT),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_with_time(
+        response.id.with("titlebar_hover"),
+        response.hovered(),
+        theme::motion_time(0.12),
+    );
+
+    let painter = ui.painter();
+    let close = icon == TitlebarIcon::Close;
+    if close && hover > 0.001 {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(7),
+            theme::alpha(theme::danger(), (255.0 * hover) as u8),
+        );
+    } else if hover > 0.001 {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(7),
+            theme::alpha(
+                theme::text(),
+                (if theme::is_dark() { 26.0 } else { 16.0 } * hover) as u8,
+            ),
+        );
+    }
+
+    let color = if close && hover > 0.5 {
+        theme::on_color(theme::danger())
+    } else {
+        theme::text()
+    };
+    let center = rect.center();
+    let stroke = Stroke::new(1.35_f32, color);
+    match icon {
+        TitlebarIcon::Minimize => {
+            painter.line_segment([center + vec2(-4.5, 2.5), center + vec2(4.5, 2.5)], stroke);
+        }
+        TitlebarIcon::Maximize => {
+            let box_rect = Rect::from_center_size(center, vec2(10.0, 10.0));
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        TitlebarIcon::Restore => {
+            painter.rect_stroke(
+                Rect::from_min_max(center + vec2(-4.0, -2.5), center + vec2(4.0, 5.0)),
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [center + vec2(-2.0, -4.5), center + vec2(4.5, -4.5)],
+                stroke,
+            );
+            painter.line_segment([center + vec2(4.5, -4.5), center + vec2(4.5, 2.0)], stroke);
+        }
+        TitlebarIcon::Close => {
+            painter.line_segment([center + vec2(-4.5, -4.5), center + vec2(4.5, 4.5)], stroke);
+            painter.line_segment([center + vec2(4.5, -4.5), center + vec2(-4.5, 4.5)], stroke);
+        }
+    }
+
+    response.on_hover_text(tooltip)
+}
+
 /// Size of the compact square action buttons used by the profile block.
 pub const ICON_BUTTON_SIZE: f32 = 30.0;
 

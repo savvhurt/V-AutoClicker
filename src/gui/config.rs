@@ -425,6 +425,7 @@ pub struct Config {
     pub interface_scale: f32,
     pub language: Language,
     pub simple_mode: bool,
+    pub custom_titlebar: bool,
     pub always_on_top: bool,
     pub minimize_to_tray: bool,
     pub check_updates: bool,
@@ -449,6 +450,7 @@ impl Default for Config {
             interface_scale: 0.0,
             language: Language::Auto,
             simple_mode: false,
+            custom_titlebar: true,
             always_on_top: false,
             minimize_to_tray: false,
             check_updates: true,
@@ -575,6 +577,8 @@ struct PersistedSettings {
     language: String,
     #[serde(default)]
     simple_mode: bool,
+    #[serde(default = "default_custom_titlebar")]
+    custom_titlebar: bool,
     #[serde(default)]
     always_on_top: bool,
     #[serde(default)]
@@ -607,6 +611,7 @@ impl PersistedSettings {
             interface_scale: config.interface_scale,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
+            custom_titlebar: config.custom_titlebar,
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
@@ -784,6 +789,10 @@ fn default_language() -> String {
 }
 
 fn default_check_updates() -> bool {
+    true
+}
+
+fn default_custom_titlebar() -> bool {
     true
 }
 
@@ -1015,6 +1024,7 @@ fn parse_config(text: &str) -> Result<Loaded> {
         interface_scale,
         language,
         simple_mode: persisted.simple_mode,
+        custom_titlebar: persisted.custom_titlebar,
         always_on_top: persisted.always_on_top,
         minimize_to_tray: persisted.minimize_to_tray,
         check_updates: persisted.check_updates,
@@ -1567,6 +1577,7 @@ mod tests {
             interface_scale: 1.25,
             language: Language::De,
             simple_mode: true,
+            custom_titlebar: false,
             always_on_top: true,
             minimize_to_tray: true,
             check_updates: false,
@@ -1645,6 +1656,7 @@ mod tests {
         assert_eq!(parsed.click.random_interval_ms, DEFAULT_RANDOM_INTERVAL_MS);
         assert_eq!(parsed.click.spread_px, 24);
         assert!(parsed.simple_mode);
+        assert!(!parsed.custom_titlebar);
         assert!(parsed.always_on_top);
         assert!(parsed.minimize_to_tray);
         assert!(!parsed.check_updates);
@@ -1685,11 +1697,31 @@ mod tests {
 
         let persisted: PersistedSettings = toml::from_str(text).unwrap();
         assert!(!persisted.simple_mode);
+        assert!(persisted.custom_titlebar);
         assert!(!persisted.always_on_top);
         assert!(!persisted.random_theme_on_start);
         assert!(!persisted.high_contrast);
         assert_eq!(persisted.interface_scale, 0.0);
         assert!(persisted.check_updates);
+    }
+
+    #[test]
+    fn old_configs_keep_the_custom_titlebar_enabled_by_default() {
+        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n";
+        let loaded = parse_config(text).unwrap();
+        assert!(loaded.config.custom_titlebar);
+        assert!(Config::default().custom_titlebar);
+        let default_text = serialize(&Config::default()).unwrap();
+        assert!(default_text.contains("custom_titlebar = true"));
+        assert!(parse_config(&default_text).unwrap().config.custom_titlebar);
+
+        let text = format!("{text}custom_titlebar = false\n");
+        let loaded = parse_config(&text).unwrap();
+        assert!(!loaded.config.custom_titlebar);
+        let text = serialize(&loaded.config).unwrap();
+        assert!(text.contains("custom_titlebar = false"));
+        let reloaded = parse_config(&text).unwrap();
+        assert!(!reloaded.config.custom_titlebar);
     }
 
     #[test]

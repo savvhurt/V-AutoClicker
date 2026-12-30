@@ -1066,6 +1066,16 @@ pub fn danger() -> Color32 {
     EFFECTIVE.danger.get()
 }
 
+/// Fill for the in-app title bar. Glass themes keep a translucent surface so
+/// the backdrop remains visible through the chrome.
+pub fn titlebar_fill() -> Color32 {
+    if glass() {
+        glass_surface(70.0, 1.35)
+    } else {
+        panel()
+    }
+}
+
 /// Fill for the root central panel. In the glass theme it stays transparent
 /// so [`paint_backdrop`] shows through; other themes keep the flat background.
 pub fn backdrop_fill() -> Color32 {

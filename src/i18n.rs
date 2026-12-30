@@ -1938,6 +1938,26 @@ define_strings! {
         "Apariencia; se aplica al instante",
         "Aparência; aplica-se imediatamente"
     ],
+    RowCustomTitlebar: [
+        "Custom title bar",
+        "Своя строка заголовка",
+        "Eigene Titelleiste",
+        "Barre de titre personnalisée",
+        "Barra de título propia",
+        "Barra de título própria"
+    ],
+    HintCustomTitlebar: [
+        "Use the app's own title bar and window controls; turn off to use the system title bar",
+        "Использовать собственную строку заголовка и кнопки окна; выключите, чтобы вернуть системную",
+        "Eigene Titelleiste und Fensterknöpfe verwenden; zum Zurückkehren zur Systemleiste ausschalten",
+        "Utiliser la barre de titre et les boutons de fenêtre de l'application ; désactivez pour revenir à celle du système",
+        "Usar la barra de título y los botones de ventana propios; desactívalo para volver a la barra del sistema",
+        "Usar a barra de título e os botões de janela próprios; desative para voltar à barra do sistema"
+    ],
+    WindowMinimize: ["Minimize", "Свернуть", "Minimieren", "Réduire", "Minimizar", "Minimizar"],
+    WindowMaximize: ["Maximize", "Развернуть", "Maximieren", "Agrandir", "Maximizar", "Maximizar"],
+    WindowRestore: ["Restore", "Восстановить", "Wiederherstellen", "Restaurer", "Restaurar", "Restaurar"],
+    WindowClose: ["Close", "Закрыть", "Schließen", "Fermer", "Cerrar", "Fechar"],
     SectionInterface: [
         "Interface",
         "Интерфейс",
