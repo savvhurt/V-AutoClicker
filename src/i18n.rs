@@ -726,6 +726,30 @@ define_strings! {
         "Cerrar ajustes",
         "Fechar configurações"
     ],
+    SettingsSearch: [
+        "Search settings",
+        "Поиск по настройкам",
+        "Einstellungen durchsuchen",
+        "Rechercher des paramètres",
+        "Buscar ajustes",
+        "Pesquisar configurações"
+    ],
+    SettingsSearchResults: [
+        "Search results",
+        "Результаты поиска",
+        "Suchergebnisse",
+        "Résultats de recherche",
+        "Resultados de la búsqueda",
+        "Resultados da pesquisa"
+    ],
+    SettingsSearchEmpty: [
+        "No settings match your search.",
+        "Настройки не найдены.",
+        "Keine passenden Einstellungen gefunden.",
+        "Aucun paramètre ne correspond à la recherche.",
+        "Ningún ajuste coincide con la búsqueda.",
+        "Nenhuma configuração corresponde à pesquisa."
+    ],
     RowSpeed: ["Speed", "Скорость", "Geschwindigkeit", "Vitesse", "Velocidad", "Velocidade"],
     HintSpeed: [
         "Clicks per second",

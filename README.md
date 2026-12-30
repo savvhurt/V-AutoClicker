@@ -93,7 +93,7 @@ Native input, six click modes, fifteen themes, one small binary.
   offers Pause/Resume. On Linux the tray uses StatusNotifierItem and DBusMenu
   (KDE, XFCE, GNOME AppIndicator, Waybar and similar hosts).
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
-- **Built-in updates**: **Settings > System > Updates** checks GitHub, verifies
+- **Built-in updates**: **Settings > Updates** checks GitHub, verifies
   the SHA-256 and installs a new version in place, with an optional automatic
   update after the startup check.
 - **15 themes**, including **Liquid Glass**, plus named custom themes with
@@ -134,7 +134,7 @@ Debian/Ubuntu, Fedora/RHEL/openSUSE and Arch/CachyOS.
 
 ### Autostart and hotkey
 
-Enable **Minimize to tray** in **Settings > System > Behavior** to show the tray
+Enable **Minimize to tray** in **Settings > Behavior** to show the tray
 icon, hide the window on close while clicking keeps running, and allow hidden
 login startup. The Linux tray menu offers **Start**/**Stop**, **Profiles**,
 **Show** and **Exit**. Closing the window (including a compositor `window-close`
@@ -145,7 +145,7 @@ to restore the window, and **Exit** to stop the daemon and quit. If no tray host
 is available the option turns itself off and the app shows the reason instead of
 leaving an unreachable tray icon.
 
-Enable **Start at login** in **Settings > System > Behavior**. The app writes
+Enable **Start at login** in **Settings > Behavior**. The app writes
 `~/.config/autostart/v-autoclicker.desktop`, installs a launcher entry and a
 256×256 icon. When minimize to tray is enabled, the autostart entry adds
 `--hidden` so login starts the app directly in the tray.
@@ -325,14 +325,16 @@ The GUI has two layouts. **Simple** keeps only Start/Stop, the session state,
 the mouse button (the configured key in Keys mode) and the speed slider on one
 compact screen; in Random mode the speed slider becomes the random interval,
 and in Hold mode it is replaced by a short reminder that the button stays down
-until you stop. **Unified** is the default: a compact single-page workbench
-with the merged Clicks and Mode controls in two columns, a top session-data
-bar, a history popover and a **Settings** dialog holding hotkeys, profiles,
-interface, behavior, updates and experimental options. The layout button sits
+until you stop. The speed slider maps 1–1000 CPS linearly, so 50 CPS sits near
+the left end rather than halfway across the track. **Unified** is the default:
+a compact single-page workbench with the merged Clicks and Mode controls in two
+columns, a top session-data bar, a history popover and a tabbed **Settings**
+dialog with a sidebar for hotkeys, interface, behavior, updates and system
+options, plus a search field that finds settings across tabs. The layout button sits
 in the top-right corner of the session report card, and the choice is saved in
 `gui.toml`; switch between **Simple** and **Unified** at any time. The pin
 beside the layout button toggles **Always on top**; the same switch is
-available in **Settings > System > Behavior**.
+available in **Settings > Behavior**.
 
 Always on top is supported on **Windows** and **Linux/X11**. On Wayland the
 compositor owns window stacking (and niri has no always-on-top action), so the
@@ -369,7 +371,7 @@ elapsed time, average CPS and the stop reason, plus **Copy** and **Clear**
 actions for the summary and history. Session history is stored as
 `[[sessions]]` in `gui.toml`.
 
-**Interface scale** in **Settings > System > Interface** offers Auto and presets
+**Interface scale** in **Settings > Interface** offers Auto and presets
 from 75% to 150%. Auto fits the window to small screens while keeping the usual DPI
 range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
@@ -414,7 +416,7 @@ shortcut works.
 - The line under the selector shows the current summary and a `modified` badge
   when the settings no longer match the selected profile.
 
-**Settings > System > Interface** also has **Random theme on startup**, which
+**Settings > Interface** also has **Random theme on startup**, which
 picks a different theme from the built-in and custom themes each time the app
 starts. The theme gallery has **All / Light / Dark** filters to narrow the
 cards.
@@ -515,7 +517,7 @@ the base palette's value or the editor default (accent from the selected base,
 glass off, transparency from the base, plain background, default colour, fill
 fit, no dimming) without touching the other fields. The **Transparency** slider
 (0–50%) makes that theme's glass panes and controls more see-through; 0 keeps
-the global **Glass opacity** from **Settings > System > Interface**, which still
+the global **Glass opacity** from **Settings > Interface**, which still
 sets the base density for all glass themes. New themes based on Liquid Glass
 start at 15%.
 
@@ -541,7 +543,7 @@ fit = "cover"              # cover, contain or center
 dim = 20
 ```
 
-**High contrast** in **Settings > System > Interface** is saved in `gui.toml` and
+**High contrast** in **Settings > Interface** is saved in `gui.toml` and
 applies a solid high-contrast palette over the selected theme. It keeps the theme
 choice and custom theme settings intact while disabling glass, transparency,
 the glass backdrop/pattern, custom tint and background images/colours. Light
@@ -571,7 +573,7 @@ Settings are stored in:
 
 ### Updates
 
-**Settings > System > Updates** has a compact section: the current version, the
+**Settings > Updates** has a compact section: the current version, the
 check state and a **Check** action on one row, followed by
 **Check update at startup** (enabled by default) and **Auto-update** (off by
 default, available only while startup checks are enabled). The check reads the

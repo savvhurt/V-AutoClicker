@@ -56,7 +56,8 @@ const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
 /// mostly empty cards across the whole screen.
 const UNIFIED_CONTENT_HEIGHT: f32 = 640.0;
 const UNIFIED_COLUMN_GAP: f32 = 12.0;
-const UNIFIED_SETTINGS_MODAL_WIDTH: f32 = 520.0;
+const UNIFIED_SETTINGS_MODAL_WIDTH: f32 = 760.0;
+const SETTINGS_SIDEBAR_WIDTH: f32 = 188.0;
 /// Width reserved for the title column. It is wide enough for the longest
 /// translations at the normal font size, and labels wrap instead of running
 /// into the controls when a language needs more room.
@@ -91,6 +92,42 @@ const MIN_AUTO_SCALE: f32 = 0.75;
 const MAX_AUTO_SCALE: f32 = 1.0;
 const SCREEN_MARGIN_X: f32 = 48.0;
 const SCREEN_MARGIN_Y: f32 = 96.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsTab {
+    Hotkeys,
+    Interface,
+    Behavior,
+    Updates,
+    System,
+}
+
+impl SettingsTab {
+    const ALL: [Self; 5] = [
+        Self::Hotkeys,
+        Self::Interface,
+        Self::Behavior,
+        Self::Updates,
+        Self::System,
+    ];
+
+    fn label_key(self) -> Key {
+        match self {
+            Self::Hotkeys => Key::TabHotkeys,
+            Self::Interface => Key::SectionInterface,
+            Self::Behavior => Key::SectionBehavior,
+            Self::Updates => Key::RowUpdates,
+            Self::System => Key::TabSystem,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SettingEntry {
+    tab: SettingsTab,
+    title: Key,
+    hint: Key,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecordTarget {
@@ -648,6 +685,8 @@ pub struct GuiApp {
     simple_mode: bool,
     titlebar_icon: Option<egui::TextureHandle>,
     settings_open: bool,
+    settings_tab: SettingsTab,
+    settings_search: String,
     always_on_top: bool,
     minimize_to_tray: bool,
     check_updates: bool,
@@ -868,6 +907,8 @@ impl GuiApp {
             simple_mode: config.simple_mode,
             titlebar_icon,
             settings_open: false,
+            settings_tab: SettingsTab::Hotkeys,
+            settings_search: String::new(),
             // Keep the saved preference on unsupported sessions (Wayland) so
             // switching back to X11 or Windows restores it at startup.
             always_on_top: config.always_on_top,
@@ -1398,7 +1439,12 @@ impl GuiApp {
     }
 
     fn draw_update_section(&mut self, ui: &mut Ui) {
-        section_label(ui, self.t(Key::RowUpdates));
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
+        self.set_row_label_width(
+            ui,
+            &[Key::RowVersion, Key::UpdateCheckOnStart, Key::UpdateAuto],
+        );
 
         let version = format!("v{}", update::CURRENT_VERSION);
         let mut check_clicked = false;
@@ -3339,9 +3385,10 @@ impl GuiApp {
         let blocked_by_modal = self.overlay_modal_open();
         let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
         let close_label = i18n::title_case(self.t(Key::SettingsClose));
+        let inner_width = modal_width(ctx, UNIFIED_SETTINGS_MODAL_WIDTH);
 
         let modal = show_modal(ctx, egui::Id::new("unified_settings"), |ui| {
-            ui.set_width(modal_width(ui.ctx(), UNIFIED_SETTINGS_MODAL_WIDTH));
+            ui.set_width(inner_width);
             ui.horizontal(|ui| {
                 modal_eyebrow(ui, &settings_label);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -3361,82 +3408,108 @@ impl GuiApp {
             theme::rule(ui);
             ui.add_space(8.0);
 
-            let max_height = modal_max_height(ui.ctx());
-            egui::ScrollArea::vertical()
-                .id_salt("unified_settings_scroll")
-                .max_height(max_height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(i18n::title_case(self.t(Key::TabHotkeys)))
-                            .font(theme::sans_medium(10.0))
-                            .color(theme::dim()),
+            let body_height = modal_max_height(ui.ctx());
+            if inner_width >= 600.0 {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(SETTINGS_SIDEBAR_WIDTH, body_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(SETTINGS_SIDEBAR_WIDTH);
+                            ui.set_min_height(body_height);
+                            self.draw_settings_sidebar(ui, body_height);
+                        },
                     );
-                    ui.add_space(3.0);
-                    self.draw_hotkeys_tab(ui);
-
-                    section_label(ui, self.t(Key::TabSystem));
-                    self.draw_system_tab(ui);
-
-                    #[cfg(not(windows))]
-                    {
-                        ui.add_space(8.0);
-                        row_divider(ui);
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                            ui.painter().circle_filled(
-                                dot.center(),
-                                3.0,
-                                if self.online {
-                                    theme::accent()
-                                } else {
-                                    theme::dim()
-                                },
-                            );
-                            let status = i18n::title_case(self.t(if self.online {
-                                Key::DaemonRunning
-                            } else {
-                                Key::DaemonStopped
-                            }));
-                            let response = ui.label(
-                                RichText::new(status)
-                                    .font(theme::sans_medium(10.5))
-                                    .color(theme::muted()),
-                            );
-                            if let Some(reason) = &self.offline_reason {
-                                let _ = response.on_hover_text(reason);
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.add_enabled_ui(self.online, |ui| {
-                                    let label = i18n::title_case(self.t(Key::QuitDaemon));
-                                    if widgets::text_button(
-                                        ui,
-                                        &label,
-                                        theme::muted(),
-                                        theme::danger(),
-                                    )
-                                    .clicked()
-                                    {
-                                        quit = true;
-                                    }
+                    ui.add_space(10.0);
+                    let (divider, _) =
+                        ui.allocate_exact_size(Vec2::new(1.0, body_height), Sense::hover());
+                    ui.painter().line_segment(
+                        [divider.center_top(), divider.center_bottom()],
+                        egui::Stroke::new(1.0_f32, theme::line_soft()),
+                    );
+                    ui.add_space(10.0);
+                    let content_width = ui.available_width().max(120.0);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(content_width, body_height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(content_width);
+                            ui.set_min_height(body_height);
+                            egui::ScrollArea::vertical()
+                                .id_salt("unified_settings_scroll")
+                                .max_height(body_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    self.draw_settings_content(ui);
                                 });
-                            });
-                        });
-                    }
+                        },
+                    );
                 });
+            } else {
+                self.draw_settings_search_field(ui);
+                ui.add_space(6.0);
+                self.draw_settings_narrow_tabs(ui);
+                ui.add_space(6.0);
+                theme::rule(ui);
+                ui.add_space(6.0);
+                let content_height = (body_height - 96.0).max(120.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("unified_settings_scroll")
+                    .max_height(content_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.draw_settings_content(ui);
+                    });
+            }
 
-            ui.add_space(12.0);
+            ui.add_space(8.0);
+            row_divider(ui);
+            ui.add_space(8.0);
+            #[cfg(not(windows))]
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                ui.painter().circle_filled(
+                    dot.center(),
+                    3.0,
+                    if self.online {
+                        theme::accent()
+                    } else {
+                        theme::dim()
+                    },
+                );
+                let status = i18n::title_case(self.t(if self.online {
+                    Key::DaemonRunning
+                } else {
+                    Key::DaemonStopped
+                }));
+                let response = ui.label(
+                    RichText::new(status)
+                        .font(theme::sans_medium(10.5))
+                        .color(theme::muted()),
+                );
+                if let Some(reason) = &self.offline_reason {
+                    let _ = response.on_hover_text(reason);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::text_button(ui, &close_label, theme::muted(), theme::text())
-                        .clicked()
-                    {
-                        close = true;
-                    }
+                    ui.add_enabled_ui(self.online, |ui| {
+                        let label = i18n::title_case(self.t(Key::QuitDaemon));
+                        if widgets::text_button(ui, &label, theme::muted(), theme::danger())
+                            .clicked()
+                        {
+                            quit = true;
+                        }
+                    });
                 });
+            });
+
+            ui.add_space(8.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::text_button(ui, &close_label, theme::muted(), theme::text()).clicked() {
+                    close = true;
+                }
             });
         });
 
@@ -3445,11 +3518,237 @@ impl GuiApp {
         }
         if close {
             self.settings_open = false;
+            self.settings_search.clear();
         }
         #[cfg(not(windows))]
         if quit {
             self.settings_open = false;
             self.confirm_quit = true;
+        }
+    }
+
+    fn draw_settings_search_field(&mut self, ui: &mut Ui) {
+        let hint = self.t(Key::SettingsSearch);
+        let response = widgets::text_field(ui, &mut self.settings_search, hint);
+        if ui
+            .ctx()
+            .input(|input| input.modifiers.command && input.key_pressed(egui::Key::F))
+        {
+            response.request_focus();
+        }
+    }
+
+    fn draw_settings_sidebar(&mut self, ui: &mut Ui, height: f32) {
+        self.draw_settings_search_field(ui);
+        ui.add_space(10.0);
+        let nav_height = (height - 48.0).max(80.0);
+        egui::ScrollArea::vertical()
+            .id_salt("settings_sidebar_scroll")
+            .max_height(nav_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for tab in SettingsTab::ALL {
+                    let label = i18n::title_case(self.t(tab.label_key()));
+                    if settings_nav_item(ui, &label, self.settings_tab == tab) {
+                        self.settings_tab = tab;
+                        self.settings_search.clear();
+                    }
+                    ui.add_space(2.0);
+                }
+            });
+    }
+
+    fn draw_settings_narrow_tabs(&mut self, ui: &mut Ui) {
+        let mut selected = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for tab in SettingsTab::ALL {
+                let label = i18n::title_case(self.t(tab.label_key()));
+                if theme_filter_chip(ui, &label, self.settings_tab == tab) {
+                    selected = Some(tab);
+                }
+            }
+        });
+        if let Some(tab) = selected {
+            self.settings_tab = tab;
+            self.settings_search.clear();
+        }
+    }
+
+    fn draw_settings_content(&mut self, ui: &mut Ui) {
+        let query = self.settings_search.trim().to_string();
+        if !query.is_empty() {
+            self.draw_settings_search_results(ui, &query);
+            return;
+        }
+        let label = i18n::title_case(self.t(self.settings_tab.label_key()));
+        modal_heading(ui, &label, 15.0);
+        ui.add_space(8.0);
+        match self.settings_tab {
+            SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
+            SettingsTab::Interface => self.draw_interface_tab(ui),
+            SettingsTab::Behavior => self.draw_behavior_tab(ui),
+            SettingsTab::Updates => self.draw_update_section(ui),
+            SettingsTab::System => self.draw_system_tab(ui),
+        }
+    }
+
+    fn settings_entries(&self) -> Vec<SettingEntry> {
+        let mut entries = Vec::with_capacity(18);
+        let mut push = |tab: SettingsTab, title: Key, hint: Key| {
+            entries.push(SettingEntry { tab, title, hint });
+        };
+
+        #[cfg(not(windows))]
+        if crate::backend::hotkey_supported() {
+            push(
+                SettingsTab::Hotkeys,
+                Key::RowToggleHotkey,
+                Key::HintToggleHotkey,
+            );
+            push(
+                SettingsTab::Hotkeys,
+                Key::RowHoldHotkey,
+                Key::HintHoldHotkey,
+            );
+        } else {
+            push(SettingsTab::Hotkeys, Key::RowGlobal, Key::HintGlobal);
+        }
+        #[cfg(windows)]
+        {
+            push(
+                SettingsTab::Hotkeys,
+                Key::RowToggleHotkey,
+                Key::HintToggleHotkey,
+            );
+            push(
+                SettingsTab::Hotkeys,
+                Key::RowHoldHotkey,
+                Key::HintHoldHotkey,
+            );
+        }
+
+        push(SettingsTab::Interface, Key::RowLanguage, Key::HintLanguage);
+        push(
+            SettingsTab::Interface,
+            Key::RowInterfaceScale,
+            Key::HintInterfaceScale,
+        );
+        push(SettingsTab::Interface, Key::RowTheme, Key::HintTheme);
+        push(
+            SettingsTab::Interface,
+            Key::RowRandomTheme,
+            Key::HintRandomTheme,
+        );
+        push(
+            SettingsTab::Interface,
+            Key::RowReduceMotion,
+            Key::HintReduceMotion,
+        );
+        push(
+            SettingsTab::Interface,
+            Key::RowHighContrast,
+            Key::HintHighContrast,
+        );
+        if theme::glass() {
+            push(
+                SettingsTab::Interface,
+                Key::RowGlassOpacity,
+                Key::HintGlassOpacity,
+            );
+        }
+
+        if always_on_top_supported() {
+            push(
+                SettingsTab::Behavior,
+                Key::RowAlwaysOnTop,
+                Key::HintAlwaysOnTop,
+            );
+        }
+        if crate::autostart::SUPPORTED {
+            push(SettingsTab::Behavior, Key::RowAutostart, Key::HintAutostart);
+        }
+        if super::tray::SUPPORTED {
+            push(
+                SettingsTab::Behavior,
+                Key::RowMinimizeTray,
+                Key::HintMinimizeTray,
+            );
+        }
+
+        push(SettingsTab::Updates, Key::RowVersion, Key::HintUpdates);
+        push(
+            SettingsTab::Updates,
+            Key::UpdateCheckOnStart,
+            Key::UpdateCheckOnStartHint,
+        );
+        push(SettingsTab::Updates, Key::UpdateAuto, Key::UpdateAutoHint);
+
+        push(SettingsTab::System, Key::RowProfile, Key::HintProfile);
+        push(
+            SettingsTab::System,
+            Key::ChatExperimental,
+            Key::HintChatExperimental,
+        );
+        push(
+            SettingsTab::System,
+            Key::ConfigBackup,
+            Key::ConfigBackupQuestion,
+        );
+        push(
+            SettingsTab::System,
+            Key::ConfigRestore,
+            Key::ConfigRestoreQuestion,
+        );
+        push(SettingsTab::System, Key::DefaultsButton, Key::DefaultsText);
+        entries
+    }
+
+    fn draw_settings_search_results(&mut self, ui: &mut Ui, query: &str) {
+        let query = query.to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let entries = self.settings_entries();
+        let mut matches = Vec::new();
+        for entry in entries {
+            let title = i18n::tr(self.lang, entry.title);
+            let hint = i18n::tr(self.lang, entry.hint);
+            let tab = i18n::title_case(i18n::tr(self.lang, entry.tab.label_key()));
+            if search_terms_match(&terms, title, hint, &tab) {
+                matches.push(entry);
+            }
+        }
+
+        let results_label = i18n::title_case(self.t(Key::SettingsSearchResults));
+        modal_heading(ui, &results_label, 15.0);
+        ui.add_space(8.0);
+        if matches.is_empty() {
+            ui.add_space(10.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::SettingsSearchEmpty))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+            return;
+        }
+
+        let mut selected = None;
+        for entry in matches {
+            let title = i18n::tr(self.lang, entry.title);
+            let hint = i18n::tr(self.lang, entry.hint);
+            let tab = i18n::title_case(i18n::tr(self.lang, entry.tab.label_key()));
+            let subtitle = format!("{tab} · {hint}");
+            if settings_search_result_row(ui, title, &subtitle) {
+                selected = Some(entry.tab);
+            }
+            ui.add_space(2.0);
+        }
+        if let Some(tab) = selected {
+            self.settings_tab = tab;
+            self.settings_search.clear();
         }
     }
 
@@ -3586,7 +3885,7 @@ impl GuiApp {
                     &mut draft.cps,
                     SliderSpec {
                         range: 1.0..=1000.0,
-                        logarithmic: true,
+                        logarithmic: false,
                         step: 1.0,
                         decimals: 0,
                     },
@@ -4052,7 +4351,7 @@ impl GuiApp {
                 &mut draft.cps,
                 SliderSpec {
                     range: 1.0..=1000.0,
-                    logarithmic: true,
+                    logarithmic: false,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -6487,13 +6786,12 @@ impl GuiApp {
         }
     }
 
-    fn draw_system_tab(&mut self, ui: &mut Ui) {
+    fn draw_interface_tab(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
         ui.add_space(2.0);
         self.set_row_label_width(
             ui,
             &[
-                Key::RowProfile,
                 Key::RowLanguage,
                 Key::RowInterfaceScale,
                 Key::RowTheme,
@@ -6501,19 +6799,8 @@ impl GuiApp {
                 Key::RowReduceMotion,
                 Key::RowHighContrast,
                 Key::RowGlassOpacity,
-                Key::RowAlwaysOnTop,
-                Key::RowAutostart,
-                Key::RowMinimizeTray,
-                Key::RowVersion,
-                Key::UpdateCheckOnStart,
-                Key::UpdateAuto,
-                Key::ChatExperimental,
             ],
         );
-
-        self.draw_profile_section(ui);
-        theme::rule(ui);
-        section_label(ui, self.t(Key::SectionInterface));
 
         let mut selected = self.language;
         let _ = compact_choice_row(
@@ -6618,8 +6905,15 @@ impl GuiApp {
                 self.save_config();
             }
         }
+    }
 
-        section_label(ui, self.t(Key::SectionBehavior));
+    fn draw_behavior_tab(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
+        self.set_row_label_width(
+            ui,
+            &[Key::RowAlwaysOnTop, Key::RowAutostart, Key::RowMinimizeTray],
+        );
 
         if always_on_top_supported() {
             let mut enabled = self.always_on_top;
@@ -6711,6 +7005,14 @@ impl GuiApp {
                 self.save_config();
             }
         }
+    }
+
+    fn draw_system_tab(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        ui.add_space(2.0);
+        self.set_row_label_width(ui, &[Key::RowProfile, Key::ChatExperimental]);
+
+        self.draw_profile_section(ui);
 
         #[cfg(windows)]
         if !self.elevated {
@@ -6752,8 +7054,6 @@ impl GuiApp {
                 }
             }
         }
-
-        self.draw_update_section(ui);
 
         section_label(ui, self.t(Key::SectionExperimental));
         let mut chat_enabled = self.chat_experimental;
@@ -9753,6 +10053,104 @@ fn update_supported() -> bool {
     crate::update::asset_name_for(std::env::consts::OS, std::env::consts::ARCH).is_some()
 }
 
+fn search_terms_match(terms: &[&str], title: &str, hint: &str, tab: &str) -> bool {
+    if terms.is_empty() {
+        return false;
+    }
+    let title = title.to_lowercase();
+    let hint = hint.to_lowercase();
+    let tab = tab.to_lowercase();
+    terms
+        .iter()
+        .all(|term| title.contains(term) || hint.contains(term) || tab.contains(term))
+}
+
+/// Sidebar entry in the settings modal.
+fn settings_nav_item(ui: &mut Ui, label: &str, selected: bool) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(9),
+            theme::alpha(theme::accent(), if theme::is_dark() { 28 } else { 16 }),
+        );
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(9),
+            egui::Stroke::new(1.0_f32, theme::alpha(theme::accent(), 90)),
+            egui::StrokeKind::Inside,
+        );
+    } else if response.hovered() {
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(9),
+            theme::alpha(theme::field(), 170),
+        );
+    }
+    let color = if selected {
+        theme::accent()
+    } else {
+        theme::text()
+    };
+    let font = if selected {
+        theme::sans_semibold(12.5)
+    } else {
+        theme::sans_medium(12.5)
+    };
+    let galley = painter.layout_no_wrap(label.to_owned(), font, color);
+    painter.galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        color,
+    );
+    response.clicked()
+}
+
+/// Clickable result card in settings search.
+fn settings_search_result_row(ui: &mut Ui, title: &str, subtitle: &str) -> bool {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::hover());
+    let response = ui
+        .interact(
+            rect,
+            ui.id().with(("settings_search_result", title)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(widgets::ROW_RADIUS),
+            theme::alpha(theme::accent(), if theme::is_dark() { 10 } else { 6 }),
+        );
+    }
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(10.0, 5.0)))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    child.spacing_mut().item_spacing.y = 2.0;
+    child.add(
+        egui::Label::new(
+            RichText::new(title)
+                .font(theme::sans_medium(12.5))
+                .color(theme::text()),
+        )
+        .truncate(),
+    );
+    child.add(
+        egui::Label::new(
+            RichText::new(subtitle)
+                .font(theme::sans(10.0))
+                .color(theme::muted()),
+        )
+        .truncate(),
+    );
+    response.clicked()
+}
+
 /// Choice row whose control needs the full card width, such as the five-way
 /// mouse button selector. The label sits above the control so long localized
 /// button names never squeeze it into unreadable slivers.
@@ -10061,6 +10459,17 @@ mod tests {
     }
 
     #[test]
+    fn settings_search_matches_localized_text_and_tabs() {
+        let title = i18n::tr(Lang::Ru, Key::RowRandomTheme);
+        let hint = i18n::tr(Lang::Ru, Key::HintRandomTheme);
+        assert!(search_terms_match(&["случайн"], title, hint, "Интерфейс"));
+        assert!(search_terms_match(&["тема"], title, hint, "Интерфейс"));
+        assert!(search_terms_match(&["интерфейс"], title, hint, "Интерфейс"));
+        assert!(!search_terms_match(&["звук"], title, hint, "Интерфейс"));
+        assert!(!search_terms_match(&[], title, hint, "Интерфейс"));
+    }
+
+    #[test]
     fn keybind_hint_lists_configured_shortcuts() {
         assert_eq!(
             format_keybind_hint("f6", "f7", Lang::Ru).unwrap(),
@@ -10294,7 +10703,9 @@ mod tests {
         // removes 12 px on each side and a card adds 15 px per side.
         let min_row_width = SIMPLE_MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
         let unified_inner = (UNIFIED_MIN_WINDOW_SIZE[0] - 24.0 - UNIFIED_COLUMN_GAP) / 2.0 - 30.0;
-        let modal_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0;
+        // The wide settings dialog reserves a sidebar plus divider before the
+        // tab content, so controls must fit inside that narrower column.
+        let modal_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0 - SETTINGS_SIDEBAR_WIDTH - 21.0;
         assert!(unified_inner >= min_row_width);
         assert!(modal_inner >= min_row_width);
         let control_width = min_row_width - LABEL_WIDTH - 8.0;

@@ -1760,3 +1760,16 @@ fn from_norm(t: f32, range: &std::ops::RangeInclusive<f64>, logarithmic: bool) -
         start + (end - start) * t
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{from_norm, to_norm};
+
+    #[test]
+    fn linear_slider_maps_50_of_1000_near_five_percent() {
+        let range = 1.0..=1000.0;
+        let t = to_norm(50.0, &range, false);
+        assert!((t - 49.0 / 999.0).abs() < 1e-6);
+        assert!((from_norm(t, &range, false) - 50.0).abs() < 1e-6);
+    }
+}
