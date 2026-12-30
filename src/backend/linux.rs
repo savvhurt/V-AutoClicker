@@ -459,7 +459,7 @@ fn spam_key_codes() -> Vec<KeyCode> {
     ]
 }
 
-fn spam_key_code(vk: u32) -> Result<KeyCode> {
+pub(super) fn spam_key_code(vk: u32) -> Result<KeyCode> {
     let code = match vk {
         0x41 => KeyCode::KEY_A,
         0x42 => KeyCode::KEY_B,
@@ -571,7 +571,7 @@ static HOTKEY_PENDING: Mutex<Option<HotkeyCommand>> = Mutex::new(None);
 static HOTKEY_RESPONSE: Mutex<Option<Sender<std::result::Result<(), String>>>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug)]
-enum HotkeyCommand {
+pub(super) enum HotkeyCommand {
     ReloadToggle,
     ReloadHold,
     Pause,
@@ -757,38 +757,77 @@ pub(crate) fn spawn_hotkey(
     toggle: Hotkey,
     hold: Option<Hotkey>,
 ) -> Result<()> {
-    let (ready_tx, ready_rx) = channel::<std::result::Result<(), String>>();
+    if is_wayland() {
+        use super::linux_portal::StartError;
+        match super::linux_portal::spawn_hotkey(shared, toggle, hold) {
+            Ok(()) => Ok(()),
+            Err(StartError::Unavailable(error)) => {
+                bail!("the desktop portal has no global shortcuts: {error}")
+            }
+            Err(StartError::Failed(error)) => bail!("{error}"),
+        }
+    } else {
+        spawn_x11_hotkey(shared, toggle, hold)
+    }
+}
+
+pub(super) fn create_wake_channel() -> Result<UnixStream> {
     let (wake_read, wake_write) =
         UnixStream::pair().context("failed to create the hotkey wake channel")?;
     wake_read
         .set_nonblocking(true)
         .context("failed to configure the hotkey wake channel")?;
     *HOTKEY_WAKE.lock().unwrap() = Some(wake_write);
+    Ok(wake_read)
+}
+
+pub(super) fn clear_wake_channel() {
+    *HOTKEY_WAKE.lock().unwrap() = None;
+}
+
+pub(super) fn take_hotkey_command() -> Option<HotkeyCommand> {
+    HOTKEY_PENDING.lock().unwrap().take()
+}
+
+fn spawn_x11_hotkey(shared: Arc<SharedState>, toggle: Hotkey, hold: Option<Hotkey>) -> Result<()> {
+    let (ready_tx, ready_rx) = channel::<std::result::Result<(), String>>();
+    let wake_read = create_wake_channel()?;
+    let thread_shared = shared.clone();
 
     let spawned = thread::Builder::new().name("hotkey".into()).spawn(move || {
         let ready_ref = ready_tx.clone();
-        let setup = initialize_hotkey(&shared, &toggle, hold.as_ref(), &ready_ref);
+        let setup = initialize_hotkey(&thread_shared, &toggle, hold.as_ref(), &ready_ref);
         match setup {
             Ok((connection, root, layout, registry)) => {
-                run_hotkey_loop(shared, connection, root, layout, registry, wake_read);
+                run_hotkey_loop(thread_shared, connection, root, layout, registry, wake_read);
             }
             Err(error) => {
-                shared.set_hotkey_error(error.clone());
+                thread_shared.set_hotkey_error(error.clone());
                 let _ = ready_tx.send(Err(error));
             }
         }
-        *HOTKEY_WAKE.lock().unwrap() = None;
+        clear_wake_channel();
     });
 
     if let Err(error) = spawned {
-        *HOTKEY_WAKE.lock().unwrap() = None;
+        clear_wake_channel();
         return Err(error).context("failed to start the global hotkey thread");
     }
 
     match ready_rx.recv_timeout(HOTKEY_RESPONSE_TIMEOUT) {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(error)) => bail!("could not register global hotkey: {error}"),
-        Err(_) => bail!("hotkey thread did not report readiness"),
+        Ok(Ok(())) => {
+            shared.set_hotkey_backend("x11");
+            shared.set_hotkey_fallback(String::new());
+            Ok(())
+        }
+        Ok(Err(error)) => {
+            clear_wake_channel();
+            bail!("could not register global hotkey: {error}")
+        }
+        Err(_) => {
+            clear_wake_channel();
+            bail!("hotkey thread did not report readiness")
+        }
     }
 }
 
@@ -984,7 +1023,7 @@ fn run_hotkey_loop(
 
         if wake_ready(wake_fd) {
             drain_wake(&wake_read);
-            let command = HOTKEY_PENDING.lock().unwrap().take();
+            let command = take_hotkey_command();
             if let Some(command) = command {
                 match command {
                     HotkeyCommand::ReloadToggle => {
@@ -1571,13 +1610,13 @@ fn send_hotkey_message(command: HotkeyCommand) -> Result<()> {
     }
 }
 
-fn respond(result: std::result::Result<(), String>) {
+pub(super) fn respond(result: std::result::Result<(), String>) {
     if let Some(sender) = HOTKEY_RESPONSE.lock().unwrap().take() {
         let _ = sender.send(result);
     }
 }
 
-fn wake_ready(fd: RawFd) -> bool {
+pub(super) fn wake_ready(fd: RawFd) -> bool {
     let mut fds = [libc::pollfd {
         fd,
         events: libc::POLLIN,
@@ -1587,7 +1626,7 @@ fn wake_ready(fd: RawFd) -> bool {
     ready > 0 && fds[0].revents & libc::POLLIN != 0
 }
 
-fn drain_wake(mut wake: &UnixStream) {
+pub(super) fn drain_wake(mut wake: &UnixStream) {
     let mut buffer = [0u8; 64];
     loop {
         match wake.read(&mut buffer) {
@@ -1600,11 +1639,15 @@ fn drain_wake(mut wake: &UnixStream) {
 }
 
 pub fn hotkey_supported() -> bool {
-    !is_wayland() && has_display()
+    if is_wayland() {
+        super::linux_portal::availability().is_ok()
+    } else {
+        has_display()
+    }
 }
 
 pub fn target_supported() -> bool {
-    hotkey_supported()
+    !is_wayland() && has_display()
 }
 
 /// Centre of the whole virtual desktop in physical pixels.

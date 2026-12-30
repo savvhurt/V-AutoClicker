@@ -729,6 +729,8 @@ pub struct Status {
     pub hold_hotkey_active: String,
     pub hold_active: bool,
     pub hotkey_paused: bool,
+    pub hotkey_backend: String,
+    pub hotkey_fallback: String,
     pub hotkey_error: Option<String>,
     pub last_error: Option<String>,
 }
@@ -813,6 +815,20 @@ impl Status {
 
         let _ = writeln!(out, "hold_active: {}", self.hold_active);
         let _ = writeln!(out, "hotkey_paused: {}", self.hotkey_paused);
+        out.push_str("hotkey_backend: ");
+        if self.hotkey_backend.is_empty() {
+            out.push_str("none");
+        } else {
+            push_sanitized(&mut out, &self.hotkey_backend);
+        }
+        out.push('\n');
+        out.push_str("hotkey_fallback: ");
+        if self.hotkey_fallback.is_empty() {
+            out.push_str("none");
+        } else {
+            push_sanitized(&mut out, &self.hotkey_fallback);
+        }
+        out.push('\n');
         out.push_str("hotkey_error: ");
         push_sanitized_optional(&mut out, self.hotkey_error.as_deref());
         out.push('\n');
@@ -852,7 +868,7 @@ impl Status {
                 "\"deadline_left_ms\":{},",
                 "\"stop_reason\":{},\"hotkey\":{},\"hotkey_active\":{},",
                 "\"hold_hotkey\":{},\"hold_hotkey_active\":{},\"hold_active\":{},",
-                "\"hotkey_paused\":{},\"hotkey_error\":{},\"last_error\":{}}}"
+                "\"hotkey_paused\":{},\"hotkey_backend\":{},\"hotkey_fallback\":{},\"hotkey_error\":{},\"last_error\":{}}}"
             ),
             self.protocol,
             self.enabled,
@@ -886,6 +902,8 @@ impl Status {
             json_string(&self.hold_hotkey_active),
             self.hold_active,
             self.hotkey_paused,
+            json_string(&self.hotkey_backend),
+            json_string(&self.hotkey_fallback),
             json_optional(&self.hotkey_error),
             json_optional(&self.last_error),
         )
@@ -935,6 +953,8 @@ impl Status {
         let mut hold_hotkey_active = None;
         let mut hold_active = None;
         let mut hotkey_paused = None;
+        let mut hotkey_backend = None;
+        let mut hotkey_fallback = None;
         let mut hotkey_error = None;
         let mut last_error = None;
 
@@ -1025,6 +1045,22 @@ impl Status {
                 }
                 "hold_active" => hold_active = Some(value.parse::<bool>()?),
                 "hotkey_paused" => hotkey_paused = Some(value.parse::<bool>()?),
+                "hotkey_backend" => {
+                    hotkey_backend =
+                        Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                            String::new()
+                        } else {
+                            value.to_string()
+                        });
+                }
+                "hotkey_fallback" => {
+                    hotkey_fallback =
+                        Some(if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                            String::new()
+                        } else {
+                            value.to_string()
+                        });
+                }
                 "hotkey_error" => {
                     hotkey_error = if value.is_empty() || value.eq_ignore_ascii_case("none") {
                         None
@@ -1088,6 +1124,8 @@ impl Status {
             hold_hotkey_active: hold_hotkey_active.unwrap_or_default(),
             hold_active: hold_active.unwrap_or(false),
             hotkey_paused: hotkey_paused.unwrap_or(false),
+            hotkey_backend: hotkey_backend.unwrap_or_default(),
+            hotkey_fallback: hotkey_fallback.unwrap_or_default(),
             hotkey_error,
             last_error,
         })
@@ -1117,6 +1155,8 @@ struct Inner {
     hold_hotkey: String,
     hold_hotkey_active: String,
     hotkey_paused: bool,
+    hotkey_backend: String,
+    hotkey_fallback: String,
     hotkey_error: Option<String>,
     hotkey_reload: bool,
     hold_hotkey_reload: bool,
@@ -1161,6 +1201,8 @@ impl SharedState {
                 hold_hotkey: String::new(),
                 hold_hotkey_active: String::new(),
                 hotkey_paused: false,
+                hotkey_backend: String::new(),
+                hotkey_fallback: String::new(),
                 hotkey_error: None,
                 hotkey_reload: false,
                 hold_hotkey_reload: false,
@@ -1616,6 +1658,14 @@ impl SharedState {
         self.inner.lock().unwrap().hotkey_paused = paused;
     }
 
+    pub fn set_hotkey_backend(&self, backend: impl Into<String>) {
+        self.inner.lock().unwrap().hotkey_backend = backend.into();
+    }
+
+    pub fn set_hotkey_fallback(&self, reason: impl Into<String>) {
+        self.inner.lock().unwrap().hotkey_fallback = reason.into();
+    }
+
     pub fn request_hotkey(&self, value: impl Into<String>) {
         let mut inner = self.inner.lock().unwrap();
         inner.hotkey = value.into();
@@ -1722,6 +1772,8 @@ impl SharedState {
             hold_hotkey_active: inner.hold_hotkey_active.clone(),
             hold_active: inner.hold_active,
             hotkey_paused: inner.hotkey_paused,
+            hotkey_backend: inner.hotkey_backend.clone(),
+            hotkey_fallback: inner.hotkey_fallback.clone(),
             hotkey_error: inner.hotkey_error.clone(),
             last_error: inner.last_error.clone(),
         }
@@ -2029,6 +2081,8 @@ mod tests {
             hold_hotkey_active: "f9".to_string(),
             hold_active: true,
             hotkey_paused: false,
+            hotkey_backend: "evdev".to_string(),
+            hotkey_fallback: "desktop portal unavailable: no session bus".to_string(),
             hotkey_error: Some("hotkey is already in use".to_string()),
             last_error: Some("press failed: permission denied".to_string()),
         };
@@ -2036,6 +2090,11 @@ mod tests {
         let parsed = Status::from_wire(&status.to_wire()).unwrap();
 
         assert_eq!(parsed, status);
+        assert!(
+            status
+                .to_wire()
+                .contains("hotkey_fallback: desktop portal unavailable: no session bus\n")
+        );
     }
 
     #[test]
@@ -2072,6 +2131,8 @@ mod tests {
             hold_hotkey_active: "f9".to_string(),
             hold_active: true,
             hotkey_paused: false,
+            hotkey_backend: String::new(),
+            hotkey_fallback: String::new(),
             hotkey_error: Some("hotkey is already in use".to_string()),
             last_error: Some("press failed: permission denied".to_string()),
         };
@@ -2115,6 +2176,8 @@ mod tests {
             hold_hotkey_active: "f9".to_string(),
             hold_active: false,
             hotkey_paused: false,
+            hotkey_backend: String::new(),
+            hotkey_fallback: String::new(),
             hotkey_error: None,
             last_error: None,
         };
@@ -2150,6 +2213,8 @@ mod tests {
             hold_hotkey_active: String::new(),
             hold_active: false,
             hotkey_paused: false,
+            hotkey_backend: String::new(),
+            hotkey_fallback: String::new(),
             hotkey_error: None,
             last_error: None,
         };
@@ -2391,6 +2456,8 @@ mod tests {
             hold_hotkey_active: String::new(),
             hold_active: false,
             hotkey_paused: false,
+            hotkey_backend: "portal".to_string(),
+            hotkey_fallback: "portal cancelled".to_string(),
             hotkey_error: None,
             last_error: Some("quote \" and backslash \\".to_string()),
         };
@@ -2403,6 +2470,11 @@ mod tests {
         assert!(json.contains("\"duration_secs\":30"), "{json}");
         assert!(json.contains("\"deadline_left_ms\":456"), "{json}");
         assert!(json.contains("\"stop_reason\":\"timer\""), "{json}");
+        assert!(json.contains("\"hotkey_backend\":\"portal\""), "{json}");
+        assert!(
+            json.contains("\"hotkey_fallback\":\"portal cancelled\""),
+            "{json}"
+        );
         assert!(
             json.contains("\"last_error\":\"quote \\\" and backslash \\\\\""),
             "{json}"

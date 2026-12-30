@@ -137,6 +137,76 @@ impl Hotkey {
                 .all(|(enabled, _, vks)| !enabled || vks.into_iter().any(down))
     }
 
+    /// XDG shortcuts-spec trigger such as `CTRL+ALT+c`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn portal_trigger(&self) -> Option<String> {
+        let key = match self.key.as_str() {
+            "Space" => "space",
+            "Tab" => "Tab",
+            "Enter" => "Return",
+            "Escape" => "Escape",
+            "Backspace" => "BackSpace",
+            "Delete" => "Delete",
+            "Insert" => "Insert",
+            "Home" => "Home",
+            "End" => "End",
+            "PageUp" => "Prior",
+            "PageDown" => "Next",
+            "Left" => "Left",
+            "Up" => "Up",
+            "Right" => "Right",
+            "Down" => "Down",
+            "Minus" => "minus",
+            "Equals" => "equal",
+            "OpenBracket" => "bracketleft",
+            "CloseBracket" => "bracketright",
+            "Backslash" => "backslash",
+            "Semicolon" => "semicolon",
+            "Quote" => "apostrophe",
+            "Comma" => "comma",
+            "Period" => "period",
+            "Slash" => "slash",
+            "Backtick" => "grave",
+            name if name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic() => {
+                return {
+                    let mut trigger = self.portal_modifiers();
+                    trigger.push_str(&name.to_ascii_lowercase());
+                    Some(trigger)
+                };
+            }
+            name if name.len() == 1 && name.as_bytes()[0].is_ascii_digit() => {
+                return {
+                    let mut trigger = self.portal_modifiers();
+                    trigger.push_str(name);
+                    Some(trigger)
+                };
+            }
+            name if name.starts_with('F') => name,
+            _ => return None,
+        };
+        let mut trigger = self.portal_modifiers();
+        trigger.push_str(key);
+        Some(trigger)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn portal_modifiers(&self) -> String {
+        let mut trigger = String::new();
+        if self.ctrl {
+            trigger.push_str("CTRL+");
+        }
+        if self.alt {
+            trigger.push_str("ALT+");
+        }
+        if self.shift {
+            trigger.push_str("SHIFT+");
+        }
+        if self.win {
+            trigger.push_str("LOGO+");
+        }
+        trigger
+    }
+
     /// Modifier flags in the order `(ctrl, alt, shift, win)`.
     #[cfg(target_os = "linux")]
     pub(crate) fn x11_modifiers(&self) -> (bool, bool, bool, bool) {
@@ -445,5 +515,23 @@ mod tests {
 
         let hotkey = Hotkey::parse("ctrl+alt+shift+win+f8").unwrap();
         assert_eq!(hotkey.x11_modifiers(), (true, true, true, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn maps_hotkeys_to_portal_trigger_names() {
+        for (combo, trigger) in [
+            ("ctrl+alt+c", "CTRL+ALT+c"),
+            ("ctrl+shift+f8", "CTRL+SHIFT+F8"),
+            ("win+space", "LOGO+space"),
+            ("7", "7"),
+            ("escape", "Escape"),
+            ("pagedown", "Next"),
+            ("[", "bracketleft"),
+            ("!", "SHIFT+1"),
+        ] {
+            let hotkey = Hotkey::parse(combo).unwrap();
+            assert_eq!(hotkey.portal_trigger().as_deref(), Some(trigger));
+        }
     }
 }

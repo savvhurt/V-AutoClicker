@@ -130,15 +130,32 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
         if let Some(toggle) = hotkey {
             match backend::spawn_hotkey(shared.clone(), toggle, hold_hotkey) {
                 Ok(()) => {
+                    let backend = shared.status().hotkey_backend;
+                    let suffix = if backend.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({backend})")
+                    };
                     if hold_combo.is_empty() {
-                        eprintln!("v-autoclicker: daemon ready, global hotkey: {hotkey_combo}");
+                        eprintln!(
+                            "v-autoclicker: daemon ready, global hotkey: {hotkey_combo}{suffix}"
+                        );
                     } else {
                         eprintln!(
-                            "v-autoclicker: daemon ready, global hotkeys: {hotkey_combo} / hold {hold_combo}"
+                            "v-autoclicker: daemon ready, global hotkeys: {hotkey_combo} / hold {hold_combo}{suffix}"
                         );
                     }
+                    let fallback = shared.status().hotkey_fallback;
+                    if !fallback.is_empty() {
+                        eprintln!("v-autoclicker: hotkey fallback: {fallback}");
+                    }
                 }
-                Err(error) => eprintln!("v-autoclicker: warning: {error:#}"),
+                Err(error) => {
+                    eprintln!("v-autoclicker: warning: {error:#}");
+                    shared.set_hotkey_backend("compositor");
+                    shared.set_hotkey_fallback(format!("{error:#}"));
+                    shared.set_hotkey_error(format!("{error:#}"));
+                }
             }
         }
     }

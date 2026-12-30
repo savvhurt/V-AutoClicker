@@ -594,6 +594,8 @@ mod tests {
             hold_hotkey_active: String::new(),
             hold_active: false,
             hotkey_paused: false,
+            hotkey_backend: String::new(),
+            hotkey_fallback: String::new(),
             hotkey_error: None,
             last_error: None,
         }

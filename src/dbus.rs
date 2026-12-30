@@ -16,6 +16,7 @@ const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A single parsed D-Bus message. Only the fields needed by the tray are kept.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) struct Message {
     pub(crate) kind: u8,
     pub(crate) flags: u8,
@@ -286,11 +287,13 @@ impl Writer {
         self.buf.push(value);
     }
 
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub(crate) fn bool(&mut self, value: bool) {
         self.align(4);
         self.raw(&(u32::from(value)).to_le_bytes());
     }
 
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub(crate) fn i32(&mut self, value: i32) {
         self.align(4);
         self.raw(&value.to_le_bytes());
