@@ -1,2 +1,4 @@
 # Allow the active local session to open /dev/uinput without root.
 KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"
+# Allow the active session to read keyboard events for the Wayland input-device fallback.
+KERNEL=="event*", SUBSYSTEM=="input", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"

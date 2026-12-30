@@ -82,8 +82,11 @@ Native input, six click modes, fifteen themes, one small binary.
   import, and one-click switching in **Settings > System**. Configuration
   backup and restore copy `gui.toml` and `backgrounds/` to a plain folder, and
   `V_AUTOCLICKER_CONFIG_DIR` relocates the configuration folder.
-- **Global hotkeys** on Windows and Linux/X11, compositor bindings on Wayland.
-- **Hold-to-click** on Windows and Linux/X11 with a second hotkey.
+- **Global hotkeys** on Windows and Linux. X11 uses key grabs, Wayland prefers
+  the desktop `GlobalShortcuts` portal, falls back to reading input devices,
+  and finally to compositor bindings.
+- **Hold-to-click** with a second hotkey on Windows, X11, portal and
+  input-device backends.
 - **Autostart and system tray** on Windows and Linux. Optional **minimize to
   tray** hides the window on close while the daemon keeps running. The tray
   menu offers Start/Stop, profile switching, Show and Exit; on Windows it also
@@ -149,9 +152,21 @@ Enable **Start at login** in **Settings > System > Behavior**. The app writes
 On X11 the global toggle and hold-to-click hotkeys are recorded in
 **Settings > Hotkeys** and applied live. Keys are resolved against the current
 keyboard layout, and a combination already claimed by another application is
-reported there. `--hotkey` and `--hold-hotkey` also apply to X11.
+reported there.
 
-On Wayland global keys belong to the compositor. **niri** example:
+On Wayland the same settings first ask the desktop `GlobalShortcuts` portal
+(KDE Plasma, GNOME 48+, Hyprland and other portal hosts). The portal shows a
+standard permission dialog; accept it to register the requested keys without
+extra permissions. **Settings > Hotkeys** then shows the backend and the actual
+keys bound by the desktop. If you cancel the dialog the app reports the error
+and does not switch backends; record the hotkey again to retry.
+
+If the portal has no `GlobalShortcuts` support, V-AutoClicker falls back to
+reading `/dev/input/event*` without consuming key presses. That path needs the
+packaged udev rule (or membership in the `input` group, see
+[INSTALLATION.md](INSTALLATION.md#linux-generic-archive)). When neither portal
+nor readable input devices are available, the app shows the fallback reason and
+global keys belong to the compositor. **niri** example:
 
 ```kdl
 binds {
@@ -161,6 +176,8 @@ binds {
 
 For GNOME or KDE create a custom shortcut with the command `v-autoclicker toggle`.
 Do not use `Mod+Shift+C` in niri: it is already bound to `center-column`.
+`--hotkey` and `--hold-hotkey` apply to X11 and the Wayland portal/input-device
+backends; in compositor mode use the command above.
 
 ### Point, sequence and random modes
 
@@ -289,8 +306,8 @@ v-autoclicker run --profile default --duration-secs 10
 | `--x X`, `--y Y` | - | Fixed point; both are required together |
 | `--hold-button` | - | Hold the selected button down until toggled off |
 | `--duration-secs SECS` | - | `on` and `run`: stop after N seconds |
-| `--hotkey COMBO` | `ctrl+alt+c` | Windows and Linux/X11 global toggle hotkey, applied live |
-| `--hold-hotkey COMBO` | - | Windows and Linux/X11 hold-to-click key |
+| `--hotkey COMBO` | `ctrl+alt+c` | Global toggle hotkey on Windows, X11 and Wayland portal/input-device backends, applied live |
+| `--hold-hotkey COMBO` | - | Hold-to-click key on Windows, X11 and Wayland portal/input-device backends |
 | `--detach` | - | `daemon` only: continue in the background |
 | `--json` | - | `status` and `profiles` only: machine-readable output |
 
@@ -454,10 +471,11 @@ settings and answering basic questions, it supports:
   profile, theme, language, high contrast and the current session click count.
 - **Diagnostics** - runs a read-only local check and lists each item as OK,
   WARN or FAIL. It reports the version, platform and GUI state, display
-  session, daemon connection and protocol, hotkey registration, session state
-  and config path/writability. On Linux it also checks `/dev/uinput` access,
-  whether the `uinput` module is loaded and whether a udev rule is present; on
-  Windows it reports elevation. **Copy diagnostics** copies the report for a
+  session, daemon connection and protocol, hotkey backend/fallback and
+  registration, session state and config path/writability. On Linux it also
+  checks `/dev/uinput` access, whether the `uinput` module is loaded and whether
+  the udev rules for `uinput` and keyboard input devices are present; on Windows
+  it reports elevation. **Copy diagnostics** copies the report for a
   bug report. The check never changes settings, uses no network and needs no
   separate CLI command.
 - **Clear history** - "clear history" removes the recent session summary after

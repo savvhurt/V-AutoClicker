@@ -8,7 +8,7 @@ arch=('x86_64')
 url="https://github.com/savvhurt/V-AutoClicker"
 license=('MIT')
 depends=('gcc-libs' 'glibc')
-optdepends=('systemd: udev uinput access rule')
+optdepends=('systemd: udev access rules')
 provides=("v-autoclicker=$pkgver")
 conflicts=('v-autoclicker' 'v-autoclicker-git')
 source=(
@@ -24,7 +24,7 @@ sha256sums=(
   '83345c9685737e73dc2cc30de7fe405f640e9e245428a5e5ba33836f19724861'
   '0313fb88868c0df964cb9664bdc6d0302c0fbc9ba51d3ebb01e856aeb3272f90'
   '8d9061138035344699b451febae9b2310ee9e59c47733cbe55d1b63d4b3a6292'
-  '2bd13bc5ec86b158c26d20afb6b27ea25069fd2d63e0eaf14e7b10d24b05c788'
+  'f53aceea0ecc6b689e9dc5f3cd19b0ba8dc16dc1e2fd11d32b9cf18db2bb3a77'
   'a771c9695d7283f7771adc00b680bd27391e6ac00e9fd026f4796067ee9a87eb'
 )
 

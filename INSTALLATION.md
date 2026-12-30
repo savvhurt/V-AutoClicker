@@ -22,8 +22,10 @@ Usage, hotkeys, themes and the assistant are described in
   libraries installed separately.
 - Linux input injection uses `/dev/uinput`, which works on both Wayland and
   X11. Access to it is configured once (see below).
-- Global hotkeys work through the app on Windows and Linux/X11. On Wayland
-  they are compositor bindings (`v-autoclicker toggle`); see
+- Global hotkeys work through the app on Windows and Linux/X11. On Wayland the
+  app uses the desktop `GlobalShortcuts` portal when available, then readable
+  keyboard input devices, and otherwise compositor bindings
+  (`v-autoclicker toggle`); see
   [Autostart and hotkey](README.md#autostart-and-hotkey).
 - The Linux tray uses StatusNotifierItem and DBusMenu on the session D-Bus.
   KDE, XFCE, GNOME with an AppIndicator/KStatusNotifierItem extension, Waybar
@@ -117,7 +119,15 @@ Create `/etc/udev/rules.d/99-uinput.rules`:
 
 ```udev
 KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
 ```
+
+The first line allows opening `/dev/uinput` in the active local session. The
+second grants read access to keyboard event devices for the Wayland
+input-device hotkey fallback; it is only used when the desktop portal has no
+`GlobalShortcuts` support. The portal path needs no device permissions, and X11
+does not use this rule either, so you can omit the second line if you do not
+need the fallback.
 
 Reload the rules and log in again:
 
@@ -128,7 +138,9 @@ sudo udevadm trigger
 
 On CachyOS/niri access is usually configured through ACL; after a kernel
 update you may need `sudo modprobe uinput` again. The AUR packages install
-this rule and a modules-load entry automatically.
+these rules and a modules-load entry automatically. Alternatively, add your
+user to the `input` group for the Wayland fallback and log in again; installing
+the packaged rule is preferred because it applies only to the active session.
 
 Verify that clicking works without holding the mouse:
 
@@ -215,7 +227,8 @@ cargo build --release --features gui
 install -m 755 target/release/v-autoclicker ~/.local/bin/
 ```
 
-Configure `/dev/uinput` with the udev rule from the generic Linux section.
+Configure `/dev/uinput` and the optional keyboard-input fallback rule from the
+generic Linux section.
 
 ## Arch Linux, Manjaro and CachyOS
 
@@ -228,8 +241,9 @@ yay -S v-autoclicker-git   # built from the current main branch
 ```
 
 Use any AUR helper in place of `yay`. Both packages provide
-`/usr/bin/v-autoclicker`, a desktop entry, the scalable icon, the `uinput`
-udev rule and a modules-load entry. They conflict with each other. The `-git`
+`/usr/bin/v-autoclicker`, a desktop entry, the scalable icon, the udev rules
+for `uinput` and keyboard-input access and a modules-load entry. They conflict
+with each other. The `-git`
 package tracks commits between releases; `-bin` stays on the latest stable
 tag.
 
@@ -341,7 +355,7 @@ no other uinput tool needs it.
 yay -Rns v-autoclicker-bin   # or v-autoclicker-git
 ```
 
-The package manager removes the binary, desktop entry, icon, udev rule and
+The package manager removes the binary, desktop entry, icon, udev rules and
 modules-load entry. User settings in `~/.config/v-autoclicker` are left in
 place unless you delete them manually.
 
@@ -349,7 +363,7 @@ place unless you delete them manually.
 
 Independent build recipes for Gentoo, Void Linux and Nix are included in this
 repository. They build the GUI from source with the distribution's Rust
-toolchain and install the binary, desktop entry, icon, udev rule and
+toolchain and install the binary, desktop entry, icon, udev rules and
 modules-load entry. All of them set `V_AUTOCLICKER_DISTRO=1` so the binary
 updates through the distribution package manager instead of in place.
 
@@ -410,8 +424,10 @@ For a NixOS configuration, add the flake as an input and install the package:
 ```
 
 The Nix package builds the `gui` feature, installs the desktop entry, icon,
-udev rule and modules-load entry under `$out`, and needs no network at build
-time beyond the pinned `Cargo.lock` dependencies.
+udev rules and modules-load entry under `$out`, and needs no network at build
+time beyond the pinned `Cargo.lock` dependencies. The udev rules cover both
+`/dev/uinput` and the Wayland keyboard-input fallback when the portal is
+unavailable.
 
 ## Troubleshooting
 
@@ -421,6 +437,7 @@ time beyond the pinned `Cargo.lock` dependencies.
 | Window does not start on a minimal Linux system | Install the X11/Wayland client libraries listed above |
 | `GLIBC_2.39 not found` | The prebuilt binary is too new for the system; build from source |
 | SmartScreen blocks the Windows binary | **More info → Run anyway**; the binary is unsigned |
-| Global hotkey does nothing on Linux | Bind `v-autoclicker toggle` in the compositor or desktop settings |
+| Global hotkey does nothing on Linux | Check the backend and fallback in **Settings > Hotkeys** or **Diagnostics**; accept the Wayland portal dialog, install the keyboard-input udev rule for the input-device fallback, or bind `v-autoclicker toggle` in the compositor |
+| Wayland fallback reports no readable keyboard devices | Install the packaged udev rule (or add your user to the `input` group) and log in again; the desktop portal path needs no device permissions |
 | Tray icon or minimize-to-tray is missing on Linux | Install/enable a StatusNotifierItem host (for GNOME, an AppIndicator extension) and check `~/.local/state/v-autoclicker/tray.log` |
 | Mouse button stays pressed | Run `v-autoclicker off` or `v-autoclicker quit`; the daemon releases the button |
