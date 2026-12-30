@@ -94,7 +94,8 @@ Native input, six click modes, fifteen themes, one small binary.
   (KDE, XFCE, GNOME AppIndicator, Waybar and similar hosts).
 - **Always on top** on Windows and X11, with a pin next to the layout switch.
 - **Built-in updates**: **Settings > System > Updates** checks GitHub, verifies
-  the SHA-256 and installs a new version in place.
+  the SHA-256 and installs a new version in place, with an optional automatic
+  update after the startup check.
 - **15 themes**, including **Liquid Glass**, plus named custom themes with
   their own accent, glass and background image; portable `.toml` theme
   import/export with an optional background sidecar, per-field reset to the
@@ -374,20 +375,16 @@ range; a manual scale is saved as `interface_scale` in `gui.toml` and still
 shrinks to stay inside the monitor. On backends that do not report the monitor
 size, a manual scale is used as chosen.
 
-**Custom title bar** in **Settings > System > Interface** is enabled by default
-and replaces native window decorations with the app's own title bar and window
-controls. Turn it off to return to the system title bar; the choice is saved as
-`custom_titlebar` in `gui.toml`.
-
-The content area opens at 400×225 in Simple and 900×580 in Unified (minimum
-800×500), with the custom title bar added above it when enabled.
+The window always uses the app's own title bar and window controls instead of
+native decorations. The content area opens at 400×225 in Simple and 900×580 in
+Unified (minimum 800×500), with the title bar added above it.
 A tiling compositor may override this: on **niri** the GUI is tiled
 by default, so the designed size only applies when the window floats. To keep
 it at the designed size, add:
 
 ```kdl
 window-rule {
-    match app-id="v-autoclicker"
+    match app-id="io.github.savvhurt.VAutoClicker"
     open-floating true
 }
 ```
@@ -575,10 +572,16 @@ Settings are stored in:
 ### Updates
 
 **Settings > System > Updates** has a compact section: the current version, the
-check state and a **Check** action on one row, and a
-**Check update at startup** switch (enabled by default) on the next. The check
-reads the latest GitHub release. A failing startup check stays silent; only a
-manual check shows the error.
+check state and a **Check** action on one row, followed by
+**Check update at startup** (enabled by default) and **Auto-update** (off by
+default, available only while startup checks are enabled). The check reads the
+latest GitHub release. A failing startup check stays silent; only a manual
+check shows the error.
+
+With **Auto-update** enabled, a newer release found by the startup check is
+downloaded, verified and installed without the confirmation prompt, then the
+app restarts. Without it, an available update still waits for **Install
+update**.
 
 When a newer version exists, **Release notes** opens the GitHub page and
 **Install update** downloads the raw binary and verifies it against the
@@ -592,7 +595,8 @@ shuts the daemon down and restarts the app with the new binary:
   place, and the leftover file is removed on the next launch. SmartScreen may
   warn because the binary is not code-signed.
 
-Development builds (`cargo run`) can check for updates but cannot install them.
+Development builds (`cargo run`) can check for updates but cannot install them,
+including automatic updates.
 
 ## Build from source
 

@@ -49,7 +49,7 @@ const SIMPLE_MIN_WINDOW_SIZE: [f32; 2] = [380.0, 218.0];
 const UNIFIED_WINDOW_SIZE: [f32; 2] = [900.0, 580.0];
 const UNIFIED_MIN_WINDOW_SIZE: [f32; 2] = [800.0, 500.0];
 /// Height of the in-app title bar, in egui points. Window sizing adds this
-/// on top of the content size whenever the custom title bar is enabled.
+/// on top of the content size.
 const CUSTOM_TITLEBAR_HEIGHT: f32 = 36.0;
 const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
 /// Cap on the two workbench panes so a tall tiled window does not stretch two
@@ -646,18 +646,19 @@ pub struct GuiApp {
     row_titles: Vec<Option<String>>,
     applied_scale: Option<f32>,
     simple_mode: bool,
-    custom_titlebar: bool,
     titlebar_icon: Option<egui::TextureHandle>,
     settings_open: bool,
     always_on_top: bool,
     minimize_to_tray: bool,
     check_updates: bool,
+    auto_update: bool,
     chat_experimental: bool,
     chat: ChatUi,
     update: UpdateState,
     update_events: Receiver<UpdateEvent>,
     update_sender: Sender<UpdateEvent>,
     auto_check_pending: bool,
+    auto_install_pending: bool,
     auto_check_at: Option<Instant>,
     confirm_update: bool,
     start_hidden: bool,
@@ -865,7 +866,6 @@ impl GuiApp {
             row_titles: build_row_titles(lang),
             applied_scale: None,
             simple_mode: config.simple_mode,
-            custom_titlebar: config.custom_titlebar,
             titlebar_icon,
             settings_open: false,
             // Keep the saved preference on unsupported sessions (Wayland) so
@@ -873,12 +873,14 @@ impl GuiApp {
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
+            auto_update: config.auto_update,
             chat_experimental: config.chat_experimental,
             chat: ChatUi::new(),
             update: UpdateState::Idle,
             update_events,
             update_sender,
             auto_check_pending: false,
+            auto_install_pending: false,
             auto_check_at: (config.check_updates && update_supported())
                 .then(|| Instant::now() + Duration::from_secs(1)),
             confirm_update: false,
@@ -1189,6 +1191,7 @@ impl GuiApp {
             match event {
                 UpdateEvent::Checked(result) => {
                     let automatic = std::mem::take(&mut self.auto_check_pending);
+                    self.auto_install_pending = false;
                     self.update = match result {
                         Ok(Some(release)) => UpdateState::Available(release),
                         Ok(None) => UpdateState::UpToDate,
@@ -1201,6 +1204,13 @@ impl GuiApp {
                             UpdateState::Failed(self.fill(Key::UpdateCheckFailed, &[error]))
                         }
                     };
+                    if automatic
+                        && self.auto_update
+                        && matches!(self.update, UpdateState::Available(_))
+                    {
+                        self.auto_install_pending = true;
+                        self.start_update_download(ctx);
+                    }
                 }
                 UpdateEvent::Progress(fraction) => {
                     if let UpdateState::Downloading { progress } = &mut self.update {
@@ -1208,13 +1218,21 @@ impl GuiApp {
                     }
                 }
                 UpdateEvent::Downloaded(result) => {
-                    self.update = match result {
-                        Ok((release, path)) => UpdateState::Ready { release, path },
-                        Err((release, error)) => {
-                            self.notice = Some(self.fill(Key::UpdateDownloadFailed, &[error]));
-                            UpdateState::Available(release)
+                    let automatic = std::mem::take(&mut self.auto_install_pending);
+                    match result {
+                        Ok((release, path)) => {
+                            self.update = UpdateState::Ready { release, path };
+                            if automatic && self.auto_update && !cfg!(debug_assertions) {
+                                self.install_update(ctx);
+                            }
                         }
-                    };
+                        Err((release, error)) => {
+                            if !automatic {
+                                self.notice = Some(self.fill(Key::UpdateDownloadFailed, &[error]));
+                            }
+                            self.update = UpdateState::Available(release);
+                        }
+                    }
                 }
             }
         }
@@ -1286,8 +1304,11 @@ impl GuiApp {
             });
 
         if let Err(error) = spawned {
-            let detail = format!("{error}");
-            self.notice = Some(self.fill(Key::UpdateDownloadFailed, &[detail]));
+            let automatic = std::mem::take(&mut self.auto_install_pending);
+            if !automatic {
+                let detail = format!("{error}");
+                self.notice = Some(self.fill(Key::UpdateDownloadFailed, &[detail]));
+            }
             self.update = UpdateState::Available(fallback);
         }
     }
@@ -1506,6 +1527,39 @@ impl GuiApp {
                 enabled != self.check_updates
             },
         );
+        if startup_changed {
+            self.check_updates = enabled;
+            if enabled {
+                self.auto_check_at = Some(Instant::now());
+            } else {
+                self.auto_check_at = None;
+                self.auto_update = false;
+                self.auto_install_pending = false;
+            }
+            self.save_config();
+        }
+
+        let mut auto_update = self.auto_update;
+        let auto_update_changed = ui
+            .add_enabled_ui(self.check_updates, |ui| {
+                compact_choice_row(
+                    ui,
+                    self.t(Key::UpdateAuto),
+                    self.t(Key::UpdateAutoHint),
+                    |ui| {
+                        widgets::checkbox(ui, &mut auto_update, self.t(Key::Enabled));
+                        auto_update != self.auto_update
+                    },
+                )
+            })
+            .inner;
+        if auto_update_changed {
+            self.auto_update = auto_update;
+            if !auto_update {
+                self.auto_install_pending = false;
+            }
+            self.save_config();
+        }
 
         // Only an available update adds the action row. Keeping it below the
         // startup toggle avoids squeezing two buttons against a long label in
@@ -1545,16 +1599,6 @@ impl GuiApp {
                     }
                 });
             });
-        }
-
-        if startup_changed {
-            self.check_updates = enabled;
-            if enabled {
-                self.auto_check_at = Some(Instant::now());
-            } else {
-                self.auto_check_at = None;
-            }
-            self.save_config();
         }
 
         if cfg!(debug_assertions) && show_install {
@@ -1773,10 +1817,10 @@ impl GuiApp {
                 interface_scale: self.interface_scale,
                 language: self.language,
                 simple_mode: self.simple_mode,
-                custom_titlebar: self.custom_titlebar,
                 always_on_top: self.always_on_top,
                 minimize_to_tray: self.minimize_to_tray,
                 check_updates: self.check_updates,
+                auto_update: self.auto_update,
                 chat_experimental: self.chat_experimental,
                 profiles: self.profiles.clone(),
                 active_profile: self.active_profile.clone(),
@@ -1904,7 +1948,7 @@ impl GuiApp {
 
     fn apply_auto_scale(&mut self, ctx: &egui::Context) {
         let monitor = ctx.input(|input| input.viewport().monitor_size);
-        let size = window_size(self.simple_mode, self.custom_titlebar);
+        let size = window_size(self.simple_mode);
         let current = ctx.zoom_factor();
         let scale = if self.interface_scale > 0.0 {
             manual_scale_for(monitor, current, size, self.interface_scale)
@@ -1924,12 +1968,7 @@ impl GuiApp {
         // its designed points after zooming.
         if self.applied_scale != Some(scale) {
             self.applied_scale = Some(scale);
-            set_viewport_size(
-                ctx,
-                size,
-                min_window_size(self.simple_mode, self.custom_titlebar),
-                scale,
-            );
+            set_viewport_size(ctx, size, min_window_size(self.simple_mode), scale);
         }
     }
 
@@ -1946,30 +1985,7 @@ impl GuiApp {
         }
 
         let scale = ctx.zoom_factor();
-        set_viewport_size(
-            ctx,
-            window_size(simple, self.custom_titlebar),
-            min_window_size(simple, self.custom_titlebar),
-            scale,
-        );
-    }
-
-    fn set_custom_titlebar(&mut self, ctx: &egui::Context, enabled: bool) {
-        if self.custom_titlebar == enabled {
-            return;
-        }
-
-        self.custom_titlebar = enabled;
-        self.save_config();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!enabled));
-        let scale = ctx.zoom_factor();
-        set_viewport_size(
-            ctx,
-            window_size(self.simple_mode, enabled),
-            min_window_size(self.simple_mode, enabled),
-            scale,
-        );
-        ctx.request_repaint();
+        set_viewport_size(ctx, window_size(simple), min_window_size(simple), scale);
     }
 
     fn set_always_on_top(&mut self, ctx: &egui::Context, enabled: bool) {
@@ -2159,9 +2175,10 @@ impl GuiApp {
         theme::set_glass_opacity(ctx, 55);
         self.interface_scale = 0.0;
         self.set_simple_mode(ctx, false);
-        self.set_custom_titlebar(ctx, true);
         self.set_always_on_top(ctx, false);
         self.check_updates = true;
+        self.auto_update = false;
+        self.auto_install_pending = false;
         self.chat_experimental = false;
         self.language = Language::Auto;
         self.lang = self.language.resolve();
@@ -2402,7 +2419,7 @@ impl GuiApp {
     /// Invisible resize borders for the frameless window. They sit on their
     /// own layer so they work even though the central panel fills the window.
     fn draw_resize_handles(&self, ctx: &egui::Context) {
-        if !self.custom_titlebar || ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+        if ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
             return;
         }
 
@@ -3725,7 +3742,7 @@ impl GuiApp {
         } else {
             None
         };
-        // Notices and errors live right under the app name in the hero
+        // Notices and errors live right under the headline in the hero
         // subtitle so they never push the controls around or need a separate
         // strip in any layout.
         let notice = if self.notice_visible() {
@@ -3758,16 +3775,17 @@ impl GuiApp {
             }
         });
 
-        // Advanced carries the product name as its headline and keeps the
-        // session state as a compact line, so the brand is back without adding
-        // another row to the card.
-        let show_brand = !self.simple_mode;
-        let display_title = if show_brand {
-            "V-AutoClicker"
+        // The title bar already carries the product name. In the unified
+        // header, use the freed headline for the global key hint and keep the
+        // session state on the status line below it.
+        let keybind_hint = if self.simple_mode {
+            None
         } else {
-            title.as_str()
+            self.keybind_hint()
         };
-        let subtitle = if show_brand && notice.is_none() {
+        let display_title = keybind_hint.as_deref().unwrap_or(title.as_str());
+        let show_keybind_hint = keybind_hint.is_some();
+        let subtitle = if show_keybind_hint && notice.is_none() {
             format!("{title} · {description}")
         } else {
             description_text.to_string()
@@ -3809,7 +3827,11 @@ impl GuiApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(display_title)
-                                            .font(theme::sans_semibold(17.0))
+                                            .font(theme::sans_semibold(if show_keybind_hint {
+                                                14.0
+                                            } else {
+                                                17.0
+                                            }))
                                             .color(theme::text()),
                                     )
                                     .truncate(),
@@ -3817,9 +3839,7 @@ impl GuiApp {
                             },
                         )
                         .inner;
-                    if !show_brand {
-                        let _ = title_response.on_hover_text(display_title);
-                    }
+                    let _ = title_response.on_hover_text(display_title);
 
                     ui.add_space(5.0);
                     let response = ui
@@ -3839,7 +3859,7 @@ impl GuiApp {
                             )
                         })
                         .inner;
-                    if show_brand {
+                    if show_keybind_hint {
                         response.on_hover_text(&subtitle);
                     } else if let Some((_, text)) = &notice {
                         response.on_hover_text(text);
@@ -3847,6 +3867,10 @@ impl GuiApp {
                 },
             );
         });
+    }
+
+    fn keybind_hint(&self) -> Option<String> {
+        format_keybind_hint(&self.hotkey, &self.hold_hotkey, self.lang)
     }
 
     fn notice_data(&self) -> (Color32, &'static str, Cow<'_, str>) {
@@ -6225,7 +6249,6 @@ impl GuiApp {
         let loaded = config::load();
         let config = loaded.config;
         let simple_changed = self.simple_mode != config.simple_mode;
-        let titlebar_changed = self.custom_titlebar != config.custom_titlebar;
         let on_top_changed = self.always_on_top != config.always_on_top;
         let hotkey_changed = self.hotkey != config.hotkey;
         let hold_hotkey_changed = self.hold_hotkey != config.hold_hotkey;
@@ -6242,11 +6265,12 @@ impl GuiApp {
         self.language = config.language;
         self.lang = self.language.resolve();
         self.simple_mode = config.simple_mode;
-        self.custom_titlebar = config.custom_titlebar;
         self.settings_open = false;
         self.always_on_top = config.always_on_top;
         self.minimize_to_tray = config.minimize_to_tray;
         self.check_updates = config.check_updates;
+        self.auto_update = config.auto_update;
+        self.auto_install_pending = false;
         self.chat_experimental = config.chat_experimental;
         self.profiles = config.profiles;
         self.active_profile = config.active_profile;
@@ -6271,15 +6295,12 @@ impl GuiApp {
         theme::set_reduce_motion(ctx, config.reduce_motion);
         theme::set_glass_opacity(ctx, config.glass_opacity);
         self.apply_theme(ctx, config.theme);
-        if titlebar_changed {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!self.custom_titlebar));
-        }
-        if simple_changed || titlebar_changed {
+        if simple_changed {
             let scale = ctx.zoom_factor();
             set_viewport_size(
                 ctx,
-                window_size(self.simple_mode, self.custom_titlebar),
-                min_window_size(self.simple_mode, self.custom_titlebar),
+                window_size(self.simple_mode),
+                min_window_size(self.simple_mode),
                 scale,
             );
         }
@@ -6476,7 +6497,6 @@ impl GuiApp {
                 Key::RowLanguage,
                 Key::RowInterfaceScale,
                 Key::RowTheme,
-                Key::RowCustomTitlebar,
                 Key::RowRandomTheme,
                 Key::RowReduceMotion,
                 Key::RowHighContrast,
@@ -6486,6 +6506,7 @@ impl GuiApp {
                 Key::RowMinimizeTray,
                 Key::RowVersion,
                 Key::UpdateCheckOnStart,
+                Key::UpdateAuto,
                 Key::ChatExperimental,
             ],
         );
@@ -6529,20 +6550,6 @@ impl GuiApp {
 
         self.refresh_theme_thumbs(ui.ctx());
         self.draw_theme_choice_row(ui, Key::RowTheme, Key::HintTheme, self.theme);
-
-        let mut custom_titlebar = self.custom_titlebar;
-        let titlebar_changed = compact_choice_row(
-            ui,
-            self.t(Key::RowCustomTitlebar),
-            self.t(Key::HintCustomTitlebar),
-            |ui| {
-                widgets::checkbox(ui, &mut custom_titlebar, self.t(Key::Enabled));
-                custom_titlebar != self.custom_titlebar
-            },
-        );
-        if titlebar_changed {
-            self.set_custom_titlebar(ui.ctx(), custom_titlebar);
-        }
 
         let mut random_theme = self.random_theme_on_start;
         let random_changed = compact_choice_row(
@@ -8561,9 +8568,7 @@ impl egui_software_backend::App for GuiApp {
 
         theme::paint_backdrop(ui);
 
-        if self.custom_titlebar {
-            self.draw_custom_titlebar(ui);
-        }
+        self.draw_custom_titlebar(ui);
 
         let unified = !self.simple_mode;
 
@@ -8590,9 +8595,7 @@ impl egui_software_backend::App for GuiApp {
                 }
             });
 
-        if self.custom_titlebar {
-            self.draw_resize_handles(ui.ctx());
-        }
+        self.draw_resize_handles(ui.ctx());
 
         if unified {
             self.draw_unified_settings(ui.ctx());
@@ -8652,14 +8655,14 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
     // be known before the window is created.
     let loaded = config::load();
     let start_hidden = start_hidden && super::tray::SUPPORTED && loaded.config.minimize_to_tray;
-    let window = window_size(loaded.config.simple_mode, loaded.config.custom_titlebar);
-    let min_window = min_window_size(loaded.config.simple_mode, loaded.config.custom_titlebar);
+    let window = window_size(loaded.config.simple_mode);
+    let min_window = min_window_size(loaded.config.simple_mode);
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(window)
         .with_min_inner_size(min_window)
         .with_title("V-AutoClicker")
-        .with_decorations(!loaded.config.custom_titlebar)
+        .with_decorations(false)
         .with_visible(!start_hidden);
     #[cfg(target_os = "linux")]
     {
@@ -8798,27 +8801,23 @@ fn tray_state_key(
     hasher.finish()
 }
 
-fn window_size(simple: bool, custom_titlebar: bool) -> [f32; 2] {
+fn window_size(simple: bool) -> [f32; 2] {
     let mut size = if simple {
         SIMPLE_WINDOW_SIZE
     } else {
         UNIFIED_WINDOW_SIZE
     };
-    if custom_titlebar {
-        size[1] += CUSTOM_TITLEBAR_HEIGHT;
-    }
+    size[1] += CUSTOM_TITLEBAR_HEIGHT;
     size
 }
 
-fn min_window_size(simple: bool, custom_titlebar: bool) -> [f32; 2] {
+fn min_window_size(simple: bool) -> [f32; 2] {
     let mut size = if simple {
         SIMPLE_MIN_WINDOW_SIZE
     } else {
         UNIFIED_MIN_WINDOW_SIZE
     };
-    if custom_titlebar {
-        size[1] += CUSTOM_TITLEBAR_HEIGHT;
-    }
+    size[1] += CUSTOM_TITLEBAR_HEIGHT;
     size
 }
 
@@ -9875,6 +9874,27 @@ fn hotkey_label(combo: &str) -> String {
         .unwrap_or_else(|_| combo.to_ascii_uppercase())
 }
 
+/// Compact shortcut reminder shown in the unified header once the product
+/// name lives only in the custom title bar.
+fn format_keybind_hint(toggle: &str, hold: &str, lang: Lang) -> Option<String> {
+    let mut parts = Vec::new();
+    if !toggle.trim().is_empty() {
+        parts.push(format!(
+            "{} — {}",
+            hotkey_label(toggle),
+            i18n::tr(lang, Key::RowToggleHotkey)
+        ));
+    }
+    if !hold.trim().is_empty() {
+        parts.push(format!(
+            "{} — {}",
+            hotkey_label(hold),
+            i18n::tr(lang, Key::RowHoldHotkey)
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 /// One inline metric for the compact unified top bar.
 fn compact_metric(
     ui: &mut Ui,
@@ -10009,19 +10029,52 @@ mod tests {
     }
 
     #[test]
-    fn window_sizes_follow_simple_mode_and_titlebar() {
-        assert_eq!(window_size(false, false), UNIFIED_WINDOW_SIZE);
-        assert_eq!(min_window_size(false, false), UNIFIED_MIN_WINDOW_SIZE);
-        assert_eq!(window_size(true, false), SIMPLE_WINDOW_SIZE);
-        assert_eq!(min_window_size(true, false), SIMPLE_MIN_WINDOW_SIZE);
+    fn window_sizes_include_the_custom_titlebar() {
         assert_eq!(
-            window_size(false, true)[1],
-            UNIFIED_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            window_size(false),
+            [
+                UNIFIED_WINDOW_SIZE[0],
+                UNIFIED_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            ]
         );
         assert_eq!(
-            min_window_size(true, true)[1],
-            SIMPLE_MIN_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            min_window_size(false),
+            [
+                UNIFIED_MIN_WINDOW_SIZE[0],
+                UNIFIED_MIN_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            ]
         );
+        assert_eq!(
+            window_size(true),
+            [
+                SIMPLE_WINDOW_SIZE[0],
+                SIMPLE_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            ]
+        );
+        assert_eq!(
+            min_window_size(true),
+            [
+                SIMPLE_MIN_WINDOW_SIZE[0],
+                SIMPLE_MIN_WINDOW_SIZE[1] + CUSTOM_TITLEBAR_HEIGHT
+            ]
+        );
+    }
+
+    #[test]
+    fn keybind_hint_lists_configured_shortcuts() {
+        assert_eq!(
+            format_keybind_hint("f6", "f7", Lang::Ru).unwrap(),
+            "F6 — Переключение · F7 — Удержание"
+        );
+        assert_eq!(
+            format_keybind_hint("f6", "", Lang::En).unwrap(),
+            "F6 — Toggle"
+        );
+        assert_eq!(
+            format_keybind_hint("", "alt+space", Lang::En).unwrap(),
+            "ALT + SPACE — Hold"
+        );
+        assert_eq!(format_keybind_hint("", "", Lang::En), None);
     }
 
     #[test]

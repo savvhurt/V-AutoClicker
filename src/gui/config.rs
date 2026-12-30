@@ -425,10 +425,10 @@ pub struct Config {
     pub interface_scale: f32,
     pub language: Language,
     pub simple_mode: bool,
-    pub custom_titlebar: bool,
     pub always_on_top: bool,
     pub minimize_to_tray: bool,
     pub check_updates: bool,
+    pub auto_update: bool,
     pub chat_experimental: bool,
     pub profiles: Vec<Profile>,
     pub active_profile: ActiveProfile,
@@ -450,10 +450,10 @@ impl Default for Config {
             interface_scale: 0.0,
             language: Language::Auto,
             simple_mode: false,
-            custom_titlebar: true,
             always_on_top: false,
             minimize_to_tray: false,
             check_updates: true,
+            auto_update: false,
             chat_experimental: false,
             profiles: Vec::new(),
             active_profile: ActiveProfile::Preset(Preset::Default),
@@ -577,14 +577,14 @@ struct PersistedSettings {
     language: String,
     #[serde(default)]
     simple_mode: bool,
-    #[serde(default = "default_custom_titlebar")]
-    custom_titlebar: bool,
     #[serde(default)]
     always_on_top: bool,
     #[serde(default)]
     minimize_to_tray: bool,
     #[serde(default = "default_check_updates")]
     check_updates: bool,
+    #[serde(default)]
+    auto_update: bool,
     #[serde(default)]
     chat_experimental: bool,
     #[serde(default)]
@@ -611,10 +611,10 @@ impl PersistedSettings {
             interface_scale: config.interface_scale,
             language: config.language.as_str().to_string(),
             simple_mode: config.simple_mode,
-            custom_titlebar: config.custom_titlebar,
             always_on_top: config.always_on_top,
             minimize_to_tray: config.minimize_to_tray,
             check_updates: config.check_updates,
+            auto_update: config.check_updates && config.auto_update,
             chat_experimental: config.chat_experimental,
             active_profile: config.active_profile.encode(),
             profiles: config.profiles.iter().map(PersistedProfile::new).collect(),
@@ -789,10 +789,6 @@ fn default_language() -> String {
 }
 
 fn default_check_updates() -> bool {
-    true
-}
-
-fn default_custom_titlebar() -> bool {
     true
 }
 
@@ -1024,10 +1020,10 @@ fn parse_config(text: &str) -> Result<Loaded> {
         interface_scale,
         language,
         simple_mode: persisted.simple_mode,
-        custom_titlebar: persisted.custom_titlebar,
         always_on_top: persisted.always_on_top,
         minimize_to_tray: persisted.minimize_to_tray,
         check_updates: persisted.check_updates,
+        auto_update: persisted.check_updates && persisted.auto_update,
         chat_experimental: persisted.chat_experimental,
         profiles,
         active_profile,
@@ -1577,10 +1573,10 @@ mod tests {
             interface_scale: 1.25,
             language: Language::De,
             simple_mode: true,
-            custom_titlebar: false,
             always_on_top: true,
             minimize_to_tray: true,
             check_updates: false,
+            auto_update: false,
             chat_experimental: true,
             profiles: vec![
                 Profile::new(
@@ -1656,10 +1652,10 @@ mod tests {
         assert_eq!(parsed.click.random_interval_ms, DEFAULT_RANDOM_INTERVAL_MS);
         assert_eq!(parsed.click.spread_px, 24);
         assert!(parsed.simple_mode);
-        assert!(!parsed.custom_titlebar);
         assert!(parsed.always_on_top);
         assert!(parsed.minimize_to_tray);
         assert!(!parsed.check_updates);
+        assert!(!parsed.auto_update);
         assert_eq!(parsed.profiles.len(), 2);
         assert_eq!(parsed.active_profile, "user:Работа");
         assert_eq!(parsed.sessions.len(), 2);
@@ -1697,31 +1693,55 @@ mod tests {
 
         let persisted: PersistedSettings = toml::from_str(text).unwrap();
         assert!(!persisted.simple_mode);
-        assert!(persisted.custom_titlebar);
         assert!(!persisted.always_on_top);
         assert!(!persisted.random_theme_on_start);
         assert!(!persisted.high_contrast);
         assert_eq!(persisted.interface_scale, 0.0);
         assert!(persisted.check_updates);
+        assert!(!persisted.auto_update);
     }
 
     #[test]
-    fn old_configs_keep_the_custom_titlebar_enabled_by_default() {
-        let text = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n";
-        let loaded = parse_config(text).unwrap();
-        assert!(loaded.config.custom_titlebar);
-        assert!(Config::default().custom_titlebar);
-        let default_text = serialize(&Config::default()).unwrap();
-        assert!(default_text.contains("custom_titlebar = true"));
-        assert!(parse_config(&default_text).unwrap().config.custom_titlebar);
+    fn auto_update_requires_startup_checks() {
+        assert!(Config::default().check_updates);
+        assert!(!Config::default().auto_update);
 
-        let text = format!("{text}custom_titlebar = false\n");
+        let mut config = Config {
+            auto_update: true,
+            ..Config::default()
+        };
+        let text = serialize(&config).unwrap();
+        assert!(text.contains("auto_update = true"));
+        assert!(parse_config(&text).unwrap().config.auto_update);
+
+        config.check_updates = false;
+        let text = serialize(&config).unwrap();
         let loaded = parse_config(&text).unwrap();
-        assert!(!loaded.config.custom_titlebar);
-        let text = serialize(&loaded.config).unwrap();
-        assert!(text.contains("custom_titlebar = false"));
-        let reloaded = parse_config(&text).unwrap();
-        assert!(!reloaded.config.custom_titlebar);
+        assert!(!loaded.config.check_updates);
+        assert!(!loaded.config.auto_update);
+
+        let legacy = "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\n";
+        let loaded = parse_config(legacy).unwrap();
+        assert!(loaded.config.check_updates);
+        assert!(!loaded.config.auto_update);
+    }
+
+    #[test]
+    fn legacy_custom_titlebar_setting_is_ignored_on_load() {
+        let text =
+            "cps = 50\nbutton = \"left\"\nhold_ms = 10\njitter_pct = 0\ncustom_titlebar = false\n";
+        let loaded = parse_config(text).unwrap();
+        assert!(loaded.warning.is_none());
+        assert!(
+            !serialize(&loaded.config)
+                .unwrap()
+                .contains("custom_titlebar")
+        );
+        assert!(
+            !serialize(&Config::default())
+                .unwrap()
+                .contains("custom_titlebar")
+        );
     }
 
     #[test]
