@@ -98,7 +98,6 @@ impl Hotkey {
         }
     }
 
-    #[cfg(windows)]
     pub(crate) fn vk(&self) -> u32 {
         self.vk
     }

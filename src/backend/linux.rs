@@ -759,10 +759,20 @@ pub(crate) fn spawn_hotkey(
 ) -> Result<()> {
     if is_wayland() {
         use super::linux_portal::StartError;
-        match super::linux_portal::spawn_hotkey(shared, toggle, hold) {
+        match super::linux_portal::spawn_hotkey(shared.clone(), toggle.clone(), hold.clone()) {
             Ok(()) => Ok(()),
-            Err(StartError::Unavailable(error)) => {
-                bail!("the desktop portal has no global shortcuts: {error}")
+            Err(StartError::Unavailable(portal_error)) => {
+                match super::linux_evdev::spawn_hotkey(shared.clone(), toggle, hold) {
+                    Ok(()) => {
+                        shared.set_hotkey_fallback(format!(
+                            "desktop portal unavailable: {portal_error}"
+                        ));
+                        Ok(())
+                    }
+                    Err(evdev_error) => bail!(
+                        "the desktop portal has no global shortcuts ({portal_error}); input-device hotkeys failed: {evdev_error}"
+                    ),
+                }
             }
             Err(StartError::Failed(error)) => bail!("{error}"),
         }
@@ -1640,10 +1650,21 @@ pub(super) fn drain_wake(mut wake: &UnixStream) {
 
 pub fn hotkey_supported() -> bool {
     if is_wayland() {
-        super::linux_portal::availability().is_ok()
+        super::linux_portal::availability().is_ok() || super::linux_evdev::availability().is_ok()
     } else {
         has_display()
     }
+}
+
+/// Why Wayland fell back to a manual compositor binding, for status and diagnostics.
+pub fn manual_hotkey_reason() -> String {
+    let portal = super::linux_portal::availability()
+        .err()
+        .unwrap_or_else(|| "available".to_string());
+    let evdev = super::linux_evdev::availability()
+        .err()
+        .unwrap_or_else(|| "available".to_string());
+    format!("desktop portal: {portal}; input devices: {evdev}")
 }
 
 pub fn target_supported() -> bool {

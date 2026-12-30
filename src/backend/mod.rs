@@ -79,9 +79,9 @@ fn platform_target_supported() -> bool {
 }
 
 /// Whether this display session can register global hotkeys natively.
-/// Windows always can; Linux uses X11 grabs or the Wayland GlobalShortcuts
-/// portal, and leaves global shortcuts to the compositor when neither is
-/// available.
+/// Windows always can; Linux uses X11 grabs, or the Wayland portal/input-device
+/// fallback chain, and leaves global shortcuts to the compositor only when
+/// neither is available.
 pub fn hotkey_supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(platform_hotkey_supported)
@@ -320,6 +320,8 @@ pub fn create() -> Result<Box<dyn Backend>> {
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+mod linux_evdev;
 #[cfg(target_os = "linux")]
 mod linux_portal;
 

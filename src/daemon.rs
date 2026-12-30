@@ -126,6 +126,12 @@ pub fn run_daemon(args: DaemonArgs) -> Result<()> {
     }
     let listener = ipc::create_listener().context("failed to create the control socket")?;
 
+    #[cfg(target_os = "linux")]
+    if !native_hotkeys && backend::linux::is_wayland() {
+        shared.set_hotkey_backend("compositor");
+        shared.set_hotkey_fallback(backend::linux::manual_hotkey_reason());
+    }
+
     if native_hotkeys {
         if let Some(toggle) = hotkey {
             match backend::spawn_hotkey(shared.clone(), toggle, hold_hotkey) {
