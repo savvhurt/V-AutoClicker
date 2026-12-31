@@ -3374,7 +3374,6 @@ impl GuiApp {
         // must not consume it while lowering the settings modal first.
         let blocked_by_modal = self.overlay_modal_open();
         let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
-        let close_label = i18n::title_case(self.t(Key::SettingsClose));
         let inner_width = modal_width(ctx, UNIFIED_SETTINGS_MODAL_WIDTH);
         let wide = inner_width >= SETTINGS_WIDE_BREAKPOINT;
 
@@ -3470,65 +3469,58 @@ impl GuiApp {
                     });
             }
 
-            ui.add_space(8.0);
-            row_divider(ui);
-            ui.add_space(8.0);
             #[cfg(not(windows))]
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                ui.painter().circle_filled(
-                    dot.center(),
-                    3.0,
-                    if self.online {
-                        theme::accent()
+            {
+                ui.add_space(8.0);
+                row_divider(ui);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                    ui.painter().circle_filled(
+                        dot.center(),
+                        3.0,
+                        if self.online {
+                            theme::accent()
+                        } else {
+                            theme::dim()
+                        },
+                    );
+                    let status = i18n::title_case(self.t(if self.online {
+                        Key::DaemonRunning
                     } else {
-                        theme::dim()
-                    },
-                );
-                let status = i18n::title_case(self.t(if self.online {
-                    Key::DaemonRunning
-                } else {
-                    Key::DaemonStopped
-                }));
-                let response = ui.label(
-                    RichText::new(status)
-                        .font(theme::sans_medium(10.5))
-                        .color(theme::muted()),
-                );
-                if let Some(reason) = &self.offline_reason {
-                    let _ = response.on_hover_text(reason);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_enabled_ui(self.online, |ui| {
-                        let label = i18n::title_case(self.t(Key::QuitDaemon));
-                        if widgets::text_button(ui, &label, theme::muted(), theme::danger())
-                            .clicked()
-                        {
-                            quit = true;
-                        }
+                        Key::DaemonStopped
+                    }));
+                    let response = ui.label(
+                        RichText::new(status)
+                            .font(theme::sans_medium(10.5))
+                            .color(theme::muted()),
+                    );
+                    if let Some(reason) = &self.offline_reason {
+                        let _ = response.on_hover_text(reason);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_enabled_ui(self.online, |ui| {
+                            let label = i18n::title_case(self.t(Key::QuitDaemon));
+                            if widgets::text_button(ui, &label, theme::muted(), theme::danger())
+                                .clicked()
+                            {
+                                quit = true;
+                            }
+                        });
                     });
                 });
-            });
+            }
 
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if !wide {
-                    ui.label(
-                        RichText::new(format!("V-AutoClicker · {}", settings_version_text()))
-                            .font(theme::mono(9.5))
-                            .color(theme::dim()),
-                    )
-                    .on_hover_text(self.t(Key::RowVersion));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::text_button(ui, &close_label, theme::muted(), theme::text())
-                        .clicked()
-                    {
-                        close = true;
-                    }
-                });
-            });
+            if !wide {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("V-AutoClicker · {}", settings_version_text()))
+                        .font(theme::mono(9.5))
+                        .color(theme::dim()),
+                )
+                .on_hover_text(self.t(Key::RowVersion));
+            }
         });
 
         if !blocked_by_modal && modal.should_close() {
