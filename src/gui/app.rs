@@ -202,7 +202,6 @@ enum UpdateEvent {
 
 struct SliderSpec {
     range: std::ops::RangeInclusive<f64>,
-    logarithmic: bool,
     step: f64,
     decimals: usize,
 }
@@ -856,6 +855,16 @@ impl HeaderControls {
         }
         width + self.gap * (buttons - 1) as f32
     }
+}
+
+/// Label of the layout switch shows the layout that is currently active.
+fn layout_toggle_label(lang: Lang, simple_mode: bool) -> String {
+    let key = if simple_mode {
+        Key::ModeSimple
+    } else {
+        Key::ModeUnified
+    };
+    i18n::title_case(i18n::tr(lang, key))
 }
 
 #[derive(Default)]
@@ -3049,7 +3058,7 @@ impl GuiApp {
         }
 
         gap(&mut controls);
-        let layout_label = i18n::title_case(self.t(Key::ModeSimple));
+        let layout_label = layout_toggle_label(self.lang, self.simple_mode);
         if widgets::layout_toggle(&mut controls, &layout_label)
             .on_hover_text(self.t(Key::HintLayout))
             .clicked()
@@ -3845,7 +3854,6 @@ impl GuiApp {
                     &mut draft.random_interval_ms,
                     SliderSpec {
                         range: MIN_RANDOM_INTERVAL_MS as f64..=MAX_RANDOM_INTERVAL_MS as f64,
-                        logarithmic: true,
                         step: 1.0,
                         decimals: 0,
                     },
@@ -3873,7 +3881,6 @@ impl GuiApp {
                     &mut draft.cps,
                     SliderSpec {
                         range: 1.0..=1000.0,
-                        logarithmic: false,
                         step: 1.0,
                         decimals: 0,
                     },
@@ -4304,7 +4311,6 @@ impl GuiApp {
                 &mut draft.random_interval_ms,
                 SliderSpec {
                     range: MIN_RANDOM_INTERVAL_MS as f64..=MAX_RANDOM_INTERVAL_MS as f64,
-                    logarithmic: true,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4328,7 +4334,6 @@ impl GuiApp {
                 &mut draft.cps,
                 SliderSpec {
                     range: 1.0..=1000.0,
-                    logarithmic: false,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4357,7 +4362,6 @@ impl GuiApp {
                 &mut draft.hold_ms,
                 SliderSpec {
                     range: 1.0..=5000.0,
-                    logarithmic: true,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4371,7 +4375,6 @@ impl GuiApp {
                 &mut draft.jitter_pct,
                 SliderSpec {
                     range: 0.0..=100.0,
-                    logarithmic: false,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4408,7 +4411,6 @@ impl GuiApp {
             &mut draft.delay_ms,
             SliderSpec {
                 range: 0.0..=MAX_DELAY_MS,
-                logarithmic: false,
                 step: 10.0,
                 decimals: 0,
             },
@@ -4647,7 +4649,6 @@ impl GuiApp {
                 &mut draft.point_interval_ms,
                 SliderSpec {
                     range: 1.0..=MAX_POINT_INTERVAL_MS as f64,
-                    logarithmic: false,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4851,7 +4852,6 @@ impl GuiApp {
                 &mut draft.spread_px,
                 SliderSpec {
                     range: 0.0..=MAX_SPREAD_PX as f64,
-                    logarithmic: false,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -9242,14 +9242,8 @@ fn compact_slider_row_style(
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().slider_width = slider_width;
-                changed |= widgets::parameter_slider(
-                    ui,
-                    value,
-                    spec.range.clone(),
-                    spec.logarithmic,
-                    spec.step,
-                )
-                .changed();
+                changed |=
+                    widgets::parameter_slider(ui, value, spec.range.clone(), spec.step).changed();
             },
         );
 
@@ -9304,7 +9298,7 @@ fn percent_slider(
         .allocate_ui_with_layout(
             Vec2::new(slider_width, ROW_HEIGHT),
             Layout::left_to_right(Align::Center),
-            |ui| widgets::parameter_slider(ui, value, range, false, step).changed(),
+            |ui| widgets::parameter_slider(ui, value, range, step).changed(),
         )
         .inner;
     if gap > 0.0 {
@@ -10683,6 +10677,25 @@ mod tests {
             settings_version_text(),
             format!("v{}", env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    #[test]
+    fn layout_toggle_label_follows_the_active_layout_in_every_language() {
+        for (lang, code) in SETTINGS_TEST_LANGS {
+            let simple = layout_toggle_label(lang, true);
+            let unified = layout_toggle_label(lang, false);
+            assert_eq!(
+                simple,
+                i18n::title_case(i18n::tr(lang, Key::ModeSimple)),
+                "{code}: simple label"
+            );
+            assert_eq!(
+                unified,
+                i18n::title_case(i18n::tr(lang, Key::ModeUnified)),
+                "{code}: unified label"
+            );
+            assert_ne!(simple, unified, "{code}: labels must differ");
+        }
     }
 
     #[test]

@@ -1107,7 +1107,6 @@ pub fn parameter_slider(
     ui: &mut Ui,
     value: &mut f64,
     range: std::ops::RangeInclusive<f64>,
-    logarithmic: bool,
     step: f64,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(
@@ -1122,7 +1121,7 @@ pub fn parameter_slider(
             let left = rect.left() + 9.0;
             let right = rect.right() - 9.0;
             let t = ((position.x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
-            let mut next = from_norm(t, &range, logarithmic);
+            let mut next = from_norm(t, &range);
             if step > 0.0 {
                 next = (next / step).round() * step;
             }
@@ -1134,7 +1133,7 @@ pub fn parameter_slider(
         response.mark_changed();
     }
 
-    let t = to_norm(*value, &range, logarithmic);
+    let t = to_norm(*value, &range);
     let left = rect.left() + 9.0;
     let right = rect.right() - 9.0;
     let center_y = rect.center().y;
@@ -1732,58 +1731,54 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, start: f32, end: f32, strok
     painter.add(Shape::line(points, stroke));
 }
 
-fn to_norm(value: f64, range: &std::ops::RangeInclusive<f64>, logarithmic: bool) -> f32 {
+fn to_norm(value: f64, range: &std::ops::RangeInclusive<f64>) -> f32 {
     let start = *range.start();
     let end = *range.end();
     if end <= start {
         return 0.0;
     }
     let value = value.clamp(start, end);
-
-    let t = if logarithmic && start > 0.0 {
-        (value / start).ln() / (end / start).ln()
-    } else {
-        (value - start) / (end - start)
-    };
-
-    t.clamp(0.0, 1.0) as f32
+    ((value - start) / (end - start)).clamp(0.0, 1.0) as f32
 }
 
-fn from_norm(t: f32, range: &std::ops::RangeInclusive<f64>, logarithmic: bool) -> f64 {
+fn from_norm(t: f32, range: &std::ops::RangeInclusive<f64>) -> f64 {
     let start = *range.start();
     let end = *range.end();
     let t = t.clamp(0.0, 1.0) as f64;
-
-    if logarithmic && start > 0.0 {
-        start * (end / start).powf(t)
-    } else {
-        start + (end - start) * t
-    }
+    start + (end - start) * t
 }
 
 #[cfg(test)]
 mod tests {
     use super::{from_norm, to_norm};
 
-    #[test]
-    fn linear_slider_maps_50_of_1000_near_five_percent() {
-        let range = 1.0..=1000.0;
-        let t = to_norm(50.0, &range, false);
-        assert!((t - 49.0 / 999.0).abs() < 1e-6);
-        assert!((from_norm(t, &range, false) - 50.0).abs() < 1e-6);
+    fn assert_linear(range: std::ops::RangeInclusive<f64>, samples: &[f64]) {
+        let start = *range.start();
+        let end = *range.end();
+        let tolerance = (end - start) * 1e-6 + 1e-6;
+        for &value in samples {
+            let expected = ((value - start) / (end - start)) as f32;
+            let t = to_norm(value, &range);
+            assert!(
+                (t - expected).abs() < 1e-6,
+                "{value} in {start}..={end} maps to {t}, expected {expected}"
+            );
+            assert!((from_norm(t, &range) - value).abs() < tolerance);
+        }
     }
 
     #[test]
-    fn logarithmic_hold_slider_gives_short_presses_room() {
-        let range = 1.0..=5000.0;
-        let t10 = to_norm(10.0, &range, true);
-        let t100 = to_norm(100.0, &range, true);
-        assert!(t10 > 0.25 && t10 < 0.30, "10 ms sits at {t10}");
-        assert!(t100 > t10 + 0.2, "100 ms must be clearly farther along");
-        assert!((from_norm(t10, &range, true) - 10.0).abs() < 1e-6);
-        // Linear scaling would squeeze the whole 1-20 ms range into 0.4% of
-        // the track, which made short holds almost impossible to drag.
-        let linear21 = to_norm(20.0, &range, false);
-        assert!(t10 - to_norm(1.0, &range, true) > linear21);
+    fn every_parameter_slider_maps_linearly() {
+        // Speed, hold, random interval, jitter, delay, sequence interval,
+        // spread and the percent sliders all share the same linear mapping.
+        assert_linear(1.0..=1000.0, &[1.0, 50.0, 500.0, 1000.0]);
+        assert_linear(1.0..=5000.0, &[1.0, 100.0, 2500.0, 5000.0]);
+        assert_linear(10.0..=60000.0, &[10.0, 1000.0, 30000.0, 60000.0]);
+        assert_linear(0.0..=100.0, &[0.0, 25.0, 50.0, 100.0]);
+        assert_linear(0.0..=10000.0, &[0.0, 1000.0, 5000.0, 10000.0]);
+        assert_linear(1.0..=60000.0, &[1.0, 100.0, 30000.0, 60000.0]);
+        assert_linear(0.0..=500.0, &[0.0, 125.0, 250.0, 500.0]);
+        assert_linear(10.0..=100.0, &[10.0, 25.0, 55.0, 100.0]);
+        assert_linear(0.0..=80.0, &[0.0, 20.0, 40.0, 80.0]);
     }
 }

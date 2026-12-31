@@ -54,7 +54,7 @@ Native input · six click modes · 15 themes · one small binary.
 | **Input** | Left, right, middle, back and forward mouse buttons; single, double or triple clicks; keyboard keys with Ctrl/Alt/Shift/Win modifiers. |
 | **Targets** | Fixed coordinates, up to 16 sequence points, random points across every monitor, and `0–500` px random spread. Quick target buttons use screen centre, active-window centre or the clipboard. |
 | **Settings** | Redesigned modal with sidebar tabs — **Hotkeys, Interface, Behavior, Updates, System** — cross-tab search, live-apply controls and the app version in the lower-left corner. |
-| **Hold time** | The hold slider uses a logarithmic scale, so short presses (`1–50 ms`) are as easy to tune as long ones. |
+| **Sliders** | Every slider — speed (`1–1000` CPS), hold time (`1–5000` ms), random interval, delay, jitter, spread and percentages — uses a linear scale across its range. |
 | **Profiles** | Rename, duplicate, export and import portable `.toml` profiles; switch profiles in one click from **Settings → System**. |
 | **Themes** | 15 built-in palettes including **Liquid Glass**, light/dark filters, custom themes with accent, glass, transparency and image backgrounds, portable theme import/export and a high-contrast mode. |
 | **Desktop** | Global toggle and hold-to-click hotkeys, system tray, autostart, minimize to tray and always-on-top (Windows/X11). |
@@ -73,8 +73,8 @@ Clicks are injected with `SendInput` on Windows and `/dev/uinput` on Linux
   `CLICK PARAMETERS` headings to give the workbench more room.
 - **Time limit** — removed preset buttons; enter any duration directly in
   seconds (stored as `duration_secs`, compatible with existing configs).
-- **Better hold tuning** — the hold duration slider is logarithmic across
-  `1–5000 ms`, making both short and long presses comfortable to adjust.
+- **Linear sliders** — speed, hold time and every other slider map linearly
+  across their ranges, so dragging is predictable and values are easy to reach.
 - **Refreshed docs** — compact English and Russian READMEs plus updated
   installation and packaging references.
 
@@ -195,9 +195,11 @@ The GUI has two layouts:
   columns, a top session bar, session history, and the redesigned **Settings**
   dialog.
 
-The speed slider maps `1–1000` CPS linearly so everyday values like 50 CPS are
-comfortable to reach. The layout switch and the **Always on top** pin sit in the
-top-right corner of the session card; the choice is saved in `gui.toml`.
+All sliders, including speed (`1–1000` CPS), hold time, random interval, delay,
+jitter and spread, map linearly across their ranges so dragging is predictable.
+Exact values can also be typed into the adjacent field. The layout switch and
+the **Always on top** pin sit in the top-right corner of the session card; the
+choice is saved in `gui.toml`.
 
 Settings apply live while clicking. The **Time limit** is entered directly in
 seconds (`0` disables it, saved as `duration_secs`); the countdown appears in the
