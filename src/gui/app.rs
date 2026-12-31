@@ -61,6 +61,19 @@ const SETTINGS_SIDEBAR_WIDTH: f32 = 236.0;
 /// Below this modal width the sidebar collapses into chip tabs so the
 /// controls keep their usable row width.
 const SETTINGS_WIDE_BREAKPOINT: f32 = 700.0;
+/// Space kept between the settings dialog and the viewport edges. The dialog
+/// frame itself adds 24 px on every side.
+const SETTINGS_MODAL_MARGIN: f32 = 8.0;
+/// Tallest settings modal, excluding the dialog frame. Larger windows get
+/// extra breathing room instead of stretching the panes indefinitely.
+const SETTINGS_MODAL_MAX_INNER_HEIGHT: f32 = 900.0;
+/// Reserved heights for the footer rows below the settings body. The actual
+/// widgets are measured in the layout tests; a little slack keeps the modal
+/// inside the viewport when fonts round slightly differently per platform.
+const SETTINGS_DAEMON_FOOTER_HEIGHT: f32 = 60.0;
+const SETTINGS_VERSION_FOOTER_HEIGHT: f32 = 26.0;
+const SETTINGS_MIN_BODY_HEIGHT: f32 = 180.0;
+const SETTINGS_MIN_SCROLL_HEIGHT: f32 = 80.0;
 /// Width reserved for the title column. It is wide enough for the longest
 /// translations at the normal font size, and labels wrap instead of running
 /// into the controls when a language needs more room.
@@ -3367,165 +3380,82 @@ impl GuiApp {
         if !self.settings_open {
             return;
         }
-        let mut close = false;
-        #[cfg(not(windows))]
-        let mut quit = false;
         // Escape belongs to the topmost dialog. While another modal is open we
         // must not consume it while lowering the settings modal first.
         let blocked_by_modal = self.overlay_modal_open();
-        let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
-        let inner_width = modal_width(ctx, UNIFIED_SETTINGS_MODAL_WIDTH);
-        let wide = inner_width >= SETTINGS_WIDE_BREAKPOINT;
-
-        let modal = show_modal(ctx, egui::Id::new("unified_settings"), |ui| {
-            ui.set_width(inner_width);
-            ui.horizontal(|ui| {
-                modal_eyebrow(ui, "V-AutoClicker");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(
-                        ui,
-                        widgets::Icon::Close,
-                        self.t(Key::SettingsClose),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        close = true;
-                    }
-                });
-            });
-            ui.add_space(2.0);
-            modal_heading(ui, &settings_label, 22.0);
-            ui.add_space(3.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(self.t(Key::SettingsSubtitle))
-                        .font(theme::sans(11.5))
-                        .color(theme::muted()),
-                )
-                .wrap(),
-            );
-            ui.add_space(8.0);
-            theme::rule(ui);
-            ui.add_space(10.0);
-
-            let body_height = modal_max_height(ui.ctx());
-            if wide {
-                ui.horizontal(|ui| {
-                    let sidebar_inner = body_height - 20.0;
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(SETTINGS_SIDEBAR_WIDTH, body_height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(SETTINGS_SIDEBAR_WIDTH);
-                            ui.set_min_height(body_height);
-                            egui::Frame::new()
-                                .fill(theme::inset())
-                                .corner_radius(egui::CornerRadius::same(14))
-                                .inner_margin(Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.set_min_height(sidebar_inner);
-                                    self.draw_settings_sidebar(ui, sidebar_inner);
-                                });
-                        },
-                    );
-                    ui.add_space(11.0);
-                    let content_width = ui.available_width().max(120.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(content_width, body_height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.set_width(content_width);
-                            ui.set_min_height(body_height);
-                            egui::ScrollArea::vertical()
-                                .id_salt("unified_settings_scroll")
-                                .max_height(body_height)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    self.draw_settings_content(ui, true, body_height);
-                                    ui.add_space(10.0);
-                                });
-                        },
-                    );
-                });
-            } else {
-                self.draw_settings_search_field(ui);
-                ui.add_space(8.0);
-                self.draw_settings_narrow_tabs(ui);
-                ui.add_space(6.0);
-                theme::rule(ui);
-                ui.add_space(8.0);
-                let content_height = (body_height - 100.0).max(120.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("unified_settings_scroll")
-                    .max_height(content_height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.draw_settings_content(ui, false, content_height);
-                        ui.add_space(8.0);
+        let offline_reason = self.offline_reason.clone();
+        let (close, quit, _, _) = show_settings_modal(
+            ctx,
+            self.lang,
+            blocked_by_modal,
+            settings_has_daemon_footer(),
+            self.online,
+            offline_reason.as_deref(),
+            |ui, body_height, wide| {
+                if wide {
+                    ui.horizontal(|ui| {
+                        let sidebar_inner = body_height - 20.0;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(SETTINGS_SIDEBAR_WIDTH, body_height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(SETTINGS_SIDEBAR_WIDTH);
+                                ui.set_min_height(body_height);
+                                egui::Frame::new()
+                                    .fill(theme::inset())
+                                    .corner_radius(egui::CornerRadius::same(14))
+                                    .inner_margin(Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.set_min_height(sidebar_inner);
+                                        self.draw_settings_sidebar(ui, sidebar_inner);
+                                    });
+                            },
+                        );
+                        ui.add_space(11.0);
+                        let content_width = ui.available_width().max(120.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(content_width, body_height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(content_width);
+                                ui.set_min_height(body_height);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("unified_settings_scroll")
+                                    .max_height(body_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        self.draw_settings_content(ui, true, body_height);
+                                        ui.add_space(10.0);
+                                    });
+                            },
+                        );
                     });
-            }
-
-            #[cfg(not(windows))]
-            {
-                ui.add_space(8.0);
-                row_divider(ui);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                    ui.painter().circle_filled(
-                        dot.center(),
-                        3.0,
-                        if self.online {
-                            theme::accent()
-                        } else {
-                            theme::dim()
-                        },
-                    );
-                    let status = i18n::title_case(self.t(if self.online {
-                        Key::DaemonRunning
-                    } else {
-                        Key::DaemonStopped
-                    }));
-                    let response = ui.label(
-                        RichText::new(status)
-                            .font(theme::sans_medium(10.5))
-                            .color(theme::muted()),
-                    );
-                    if let Some(reason) = &self.offline_reason {
-                        let _ = response.on_hover_text(reason);
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_enabled_ui(self.online, |ui| {
-                            let label = i18n::title_case(self.t(Key::QuitDaemon));
-                            if widgets::text_button(ui, &label, theme::muted(), theme::danger())
-                                .clicked()
-                            {
-                                quit = true;
-                            }
+                } else {
+                    let body_top = ui.cursor().top();
+                    self.draw_settings_search_field(ui);
+                    ui.add_space(8.0);
+                    self.draw_settings_narrow_tabs(ui);
+                    ui.add_space(6.0);
+                    theme::rule(ui);
+                    ui.add_space(8.0);
+                    let chrome_height = ui.cursor().top() - body_top;
+                    let content_height =
+                        (body_height - chrome_height).max(SETTINGS_MIN_SCROLL_HEIGHT);
+                    egui::ScrollArea::vertical()
+                        .id_salt("unified_settings_scroll")
+                        .max_height(content_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.draw_settings_content(ui, false, content_height);
+                            ui.add_space(8.0);
                         });
-                    });
-                });
-            }
+                }
+            },
+        );
 
-            if !wide {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("V-AutoClicker · {}", settings_version_text()))
-                        .font(theme::mono(9.5))
-                        .color(theme::dim()),
-                )
-                .on_hover_text(self.t(Key::RowVersion));
-            }
-        });
-
-        if !blocked_by_modal && modal.should_close() {
-            close = true;
-        }
         if close {
             self.settings_open = false;
             self.settings_search.clear();
@@ -3535,6 +3465,8 @@ impl GuiApp {
             self.settings_open = false;
             self.confirm_quit = true;
         }
+        #[cfg(windows)]
+        let _ = quit;
     }
 
     fn draw_settings_search_field(&mut self, ui: &mut Ui) {
@@ -3552,9 +3484,8 @@ impl GuiApp {
         let top = ui.cursor().top();
         self.draw_settings_search_field(ui);
         ui.add_space(10.0);
-        let footer_height = 52.0;
         let used = ui.cursor().top() - top;
-        let nav_height = (height - used - footer_height).max(80.0);
+        let nav_height = settings_sidebar_nav_height(height, used);
         egui::ScrollArea::vertical()
             .id_salt("settings_sidebar_scroll")
             .max_height(nav_height)
@@ -3571,11 +3502,7 @@ impl GuiApp {
                     ui.add_space(4.0);
                 }
             });
-        let used = ui.cursor().top() - top;
-        ui.add_space((height - used - footer_height).max(8.0));
-        theme::rule(ui);
-        ui.add_space(8.0);
-        draw_settings_version(ui, self.t(Key::RowVersion));
+        draw_settings_sidebar_footer(ui, top, height, self.t(Key::RowVersion));
     }
 
     fn draw_settings_narrow_tabs(&mut self, ui: &mut Ui) {
@@ -9424,17 +9351,202 @@ fn compact_integer_row(
 
 const THEME_CARD_HEIGHT: f32 = 76.0;
 
-/// Keeps a dialog inside a short window: the body scrolls while the header and
-/// footer stay visible.
-fn modal_max_height(ctx: &egui::Context) -> f32 {
+fn modal_viewport_height(ctx: &egui::Context) -> f32 {
     // `inner_rect` is not filled in by every backend, so fall back to the
     // context rect instead of assuming a large desktop window: otherwise a
     // modal opened from the 440x580 window is taller than the window and its
     // title and buttons get clipped.
-    let height = ctx
-        .input(|input| input.viewport().inner_rect.map(|rect| rect.height()))
-        .unwrap_or_else(|| ctx.content_rect().height());
-    (height - 160.0).clamp(260.0, 760.0)
+    ctx.input(|input| input.viewport().inner_rect.map(|rect| rect.height()))
+        .unwrap_or_else(|| ctx.content_rect().height())
+}
+
+/// Keeps a dialog inside a short window: the body scrolls while the header and
+/// footer stay visible.
+fn modal_max_height(ctx: &egui::Context) -> f32 {
+    (modal_viewport_height(ctx) - 160.0).clamp(260.0, 760.0)
+}
+
+/// Available height inside the settings dialog frame. Leaves an outer margin
+/// so the rounded dialog and its shadow are not clipped by the viewport on
+/// floating compositor windows.
+fn settings_modal_inner_height(ctx: &egui::Context) -> f32 {
+    let height = modal_viewport_height(ctx) - 48.0 - 2.0 * SETTINGS_MODAL_MARGIN;
+    height.clamp(240.0, SETTINGS_MODAL_MAX_INNER_HEIGHT)
+}
+
+/// Linux talks to a background daemon and shows its status in the settings
+/// footer. Windows clicks in-process, so the footer is omitted there.
+fn settings_has_daemon_footer() -> bool {
+    cfg!(not(windows))
+}
+
+/// Vertical space reserved for the footer rows below the settings body.
+fn settings_footer_reserve(wide: bool, daemon_footer: bool) -> f32 {
+    let daemon = if daemon_footer {
+        SETTINGS_DAEMON_FOOTER_HEIGHT
+    } else {
+        0.0
+    };
+    let version = if wide {
+        0.0
+    } else {
+        SETTINGS_VERSION_FOOTER_HEIGHT
+    };
+    daemon + version
+}
+
+/// Remaining height for the settings body after the measured header and the
+/// reserved footer. The body scrolls, so the whole dialog always fits.
+fn settings_body_height(
+    inner_height: f32,
+    header_height: f32,
+    wide: bool,
+    daemon_footer: bool,
+) -> f32 {
+    (inner_height - header_height - settings_footer_reserve(wide, daemon_footer))
+        .max(SETTINGS_MIN_BODY_HEIGHT)
+}
+
+/// Header shared by the settings modal and the layout tests. The only close
+/// control in the modal is the icon button returned here, in the top-right.
+fn settings_modal_header(ui: &mut Ui, lang: Lang) -> egui::Response {
+    let mut close = None;
+    ui.horizontal(|ui| {
+        modal_eyebrow(ui, "V-AutoClicker");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            close = Some(widgets::icon_button(
+                ui,
+                widgets::Icon::Close,
+                i18n::tr(lang, Key::SettingsClose),
+                false,
+            ));
+        });
+    });
+    ui.add_space(2.0);
+    modal_heading(
+        ui,
+        &i18n::title_case(i18n::tr(lang, Key::SettingsTitle)),
+        22.0,
+    );
+    ui.add_space(3.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(i18n::tr(lang, Key::SettingsSubtitle))
+                .font(theme::sans(11.5))
+                .color(theme::muted()),
+        )
+        .wrap(),
+    );
+    ui.add_space(8.0);
+    theme::rule(ui);
+    ui.add_space(10.0);
+    close.expect("settings header should draw its close button")
+}
+
+/// Footer below the settings body. Linux adds the daemon status and quit
+/// action, while narrow layouts also repeat the app version on the left.
+fn settings_modal_footer(
+    ui: &mut Ui,
+    lang: Lang,
+    wide: bool,
+    daemon_footer: bool,
+    online: bool,
+    offline_reason: Option<&str>,
+) -> bool {
+    let mut quit = false;
+    if daemon_footer {
+        ui.add_space(8.0);
+        row_divider(ui);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+            ui.painter().circle_filled(
+                dot.center(),
+                3.0,
+                if online {
+                    theme::accent()
+                } else {
+                    theme::dim()
+                },
+            );
+            let status = i18n::title_case(i18n::tr(
+                lang,
+                if online {
+                    Key::DaemonRunning
+                } else {
+                    Key::DaemonStopped
+                },
+            ));
+            let response = ui.label(
+                RichText::new(status)
+                    .font(theme::sans_medium(10.5))
+                    .color(theme::muted()),
+            );
+            if let Some(reason) = offline_reason {
+                let _ = response.on_hover_text(reason);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(online, |ui| {
+                    let label = i18n::title_case(i18n::tr(lang, Key::QuitDaemon));
+                    if widgets::text_button(ui, &label, theme::muted(), theme::danger()).clicked() {
+                        quit = true;
+                    }
+                });
+            });
+        });
+    }
+
+    if !wide {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(format!("V-AutoClicker · {}", settings_version_text()))
+                .font(theme::mono(9.5))
+                .color(theme::dim()),
+        )
+        .on_hover_text(i18n::tr(lang, Key::RowVersion));
+    }
+    quit
+}
+
+/// Draws the complete settings dialog shell around `body` and returns whether
+/// the user asked to close settings or quit the daemon. Keeping one shell for
+/// the app and tests guarantees that the top-right close control, the body
+/// budget and the footer fit are verified in the real layout.
+fn show_settings_modal(
+    ctx: &egui::Context,
+    lang: Lang,
+    blocked_by_modal: bool,
+    daemon_footer: bool,
+    online: bool,
+    offline_reason: Option<&str>,
+    body: impl FnOnce(&mut Ui, f32, bool),
+) -> (bool, bool, egui::Rect, egui::Rect) {
+    let inner_width = modal_width(ctx, UNIFIED_SETTINGS_MODAL_WIDTH);
+    let wide = inner_width >= SETTINGS_WIDE_BREAKPOINT;
+    let mut close = false;
+    let mut quit = false;
+    let mut close_rect = egui::Rect::NOTHING;
+
+    let modal = show_modal(ctx, egui::Id::new("unified_settings"), |ui| {
+        ui.set_width(inner_width);
+        let modal_top = ui.cursor().top();
+        let close_button = settings_modal_header(ui, lang);
+        close_rect = close_button.rect;
+        if close_button.clicked() {
+            close = true;
+        }
+        let header_height = ui.cursor().top() - modal_top;
+        let inner_height = settings_modal_inner_height(ui.ctx());
+        let body_height = settings_body_height(inner_height, header_height, wide, daemon_footer);
+        body(ui, body_height, wide);
+        quit = settings_modal_footer(ui, lang, wide, daemon_footer, online, offline_reason);
+    });
+
+    if !blocked_by_modal && modal.should_close() {
+        close = true;
+    }
+    (close, quit, modal.response.rect, close_rect)
 }
 
 /// Maps egui's key enum to the Windows virtual-key codes used by the rest of
@@ -10161,8 +10273,29 @@ fn settings_version_text() -> String {
     format!("v{}", update::CURRENT_VERSION)
 }
 
+/// Height of the sidebar footer that pins the app version to the bottom of the
+/// navigation pane.
+const SETTINGS_SIDEBAR_FOOTER_HEIGHT: f32 = 52.0;
+
+fn settings_sidebar_nav_height(height: f32, used: f32) -> f32 {
+    (height - used - SETTINGS_SIDEBAR_FOOTER_HEIGHT).max(80.0)
+}
+
+fn draw_settings_sidebar_footer(ui: &mut Ui, top: f32, height: f32, tooltip: &str) {
+    let used = ui.cursor().top() - top;
+    ui.add_space((height - used - SETTINGS_SIDEBAR_FOOTER_HEIGHT).max(0.0));
+    theme::rule(ui);
+    ui.add_space(8.0);
+    draw_settings_version(ui, tooltip);
+}
+
 fn draw_settings_version(ui: &mut Ui, tooltip: &str) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        // These rows contain no interactive controls, so they should hug the
+        // text instead of reserving the global 32 px button height. Otherwise
+        // the two-line footer grows taller than the sidebar space budget and
+        // pushes the settings dialog past the bottom of a floating window.
+        ui.spacing_mut().interact_size.y = 0.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
@@ -11044,5 +11177,446 @@ mod tests {
         assert_eq!(estimate_eta_ms(10, 10, 5.0, 10.0), None);
         assert_eq!(estimate_eta_ms(0, 0, 5.0, 10.0), None);
         assert_eq!(estimate_eta_ms(0, 10, 0.0, 0.0), None);
+    }
+
+    const SETTINGS_TEST_LANGS: [(Lang, &str); 6] = [
+        (Lang::En, "en"),
+        (Lang::Ru, "ru"),
+        (Lang::De, "de"),
+        (Lang::Fr, "fr"),
+        (Lang::Es, "es"),
+        (Lang::Pt, "pt"),
+    ];
+
+    /// Minimal body with the same height and knobs as the real settings tabs,
+    /// so the shared modal shell can be exercised without spawning the daemon.
+    fn settings_test_body(ui: &mut Ui, body_height: f32, wide: bool, lang: Lang) {
+        if wide {
+            ui.horizontal(|ui| {
+                let sidebar_inner = (body_height - 20.0).max(0.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(SETTINGS_SIDEBAR_WIDTH, body_height),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(SETTINGS_SIDEBAR_WIDTH);
+                        ui.set_min_height(body_height);
+                        egui::Frame::new()
+                            .fill(theme::inset())
+                            .corner_radius(egui::CornerRadius::same(14))
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height(sidebar_inner);
+                                let top = ui.cursor().top();
+                                let mut search = String::new();
+                                let _ = widgets::text_field(
+                                    ui,
+                                    &mut search,
+                                    i18n::tr(lang, Key::SettingsSearch),
+                                );
+                                ui.add_space(10.0);
+                                let used = ui.cursor().top() - top;
+                                let nav_height = settings_sidebar_nav_height(sidebar_inner, used);
+                                ui.allocate_space(Vec2::new(ui.available_width(), nav_height));
+                                draw_settings_sidebar_footer(
+                                    ui,
+                                    top,
+                                    sidebar_inner,
+                                    i18n::tr(lang, Key::RowVersion),
+                                );
+                            });
+                    },
+                );
+                ui.add_space(11.0);
+                let content_width = ui.available_width().max(120.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(content_width, body_height),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(content_width);
+                        ui.set_min_height(body_height);
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_test_scroll")
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(i18n::tr(lang, Key::SettingsSubtitle));
+                                ui.add_space(10.0);
+                            });
+                    },
+                );
+            });
+        } else {
+            let body_top = ui.cursor().top();
+            let mut search = String::new();
+            let _ = widgets::text_field(ui, &mut search, i18n::tr(lang, Key::SettingsSearch));
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for tab in SettingsTab::ALL {
+                    let label = i18n::title_case(i18n::tr(lang, tab.label_key()));
+                    let _ = theme_filter_chip(ui, &label, false);
+                }
+            });
+            ui.add_space(6.0);
+            theme::rule(ui);
+            ui.add_space(8.0);
+            let chrome_height = ui.cursor().top() - body_top;
+            let content_height = (body_height - chrome_height).max(SETTINGS_MIN_SCROLL_HEIGHT);
+            egui::ScrollArea::vertical()
+                .id_salt("settings_test_scroll")
+                .max_height(content_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(i18n::tr(lang, Key::SettingsSubtitle));
+                    ui.add_space(8.0);
+                });
+        }
+    }
+
+    fn settings_modal_frame_output(
+        ctx: &egui::Context,
+        viewport: Vec2,
+        lang: Lang,
+        daemon_footer: bool,
+        events: Vec<egui::Event>,
+    ) -> ((bool, bool, egui::Rect, egui::Rect), egui::FullOutput) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, viewport)),
+            events,
+            ..Default::default()
+        };
+        let mut outcome = (false, false, egui::Rect::NOTHING, egui::Rect::NOTHING);
+        let output = ctx.run_ui(input, |ui| {
+            outcome = show_settings_modal(
+                ui.ctx(),
+                lang,
+                false,
+                daemon_footer,
+                false,
+                None,
+                |ui, body_height, wide| settings_test_body(ui, body_height, wide, lang),
+            );
+        });
+        (outcome, output)
+    }
+
+    fn settings_modal_frame(
+        ctx: &egui::Context,
+        viewport: Vec2,
+        lang: Lang,
+        daemon_footer: bool,
+        events: Vec<egui::Event>,
+    ) -> (bool, bool, egui::Rect, egui::Rect) {
+        settings_modal_frame_output(ctx, viewport, lang, daemon_footer, events).0
+    }
+
+    fn settle_settings_modal_output(
+        ctx: &egui::Context,
+        viewport: Vec2,
+        lang: Lang,
+        daemon_footer: bool,
+    ) -> ((bool, bool, egui::Rect, egui::Rect), egui::FullOutput) {
+        let mut settled = None;
+        for _ in 0..3 {
+            settled = Some(settings_modal_frame_output(
+                ctx,
+                viewport,
+                lang,
+                daemon_footer,
+                Vec::new(),
+            ));
+        }
+        settled.expect("settings modal should render at least one frame")
+    }
+
+    fn settle_settings_modal(
+        ctx: &egui::Context,
+        viewport: Vec2,
+        lang: Lang,
+        daemon_footer: bool,
+    ) -> (bool, bool, egui::Rect, egui::Rect) {
+        settle_settings_modal_output(ctx, viewport, lang, daemon_footer).0
+    }
+
+    fn collect_text_shapes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                egui::epaint::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut texts = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut texts);
+        }
+        texts
+    }
+
+    fn click_settings_modal_at(
+        ctx: &egui::Context,
+        viewport: Vec2,
+        lang: Lang,
+        daemon_footer: bool,
+        pos: egui::Pos2,
+    ) -> (bool, bool) {
+        let press = vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ];
+        let _ = settings_modal_frame(ctx, viewport, lang, daemon_footer, press);
+        let release = vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        let (close, quit, _, _) = settings_modal_frame(ctx, viewport, lang, daemon_footer, release);
+        (close, quit)
+    }
+
+    #[test]
+    fn settings_modal_fits_float_windows_and_narrow_viewports() {
+        let cases = [
+            (
+                "floating default",
+                Vec2::new(window_size(false)[0], window_size(false)[1]),
+            ),
+            (
+                "floating minimum",
+                Vec2::new(min_window_size(false)[0], min_window_size(false)[1]),
+            ),
+            ("narrow floating", Vec2::new(720.0, 536.0)),
+            ("very narrow floating", Vec2::new(600.0, 536.0)),
+            ("large tiled", Vec2::new(1600.0, 1000.0)),
+        ];
+        for (lang, code) in SETTINGS_TEST_LANGS {
+            for daemon_footer in [true, false] {
+                let platform = if daemon_footer { "linux" } else { "windows" };
+                for (case, viewport) in cases {
+                    let ctx = egui::Context::default();
+                    theme::install(&ctx, Theme::Paper);
+                    let (_, _, modal, close) =
+                        settle_settings_modal(&ctx, viewport, lang, daemon_footer);
+                    assert!(
+                        modal.min.x >= -0.5
+                            && modal.min.y >= -0.5
+                            && modal.max.x <= viewport.x + 0.5
+                            && modal.max.y <= viewport.y + 0.5,
+                        "{code}/{platform}/{case}: modal {modal:?} overflows viewport {viewport:?}"
+                    );
+                    assert!(
+                        close.min.x >= modal.min.x
+                            && close.min.y >= modal.min.y
+                            && close.max.x <= modal.max.x
+                            && close.max.y <= modal.max.y,
+                        "{code}/{platform}/{case}: close button {close:?} is outside modal {modal:?}"
+                    );
+                    assert!(
+                        close.center().x > modal.center().x && close.top() < modal.top() + 64.0,
+                        "{code}/{platform}/{case}: close button {close:?} is not in the top-right"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_top_right_close_works_in_float_and_windows_layouts() {
+        let viewports = [
+            Vec2::new(window_size(false)[0], window_size(false)[1]),
+            Vec2::new(min_window_size(false)[0], min_window_size(false)[1]),
+            Vec2::new(720.0, 536.0),
+        ];
+        for daemon_footer in [true, false] {
+            let platform = if daemon_footer { "linux" } else { "windows" };
+            for viewport in viewports {
+                // The top-right X closes the modal.
+                let ctx = egui::Context::default();
+                theme::install(&ctx, Theme::Paper);
+                let (_, _, _, close) =
+                    settle_settings_modal(&ctx, viewport, Lang::Ru, daemon_footer);
+                let (close, _) = click_settings_modal_at(
+                    &ctx,
+                    viewport,
+                    Lang::Ru,
+                    daemon_footer,
+                    close.center(),
+                );
+                assert!(close, "{platform} {viewport:?}: top-right X did not close");
+
+                // The old bottom text button is gone: clicking its former
+                // bottom-right corner must not close the modal anymore.
+                let ctx = egui::Context::default();
+                theme::install(&ctx, Theme::Paper);
+                let (_, _, modal, _) =
+                    settle_settings_modal(&ctx, viewport, Lang::Ru, daemon_footer);
+                let old_button =
+                    egui::pos2(modal.right() - 24.0 - 40.0, modal.bottom() - 24.0 - 15.0);
+                let (close, quit) =
+                    click_settings_modal_at(&ctx, viewport, Lang::Ru, daemon_footer, old_button);
+                assert!(
+                    !close && !quit,
+                    "{platform} {viewport:?}: former bottom close button still reacts"
+                );
+
+                // Escape remains a supported way to dismiss the dialog.
+                let ctx = egui::Context::default();
+                theme::install(&ctx, Theme::Paper);
+                let _ = settle_settings_modal(&ctx, viewport, Lang::Ru, daemon_footer);
+                let escape = vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: Some(egui::Key::Escape),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }];
+                let (close, _, _, _) =
+                    settings_modal_frame(&ctx, viewport, Lang::Ru, daemon_footer, escape);
+                assert!(
+                    close,
+                    "{platform} {viewport:?}: Escape did not close settings"
+                );
+
+                // Clicking the backdrop still dismisses the dialog.
+                let ctx = egui::Context::default();
+                theme::install(&ctx, Theme::Paper);
+                let (_, _, modal, _) =
+                    settle_settings_modal(&ctx, viewport, Lang::Ru, daemon_footer);
+                let backdrop = egui::pos2(1.0, 1.0);
+                assert!(
+                    !modal.contains(backdrop),
+                    "{platform} {viewport:?}: test backdrop point lies inside {modal:?}"
+                );
+                let (close, _) =
+                    click_settings_modal_at(&ctx, viewport, Lang::Ru, daemon_footer, backdrop);
+                assert!(
+                    close,
+                    "{platform} {viewport:?}: backdrop click did not close settings"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn settings_version_stays_lower_left_with_platform_footer() {
+        let viewports = [
+            (
+                "wide floating",
+                Vec2::new(window_size(false)[0], window_size(false)[1]),
+            ),
+            ("narrow floating", Vec2::new(720.0, 536.0)),
+        ];
+        let version = settings_version_text();
+        for (lang, code) in SETTINGS_TEST_LANGS {
+            for daemon_footer in [true, false] {
+                let platform = if daemon_footer { "linux" } else { "windows" };
+                for (case, viewport) in viewports {
+                    let ctx = egui::Context::default();
+                    theme::install(&ctx, Theme::Paper);
+                    let ((_, _, modal, _), output) =
+                        settle_settings_modal_output(&ctx, viewport, lang, daemon_footer);
+                    let texts = collect_text_shapes(&output.shapes);
+                    let versions: Vec<_> = texts
+                        .iter()
+                        .filter(|(text, _)| text.contains(version.as_str()))
+                        .map(|(_, rect)| *rect)
+                        .collect();
+                    assert_eq!(
+                        versions.len(),
+                        1,
+                        "{code}/{platform}/{case}: expected one version label, found {versions:?}"
+                    );
+                    let version_rect = versions[0];
+                    assert!(
+                        version_rect.left() >= modal.left()
+                            && version_rect.right() <= modal.right()
+                            && version_rect.top() >= modal.top()
+                            && version_rect.bottom() <= modal.bottom(),
+                        "{code}/{platform}/{case}: version {version_rect:?} is outside modal {modal:?}"
+                    );
+                    assert!(
+                        version_rect.center().x < modal.center().x
+                            && version_rect.center().y > modal.center().y,
+                        "{code}/{platform}/{case}: version {version_rect:?} is not in the lower-left of {modal:?}"
+                    );
+
+                    let status = i18n::title_case(i18n::tr(lang, Key::DaemonStopped));
+                    let quit_label = i18n::title_case(i18n::tr(lang, Key::QuitDaemon));
+                    assert_eq!(
+                        texts.iter().any(|(text, _)| text == &status),
+                        daemon_footer,
+                        "{code}/{platform}/{case}: daemon status visibility disagrees with platform"
+                    );
+                    assert_eq!(
+                        texts.iter().any(|(text, _)| text == &quit_label),
+                        daemon_footer,
+                        "{code}/{platform}/{case}: quit daemon visibility disagrees with platform"
+                    );
+
+                    let close_label = i18n::title_case(i18n::tr(lang, Key::SettingsClose));
+                    assert!(
+                        !texts.iter().any(|(text, _)| text == &close_label),
+                        "{code}/{platform}/{case}: settings still draws a bottom Close text button"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_settings_modal_omits_daemon_footer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, Theme::Paper);
+        let viewport = Vec2::new(window_size(false)[0], window_size(false)[1]);
+        let ((_, _, modal, _), output) =
+            settle_settings_modal_output(&ctx, viewport, Lang::En, settings_has_daemon_footer());
+        let texts = collect_text_shapes(&output.shapes);
+        let status = i18n::title_case(i18n::tr(Lang::En, Key::DaemonStopped));
+        assert!(!texts.iter().any(|(text, _)| text == &status));
+        let version = settings_version_text();
+        let version_rect = texts
+            .iter()
+            .find(|(text, _)| text.contains(version.as_str()))
+            .map(|(_, rect)| *rect)
+            .expect("Windows settings modal should still show the version in its sidebar");
+        assert!(version_rect.center().x < modal.center().x);
+        assert!(version_rect.center().y > modal.center().y);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn linux_settings_modal_keeps_daemon_footer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, Theme::Paper);
+        let viewport = Vec2::new(window_size(false)[0], window_size(false)[1]);
+        let ((_, _, modal, _), output) =
+            settle_settings_modal_output(&ctx, viewport, Lang::En, settings_has_daemon_footer());
+        let texts = collect_text_shapes(&output.shapes);
+        let status = i18n::title_case(i18n::tr(Lang::En, Key::DaemonStopped));
+        assert!(texts.iter().any(|(text, _)| text == &status));
+        let version = settings_version_text();
+        let version_rect = texts
+            .iter()
+            .find(|(text, _)| text.contains(version.as_str()))
+            .map(|(_, rect)| *rect)
+            .expect("Linux settings modal should still show the version in its sidebar");
+        assert!(version_rect.left() >= modal.left());
+        assert!(version_rect.bottom() <= modal.bottom());
     }
 }
