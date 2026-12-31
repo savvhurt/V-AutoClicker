@@ -1,6 +1,6 @@
 # Template file for 'v-autoclicker'
 pkgname=v-autoclicker
-version=0.16.0
+version=0.17.0
 revision=1
 build_style=cargo
 configure_args="--features gui"

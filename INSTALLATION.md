@@ -371,13 +371,13 @@ updates through the distribution package manager instead of in place.
 
 ### Gentoo
 
-The ebuild is pinned to the `v0.16.0` source release:
+The ebuild is pinned to the `v0.17.0` source release:
 
 ```bash
 mkdir -p local/app-misc/v-autoclicker
-cp packaging/gentoo/app-misc/v-autoclicker/v-autoclicker-0.16.0.ebuild \
+cp packaging/gentoo/app-misc/v-autoclicker/v-autoclicker-0.17.0.ebuild \
   local/app-misc/v-autoclicker/
-(cd local/app-misc/v-autoclicker && ebuild v-autoclicker-0.16.0.ebuild manifest)
+(cd local/app-misc/v-autoclicker && ebuild v-autoclicker-0.17.0.ebuild manifest)
 ```
 
 Register `local` as a local overlay in `/etc/portage/repos.conf`, then:
@@ -391,7 +391,7 @@ The ebuild lists all 328 registry crates from `Cargo.lock` in `CRATES`.
 
 ### Void Linux
 
-The Void template is pinned to the `v0.16.0` archive and its SHA-256:
+The Void template is pinned to the `v0.17.0` archive and its SHA-256:
 
 ```bash
 git clone --depth 1 https://github.com/void-linux/void-packages ~/void-packages

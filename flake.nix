@@ -13,7 +13,7 @@
         let
           v-autoclicker = pkgs.rustPlatform.buildRustPackage {
             pname = "v-autoclicker";
-            version = "0.16.0";
+            version = "0.17.0";
 
             src = ./.;
 
