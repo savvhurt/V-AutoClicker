@@ -56,8 +56,11 @@ const UNIFIED_CONTENT_WIDTH: f32 = 1120.0;
 /// mostly empty cards across the whole screen.
 const UNIFIED_CONTENT_HEIGHT: f32 = 640.0;
 const UNIFIED_COLUMN_GAP: f32 = 12.0;
-const UNIFIED_SETTINGS_MODAL_WIDTH: f32 = 760.0;
-const SETTINGS_SIDEBAR_WIDTH: f32 = 188.0;
+const UNIFIED_SETTINGS_MODAL_WIDTH: f32 = 980.0;
+const SETTINGS_SIDEBAR_WIDTH: f32 = 236.0;
+/// Below this modal width the sidebar collapses into chip tabs so the
+/// controls keep their usable row width.
+const SETTINGS_WIDE_BREAKPOINT: f32 = 700.0;
 /// Width reserved for the title column. It is wide enough for the longest
 /// translations at the normal font size, and labels wrap instead of running
 /// into the controls when a language needs more room.
@@ -118,6 +121,16 @@ impl SettingsTab {
             Self::Behavior => Key::SectionBehavior,
             Self::Updates => Key::RowUpdates,
             Self::System => Key::TabSystem,
+        }
+    }
+
+    fn description_key(self) -> Key {
+        match self {
+            Self::Hotkeys => Key::TabHotkeysDesc,
+            Self::Interface => Key::TabInterfaceDesc,
+            Self::Behavior => Key::TabBehaviorDesc,
+            Self::Updates => Key::TabUpdatesDesc,
+            Self::System => Key::TabSystemDesc,
         }
     }
 }
@@ -3293,12 +3306,7 @@ impl GuiApp {
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_width(column_width);
-                    self.draw_unified_panel(
-                        ui,
-                        Key::UnifiedTargets,
-                        "targets",
-                        Self::draw_unified_targets,
-                    );
+                    self.draw_unified_panel(ui, "targets", Self::draw_unified_targets);
                 },
             );
             ui.allocate_ui_with_layout(
@@ -3306,12 +3314,7 @@ impl GuiApp {
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.set_width(column_width);
-                    self.draw_unified_panel(
-                        ui,
-                        Key::UnifiedParameters,
-                        "parameters",
-                        Self::draw_clicks_controls,
-                    );
+                    self.draw_unified_panel(ui, "parameters", Self::draw_clicks_controls);
                 },
             );
         });
@@ -3320,7 +3323,6 @@ impl GuiApp {
     fn draw_unified_panel(
         &mut self,
         ui: &mut Ui,
-        title: Key,
         salt: &'static str,
         body: fn(&mut Self, &mut Ui),
     ) {
@@ -3328,19 +3330,7 @@ impl GuiApp {
             ui.set_width(ui.available_width());
             let full_height = ui.available_height();
             ui.set_min_height(full_height);
-            let header_top = ui.cursor().min.y;
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(self.t(title))
-                        .font(theme::sans_medium(9.5))
-                        .color(theme::muted()),
-                );
-            });
-            ui.add_space(1.0);
-            theme::rule(ui);
-            ui.add_space(3.0);
-            let header_height = ui.cursor().min.y - header_top;
-            let body_height = (full_height - header_height).max(120.0);
+            let body_height = (full_height - 2.0).max(120.0);
             egui::ScrollArea::vertical()
                 .id_salt(("unified_column_scroll", salt))
                 .max_height(body_height)
@@ -3386,11 +3376,12 @@ impl GuiApp {
         let settings_label = i18n::title_case(self.t(Key::SettingsTitle));
         let close_label = i18n::title_case(self.t(Key::SettingsClose));
         let inner_width = modal_width(ctx, UNIFIED_SETTINGS_MODAL_WIDTH);
+        let wide = inner_width >= SETTINGS_WIDE_BREAKPOINT;
 
         let modal = show_modal(ctx, egui::Id::new("unified_settings"), |ui| {
             ui.set_width(inner_width);
             ui.horizontal(|ui| {
-                modal_eyebrow(ui, &settings_label);
+                modal_eyebrow(ui, "V-AutoClicker");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::icon_button(
                         ui,
@@ -3404,30 +3395,43 @@ impl GuiApp {
                     }
                 });
             });
-            ui.add_space(4.0);
-            theme::rule(ui);
+            ui.add_space(2.0);
+            modal_heading(ui, &settings_label, 22.0);
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.t(Key::SettingsSubtitle))
+                        .font(theme::sans(11.5))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
             ui.add_space(8.0);
+            theme::rule(ui);
+            ui.add_space(10.0);
 
             let body_height = modal_max_height(ui.ctx());
-            if inner_width >= 600.0 {
+            if wide {
                 ui.horizontal(|ui| {
+                    let sidebar_inner = body_height - 20.0;
                     ui.allocate_ui_with_layout(
                         Vec2::new(SETTINGS_SIDEBAR_WIDTH, body_height),
                         Layout::top_down(Align::Min),
                         |ui| {
                             ui.set_width(SETTINGS_SIDEBAR_WIDTH);
                             ui.set_min_height(body_height);
-                            self.draw_settings_sidebar(ui, body_height);
+                            egui::Frame::new()
+                                .fill(theme::inset())
+                                .corner_radius(egui::CornerRadius::same(14))
+                                .inner_margin(Margin::same(10))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.set_min_height(sidebar_inner);
+                                    self.draw_settings_sidebar(ui, sidebar_inner);
+                                });
                         },
                     );
-                    ui.add_space(10.0);
-                    let (divider, _) =
-                        ui.allocate_exact_size(Vec2::new(1.0, body_height), Sense::hover());
-                    ui.painter().line_segment(
-                        [divider.center_top(), divider.center_bottom()],
-                        egui::Stroke::new(1.0_f32, theme::line_soft()),
-                    );
-                    ui.add_space(10.0);
+                    ui.add_space(11.0);
                     let content_width = ui.available_width().max(120.0);
                     ui.allocate_ui_with_layout(
                         Vec2::new(content_width, body_height),
@@ -3441,26 +3445,28 @@ impl GuiApp {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    self.draw_settings_content(ui);
+                                    self.draw_settings_content(ui, true, body_height);
+                                    ui.add_space(10.0);
                                 });
                         },
                     );
                 });
             } else {
                 self.draw_settings_search_field(ui);
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 self.draw_settings_narrow_tabs(ui);
                 ui.add_space(6.0);
                 theme::rule(ui);
-                ui.add_space(6.0);
-                let content_height = (body_height - 96.0).max(120.0);
+                ui.add_space(8.0);
+                let content_height = (body_height - 100.0).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("unified_settings_scroll")
                     .max_height(content_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        self.draw_settings_content(ui);
+                        self.draw_settings_content(ui, false, content_height);
+                        ui.add_space(8.0);
                     });
             }
 
@@ -3506,10 +3512,22 @@ impl GuiApp {
             });
 
             ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::text_button(ui, &close_label, theme::muted(), theme::text()).clicked() {
-                    close = true;
+            ui.horizontal(|ui| {
+                if !wide {
+                    ui.label(
+                        RichText::new(format!("V-AutoClicker · {}", settings_version_text()))
+                            .font(theme::mono(9.5))
+                            .color(theme::dim()),
+                    )
+                    .on_hover_text(self.t(Key::RowVersion));
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::text_button(ui, &close_label, theme::muted(), theme::text())
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
             });
         });
 
@@ -3539,9 +3557,12 @@ impl GuiApp {
     }
 
     fn draw_settings_sidebar(&mut self, ui: &mut Ui, height: f32) {
+        let top = ui.cursor().top();
         self.draw_settings_search_field(ui);
         ui.add_space(10.0);
-        let nav_height = (height - 48.0).max(80.0);
+        let footer_height = 52.0;
+        let used = ui.cursor().top() - top;
+        let nav_height = (height - used - footer_height).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("settings_sidebar_scroll")
             .max_height(nav_height)
@@ -3550,13 +3571,19 @@ impl GuiApp {
                 ui.set_width(ui.available_width());
                 for tab in SettingsTab::ALL {
                     let label = i18n::title_case(self.t(tab.label_key()));
-                    if settings_nav_item(ui, &label, self.settings_tab == tab) {
+                    let hint = self.t(tab.description_key());
+                    if settings_nav_item(ui, &label, hint, self.settings_tab == tab) {
                         self.settings_tab = tab;
                         self.settings_search.clear();
                     }
-                    ui.add_space(2.0);
+                    ui.add_space(4.0);
                 }
             });
+        let used = ui.cursor().top() - top;
+        ui.add_space((height - used - footer_height).max(8.0));
+        theme::rule(ui);
+        ui.add_space(8.0);
+        draw_settings_version(ui, self.t(Key::RowVersion));
     }
 
     fn draw_settings_narrow_tabs(&mut self, ui: &mut Ui) {
@@ -3576,15 +3603,57 @@ impl GuiApp {
         }
     }
 
-    fn draw_settings_content(&mut self, ui: &mut Ui) {
+    fn draw_settings_content(&mut self, ui: &mut Ui, framed: bool, min_height: f32) {
         let query = self.settings_search.trim().to_string();
         if !query.is_empty() {
-            self.draw_settings_search_results(ui, &query);
+            if framed {
+                let card_min_height = (min_height - 66.0).max(180.0);
+                theme::card_show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_min_height((card_min_height - 22.0).max(120.0));
+                    self.draw_settings_search_results(ui, &query);
+                });
+            } else {
+                self.draw_settings_search_results(ui, &query);
+            }
             return;
         }
         let label = i18n::title_case(self.t(self.settings_tab.label_key()));
-        modal_heading(ui, &label, 15.0);
-        ui.add_space(8.0);
+        modal_heading(ui, &label, 19.0);
+        ui.add_space(3.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(self.t(self.settings_tab.description_key()))
+                    .font(theme::sans(11.5))
+                    .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        ui.add_space(10.0);
+        if framed {
+            let card_min_height = (min_height - 66.0).max(180.0);
+            theme::card_show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let content_top = ui.cursor().top();
+                self.draw_settings_tab_body(ui);
+                let body_height = ui.cursor().top() - content_top;
+                let inner_height = (card_min_height - 22.0).max(140.0);
+                let footer_height = 30.0;
+                ui.add_space((inner_height - body_height - footer_height).max(6.0));
+                row_divider(ui);
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new(self.t(Key::NoticeAutoApply))
+                        .font(theme::sans(10.0))
+                        .color(theme::dim()),
+                );
+            });
+        } else {
+            self.draw_settings_tab_body(ui);
+        }
+    }
+
+    fn draw_settings_tab_body(&mut self, ui: &mut Ui) {
         match self.settings_tab {
             SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
             SettingsTab::Interface => self.draw_interface_tab(ui),
@@ -4248,15 +4317,7 @@ impl GuiApp {
         ui.add_space(2.0);
         match self.settings.mode {
             ClickMode::Hold => {
-                self.set_row_label_width(
-                    ui,
-                    &[
-                        Key::RowButton,
-                        Key::RowDuration,
-                        Key::RowDurationPresets,
-                        Key::RowDelay,
-                    ],
-                );
+                self.set_row_label_width(ui, &[Key::RowButton, Key::RowDuration, Key::RowDelay]);
             }
             ClickMode::Random => {
                 self.set_row_label_width(
@@ -4266,7 +4327,6 @@ impl GuiApp {
                         Key::RowButton,
                         Key::RowLimit,
                         Key::RowDuration,
-                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -4280,7 +4340,6 @@ impl GuiApp {
                         Key::RowJitter,
                         Key::RowLimit,
                         Key::RowDuration,
-                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -4295,7 +4354,6 @@ impl GuiApp {
                         Key::RowJitter,
                         Key::RowLimit,
                         Key::RowDuration,
-                        Key::RowDurationPresets,
                         Key::RowDelay,
                     ],
                 );
@@ -4380,7 +4438,7 @@ impl GuiApp {
                 &mut draft.hold_ms,
                 SliderSpec {
                     range: 1.0..=5000.0,
-                    logarithmic: false,
+                    logarithmic: true,
                     step: 1.0,
                     decimals: 0,
                 },
@@ -4422,30 +4480,6 @@ impl GuiApp {
             &mut draft.duration_secs,
             0..=MAX_DURATION_SECS,
         );
-
-        row_divider(ui);
-        let mut preset = DURATION_PRESETS
-            .iter()
-            .copied()
-            .find(|&seconds| seconds == draft.duration_secs);
-        let preset_options = [
-            (Some(30), self.t(Key::PresetDuration30).to_string()),
-            (Some(60), self.t(Key::PresetDuration60).to_string()),
-            (Some(300), self.t(Key::PresetDuration300).to_string()),
-            (Some(900), self.t(Key::PresetDuration900).to_string()),
-        ];
-        let preset_changed = compact_choice_row(
-            ui,
-            &self.row_title(Key::RowDurationPresets),
-            self.t(Key::HintDurationPresets),
-            |ui| widgets::segmented(ui, "duration_preset", &mut preset, &preset_options),
-        );
-        if preset_changed {
-            if let Some(seconds) = preset {
-                draft.duration_secs = seconds;
-                changed = true;
-            }
-        }
 
         row_divider(ui);
         changed |= compact_slider_row(
@@ -9408,7 +9442,7 @@ fn modal_max_height(ctx: &egui::Context) -> f32 {
     let height = ctx
         .input(|input| input.viewport().inner_rect.map(|rect| rect.height()))
         .unwrap_or_else(|| ctx.content_rect().height());
-    (height - 200.0).clamp(220.0, 620.0)
+    (height - 160.0).clamp(260.0, 760.0)
 }
 
 /// Maps egui's key enum to the Windows virtual-key codes used by the rest of
@@ -10065,28 +10099,34 @@ fn search_terms_match(terms: &[&str], title: &str, hint: &str, tab: &str) -> boo
         .all(|term| title.contains(term) || hint.contains(term) || tab.contains(term))
 }
 
-/// Sidebar entry in the settings modal.
-fn settings_nav_item(ui: &mut Ui, label: &str, selected: bool) -> bool {
+/// Sidebar entry in the settings modal. Each tab shows a title and a short
+/// description so the navigation column stays informative and balanced.
+fn settings_nav_item(ui: &mut Ui, label: &str, hint: &str, selected: bool) -> bool {
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter();
     if selected {
         painter.rect_filled(
             rect,
-            egui::CornerRadius::same(9),
-            theme::alpha(theme::accent(), if theme::is_dark() { 28 } else { 16 }),
+            egui::CornerRadius::same(10),
+            theme::alpha(theme::accent(), if theme::is_dark() { 30 } else { 18 }),
         );
         painter.rect_stroke(
             rect,
-            egui::CornerRadius::same(9),
+            egui::CornerRadius::same(10),
             egui::Stroke::new(1.0_f32, theme::alpha(theme::accent(), 90)),
             egui::StrokeKind::Inside,
         );
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 4.0, rect.center().y - 9.0),
+            Vec2::new(3.0, 18.0),
+        );
+        painter.rect_filled(bar, egui::CornerRadius::same(2), theme::accent());
     } else if response.hovered() {
         painter.rect_filled(
             rect,
-            egui::CornerRadius::same(9),
+            egui::CornerRadius::same(10),
             theme::alpha(theme::field(), 170),
         );
     }
@@ -10100,13 +10140,59 @@ fn settings_nav_item(ui: &mut Ui, label: &str, selected: bool) -> bool {
     } else {
         theme::sans_medium(12.5)
     };
-    let galley = painter.layout_no_wrap(label.to_owned(), font, color);
-    painter.galley(
-        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
-        galley,
-        color,
-    );
+    let title = painter.layout_no_wrap(label.to_owned(), font, color);
+    let title_height = title.size().y;
+    let hint_color = if selected {
+        theme::muted()
+    } else {
+        theme::dim()
+    };
+    let hint_galley = painter.layout_no_wrap(hint.to_owned(), theme::sans(9.5), hint_color);
+    let block_height = title_height + 3.0 + hint_galley.size().y;
+    let top = rect.center().y - block_height * 0.5;
+    let text_x = rect.left() + 15.0;
+    painter.galley(egui::pos2(text_x, top), title, color);
+    painter
+        .with_clip_rect(egui::Rect::from_min_max(
+            egui::pos2(text_x, rect.top()),
+            egui::pos2(rect.right() - 8.0, rect.bottom()),
+        ))
+        .galley(
+            egui::pos2(text_x, top + title_height + 3.0),
+            hint_galley,
+            hint_color,
+        );
     response.clicked()
+}
+
+fn settings_version_text() -> String {
+    format!("v{}", update::CURRENT_VERSION)
+}
+
+fn draw_settings_version(ui: &mut Ui, tooltip: &str) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
+            let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), 3.0, theme::accent());
+            ui.label(
+                RichText::new("V-AutoClicker")
+                    .font(theme::sans_medium(11.0))
+                    .color(theme::text()),
+            );
+        });
+        ui.add_space(1.0);
+        ui.horizontal(|ui| {
+            ui.add_space(15.0);
+            ui.label(
+                RichText::new(settings_version_text())
+                    .font(theme::mono(9.5))
+                    .color(theme::dim()),
+            )
+            .on_hover_text(tooltip);
+        });
+    });
 }
 
 /// Clickable result card in settings search.
@@ -10363,9 +10449,6 @@ fn compact_metric_text(ui: &mut Ui, label: &str, value: &str) {
     });
 }
 
-/// Quick preset choices shown next to the time limit row.
-const DURATION_PRESETS: [u64; 4] = [30, 60, 300, 900];
-
 /// Estimate how long the click limit will take at the active rate. Returns
 /// `None` when there is no click limit, it is already reached, or the rate is
 /// unusable. Prefers the observed session rate once clicking has started.
@@ -10467,6 +10550,22 @@ mod tests {
         assert!(search_terms_match(&["интерфейс"], title, hint, "Интерфейс"));
         assert!(!search_terms_match(&["звук"], title, hint, "Интерфейс"));
         assert!(!search_terms_match(&[], title, hint, "Интерфейс"));
+    }
+
+    #[test]
+    fn settings_version_label_uses_package_version() {
+        assert_eq!(
+            settings_version_text(),
+            format!("v{}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn settings_wide_layout_keeps_controls_inside_the_card() {
+        // Narrowest wide-layout modal before the sidebar collapses.
+        let narrowest = SETTINGS_WIDE_BREAKPOINT - SETTINGS_SIDEBAR_WIDTH - 11.0 - 30.0;
+        let min_row_width = SIMPLE_MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
+        assert!(narrowest >= min_row_width);
     }
 
     #[test]
@@ -10703,11 +10802,16 @@ mod tests {
         // removes 12 px on each side and a card adds 15 px per side.
         let min_row_width = SIMPLE_MIN_WINDOW_SIZE[0] - 24.0 - 30.0;
         let unified_inner = (UNIFIED_MIN_WINDOW_SIZE[0] - 24.0 - UNIFIED_COLUMN_GAP) / 2.0 - 30.0;
-        // The wide settings dialog reserves a sidebar plus divider before the
-        // tab content, so controls must fit inside that narrower column.
-        let modal_inner = UNIFIED_SETTINGS_MODAL_WIDTH - 48.0 - SETTINGS_SIDEBAR_WIDTH - 21.0;
+        // The wide settings dialog reserves a sidebar plus spacing before the
+        // tab content, and the content card adds its own inner margin. Even at
+        // the default window size the controls must fit inside that column.
+        let modal_inner =
+            UNIFIED_SETTINGS_MODAL_WIDTH - 48.0 - SETTINGS_SIDEBAR_WIDTH - 21.0 - 30.0;
+        let default_modal_inner =
+            (UNIFIED_WINDOW_SIZE[0] - 56.0) - 48.0 - SETTINGS_SIDEBAR_WIDTH - 21.0 - 30.0;
         assert!(unified_inner >= min_row_width);
         assert!(modal_inner >= min_row_width);
+        assert!(default_modal_inner >= min_row_width);
         let control_width = min_row_width - LABEL_WIDTH - 8.0;
         let toggle_inner = widgets::LAYOUT_TOGGLE_WIDTH - 12.0 - 17.0;
         let settings_inner = widgets::SETTINGS_BUTTON_WIDTH - 33.0 - 10.0;
@@ -10767,25 +10871,6 @@ mod tests {
                     assert!(
                         width <= segment_inner,
                         "{code} mouse button {label:?} is {width:.1} px, only {segment_inner:.1} px fit"
-                    );
-                }
-
-                let preset_inner = control_width / 4.0 - 6.0;
-                for key in [
-                    Key::PresetDuration30,
-                    Key::PresetDuration60,
-                    Key::PresetDuration300,
-                    Key::PresetDuration900,
-                ] {
-                    let label = i18n::tr(lang, key);
-                    let width = ui
-                        .painter()
-                        .layout_no_wrap(label.to_string(), theme::sans_medium(11.0), theme::text())
-                        .size()
-                        .x;
-                    assert!(
-                        width <= preset_inner,
-                        "{code} duration preset {label:?} is {width:.1} px, only {preset_inner:.1} px fit"
                     );
                 }
 

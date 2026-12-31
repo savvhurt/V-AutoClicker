@@ -694,22 +694,6 @@ define_strings! {
         "Cambiar entre la interfaz compacta y completa",
         "Alternar entre a interface compacta e completa"
     ],
-    UnifiedTargets: [
-        "TARGET & MODE",
-        "ЦЕЛЬ И РЕЖИМ",
-        "ZIEL & MODUS",
-        "CIBLE ET MODE",
-        "OBJETIVO Y MODO",
-        "ALVO E MODO"
-    ],
-    UnifiedParameters: [
-        "CLICK PARAMETERS",
-        "ПАРАМЕТРЫ КЛИКА",
-        "KLICKPARAMETER",
-        "PARAMÈTRES DES CLICS",
-        "PARÁMETROS DE CLIC",
-        "PARÂMETROS DE CLIQUE"
-    ],
     SettingsTitle: [
         "Settings",
         "Настройки",
@@ -717,6 +701,54 @@ define_strings! {
         "Paramètres",
         "Ajustes",
         "Configurações"
+    ],
+    SettingsSubtitle: [
+        "Customize hotkeys, appearance, behavior, updates and system options.",
+        "Настройте горячие клавиши, оформление, поведение, обновления и систему.",
+        "Tastenkürzel, Darstellung, Verhalten, Updates und Systemoptionen anpassen.",
+        "Personnalisez les raccourcis, l'apparence, le comportement, les mises à jour et le système.",
+        "Personaliza atajos, apariencia, comportamiento, actualizaciones y sistema.",
+        "Personalize atalhos, aparência, comportamento, atualizações e sistema."
+    ],
+    TabHotkeysDesc: [
+        "Global toggle and hold-to-click shortcuts.",
+        "Глобальный хоткей переключения и удержания.",
+        "Globale Umschalt- und Halte-Kürzel.",
+        "Raccourcis globaux de bascule et de maintien.",
+        "Atajos globales de alternar y mantener.",
+        "Atalhos globais de alternância e manutenção."
+    ],
+    TabInterfaceDesc: [
+        "Language, scale, themes and visual accessibility.",
+        "Язык, масштаб, темы и визуальная доступность.",
+        "Sprache, Skalierung, Designs und visuelle Barrierefreiheit.",
+        "Langue, échelle, thèmes et accessibilité visuelle.",
+        "Idioma, escala, temas y accesibilidad visual.",
+        "Idioma, escala, temas e acessibilidade visual."
+    ],
+    TabBehaviorDesc: [
+        "Tray, autostart and window behavior.",
+        "Трей, автозапуск и поведение окна.",
+        "Tray, Autostart und Fensterverhalten.",
+        "Zone de notification, démarrage et comportement de la fenêtre.",
+        "Bandeja, inicio automático y comportamiento de la ventana.",
+        "Bandeja, início automático e comportamento da janela."
+    ],
+    TabUpdatesDesc: [
+        "Installed version, update checks and automatic updates.",
+        "Установленная версия, проверка и автоматические обновления.",
+        "Installierte Version, Update-Prüfung und automatische Updates.",
+        "Version installée, vérification et mises à jour automatiques.",
+        "Versión instalada, comprobación y actualizaciones automáticas.",
+        "Versão instalada, verificação e atualizações automáticas."
+    ],
+    TabSystemDesc: [
+        "Profiles, local assistant, backups and reset.",
+        "Профили, локальный помощник, резервные копии и сброс.",
+        "Profile, lokaler Assistent, Sicherungen und Zurücksetzen.",
+        "Profils, assistant local, sauvegardes et réinitialisation.",
+        "Perfiles, asistente local, copias de seguridad y restablecimiento.",
+        "Perfis, assistente local, backups e redefinição."
     ],
     SettingsClose: [
         "Close settings",
@@ -2675,26 +2707,6 @@ define_strings! {
         "No se pudo reanudar el clicado: {}",
         "Não foi possível retomar os cliques: {}"
     ],
-    RowDurationPresets: [
-        "Presets",
-        "Пресеты",
-        "Vorlagen",
-        "Préréglages",
-        "Ajustes",
-        "Predefinições"
-    ],
-    HintDurationPresets: [
-        "Quick time limit presets",
-        "Быстрые пресеты лимита времени",
-        "Schnellvorlagen für das Zeitlimit",
-        "Préréglages rapides de la limite de temps",
-        "Ajustes rápidos del límite de tiempo",
-        "Predefinições rápidas do limite de tempo"
-    ],
-    PresetDuration30: ["30 s", "30 с", "30 s", "30 s", "30 s", "30 s"],
-    PresetDuration60: ["1 min", "1 мин", "1 Min.", "1 min", "1 min", "1 min"],
-    PresetDuration300: ["5 min", "5 мин", "5 Min.", "5 min", "5 min", "5 min"],
-    PresetDuration900: ["15 min", "15 мин", "15 Min.", "15 min", "15 min", "15 min"],
     MetricEta: ["ETA", "ДО КОНЦА", "GESCHÄTZT", "ESTIMÉ", "ESTIMADO", "ESTIMADO"],
     SessionSummaryTitle: [
         "RECENT SESSIONS",

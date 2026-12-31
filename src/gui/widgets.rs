@@ -1772,4 +1772,18 @@ mod tests {
         assert!((t - 49.0 / 999.0).abs() < 1e-6);
         assert!((from_norm(t, &range, false) - 50.0).abs() < 1e-6);
     }
+
+    #[test]
+    fn logarithmic_hold_slider_gives_short_presses_room() {
+        let range = 1.0..=5000.0;
+        let t10 = to_norm(10.0, &range, true);
+        let t100 = to_norm(100.0, &range, true);
+        assert!(t10 > 0.25 && t10 < 0.30, "10 ms sits at {t10}");
+        assert!(t100 > t10 + 0.2, "100 ms must be clearly farther along");
+        assert!((from_norm(t10, &range, true) - 10.0).abs() < 1e-6);
+        // Linear scaling would squeeze the whole 1-20 ms range into 0.4% of
+        // the track, which made short holds almost impossible to drag.
+        let linear21 = to_norm(20.0, &range, false);
+        assert!(t10 - to_norm(1.0, &range, true) > linear21);
+    }
 }
