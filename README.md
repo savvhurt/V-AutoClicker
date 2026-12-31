@@ -59,7 +59,7 @@ Native input · six click modes · 15 themes · one small binary.
 | **Themes** | 15 built-in palettes including **Liquid Glass**, light/dark filters, custom themes with accent, glass, transparency and image backgrounds, portable theme import/export and a high-contrast mode. |
 | **Desktop** | Global toggle and hold-to-click hotkeys, system tray, autostart, minimize to tray and always-on-top (Windows/X11). |
 | **Updates** | In-app GitHub update checks with SHA-256 verification and optional automatic updates. |
-| **Assistant** | Experimental local assistant in the Unified layout: change settings by phrase, ask about the active setup, run read-only diagnostics and undo changes. No network or administrator rights. |
+| **Assistant** | Experimental local assistant in the Full layout: change settings by phrase, ask about the active setup, run read-only diagnostics and undo changes. No network or administrator rights. |
 
 Clicks are injected with `SendInput` on Windows and `/dev/uinput` on Linux
 (Wayland and X11).
@@ -191,7 +191,7 @@ The GUI has two layouts:
 - **Simple** — a compact Start/Stop screen with the session state, mouse button
   (or key in Keys mode) and speed slider. In Random mode the slider controls the
   random interval; in Hold mode it is replaced by a short reminder.
-- **Unified** (default) — a single-page workbench with click controls in two
+- **Full** (default) — a single-page workbench with click controls in two
   columns, a top session bar, session history, and the redesigned **Settings**
   dialog.
 
@@ -203,7 +203,7 @@ choice is saved in `gui.toml`.
 
 Settings apply live while clicking. The **Time limit** is entered directly in
 seconds (`0` disables it, saved as `duration_secs`); the countdown appears in the
-Unified metrics or Simple hero line, and changing it during a session restarts
+Full metrics or Simple hero line, and changing it during a session restarts
 the countdown. Pausing freezes the countdown, delay and click count and releases
 any held button or key; resuming continues the same session. Session history
 keeps the last 10 finished sessions with clicks, elapsed time, average CPS and
@@ -227,7 +227,7 @@ sections from 0.9.x are migrated automatically.
 - **High contrast** overlays a solid accessible palette without changing your
   theme selection, and **Random theme on startup** picks a different theme each
   launch.
-- **Local assistant** (experimental, Unified layout, **Settings → System**) —
+- **Local assistant** (experimental, Full layout, **Settings → System**) —
   describe a change such as “speed 12 cps”, “theme ocean” or “time limit 60 s”;
   it works offline in all six languages, handles several changes in one message,
   and asks for confirmation before risky changes such as hotkeys, language,

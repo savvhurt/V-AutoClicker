@@ -679,12 +679,12 @@ define_strings! {
     TabSystem: ["SYSTEM", "СИСТЕМА", "SYSTEM", "SYSTÈME", "SISTEMA", "SISTEMA"],
     ModeSimple: ["SIMPLE", "ПРОСТОЙ", "EINFACH", "SIMPLE", "SIMPLE", "SIMPLES"],
     ModeUnified: [
-        "UNIFIED",
-        "ЕДИНЫЙ",
-        "EINHEITLICH",
-        "UNIFIÉ",
-        "UNIFICADO",
-        "UNIFICADO"
+        "FULL",
+        "ПОЛНЫЙ",
+        "VOLLSTÄNDIG",
+        "COMPLET",
+        "COMPLETO",
+        "COMPLETO"
     ],
     HintLayout: [
         "Switch between the compact and full interface",

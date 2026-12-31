@@ -2487,7 +2487,14 @@ impl GuiApp {
 
         let ctx = ui.ctx();
         if minimize {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            match minimize_action(tiling_compositor_active(), maximized) {
+                MinimizeAction::Restore => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                }
+                MinimizeAction::Minimize => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+            }
         }
         if toggle_maximize {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
@@ -8982,6 +8989,61 @@ fn set_viewport_size(ctx: &egui::Context, size: [f32; 2], min: [f32; 2], scale: 
     )));
 }
 
+/// What the title bar's minimize button should do in the current session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MinimizeAction {
+    Minimize,
+    /// Tiling compositors have no taskbar to minimize into. Collapse a
+    /// maximized window back to its previous tile size instead.
+    Restore,
+}
+
+fn minimize_action(tiling: bool, maximized: bool) -> MinimizeAction {
+    if tiling && maximized {
+        MinimizeAction::Restore
+    } else {
+        MinimizeAction::Minimize
+    }
+}
+
+/// Detects common tiling Wayland sessions from their socket/desktop markers.
+fn tiling_compositor_active() -> bool {
+    tiling_compositor_active_from_env(|key| std::env::var(key).ok())
+}
+
+fn tiling_compositor_active_from_env(get: impl Fn(&str) -> Option<String>) -> bool {
+    const SOCKETS: [&str; 6] = [
+        "NIRI_SOCKET",
+        "SWAYSOCK",
+        "I3SOCK",
+        "HYPRLAND_INSTANCE_SIGNATURE",
+        "RIVER_SOCKET",
+        "BSPWM_SOCKET",
+    ];
+    if SOCKETS
+        .iter()
+        .any(|key| get(key).is_some_and(|value| !value.trim().is_empty()))
+    {
+        return true;
+    }
+
+    const DESKTOP_VARS: [&str; 3] = [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ];
+    const TILING_DESKTOPS: [&str; 7] = ["niri", "sway", "hyprland", "i3", "river", "bspwm", "dwl"];
+    DESKTOP_VARS
+        .iter()
+        .filter_map(|key| get(key))
+        .any(|desktop| {
+            desktop
+                .to_ascii_lowercase()
+                .split([':', ';', ' ', ','])
+                .any(|part| TILING_DESKTOPS.contains(&part))
+        })
+}
+
 fn always_on_top_supported() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -10696,6 +10758,51 @@ mod tests {
             );
             assert_ne!(simple, unified, "{code}: labels must differ");
         }
+    }
+
+    #[test]
+    fn tiling_sessions_restore_from_maximized_on_minimize() {
+        assert_eq!(
+            minimize_action(true, true),
+            MinimizeAction::Restore,
+            "tiling maximize restores the initial tile size"
+        );
+        assert_eq!(minimize_action(true, false), MinimizeAction::Minimize);
+        assert_eq!(minimize_action(false, true), MinimizeAction::Minimize);
+        assert_eq!(minimize_action(false, false), MinimizeAction::Minimize);
+    }
+
+    #[test]
+    fn tiling_compositor_detection_uses_socket_and_desktop_markers() {
+        fn env_from(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+            let pairs = pairs.to_vec();
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .map(|(_, value)| (*value).to_string())
+            }
+        }
+        assert!(tiling_compositor_active_from_env(env_from(&[(
+            "NIRI_SOCKET",
+            "/run/user/1000/niri.sock"
+        )])));
+        assert!(tiling_compositor_active_from_env(env_from(&[(
+            "XDG_CURRENT_DESKTOP",
+            "Hyprland"
+        )])));
+        assert!(tiling_compositor_active_from_env(env_from(&[(
+            "XDG_CURRENT_DESKTOP",
+            "ubuntu:sway"
+        )])));
+        assert!(!tiling_compositor_active_from_env(env_from(&[(
+            "XDG_CURRENT_DESKTOP",
+            "GNOME"
+        )])));
+        assert!(!tiling_compositor_active_from_env(env_from(&[
+            ("NIRI_SOCKET", "  "),
+            ("DESKTOP_SESSION", "plasma")
+        ])));
     }
 
     #[test]

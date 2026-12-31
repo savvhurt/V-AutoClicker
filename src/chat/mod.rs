@@ -851,12 +851,13 @@ mod tests {
             );
         }
         let unified = [
-            (Lang::En, "unified layout"),
-            (Lang::Ru, "единый интерфейс"),
-            (Lang::De, "einheitliche oberfläche"),
-            (Lang::Fr, "mode unifié"),
-            (Lang::Es, "modo unificado"),
-            (Lang::Pt, "modo unificado"),
+            (Lang::En, "full layout"),
+            (Lang::Ru, "полный интерфейс"),
+            (Lang::Ru, "полный режим"),
+            (Lang::De, "vollständige oberfläche"),
+            (Lang::Fr, "mode complet"),
+            (Lang::Es, "modo completo"),
+            (Lang::Pt, "modo completo"),
         ];
         for (lang, text) in unified {
             let response = bot.respond(text, lang);
