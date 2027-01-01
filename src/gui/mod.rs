@@ -1,6 +1,7 @@
 mod app;
 pub(crate) mod config;
 mod diagnostics;
+mod instance;
 mod profiles;
 mod theme;
 mod theme_io;

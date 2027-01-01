@@ -8910,6 +8910,9 @@ impl Drop for GuiApp {
 }
 
 pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(instance) = super::instance::GuiInstance::acquire(start_hidden)? else {
+        return Ok(());
+    };
     // A hidden start only makes sense together with a tray icon; the config is
     // read again by the app, but the visibility and the initial layout have to
     // be known before the window is created.
@@ -8949,6 +8952,7 @@ pub fn run(start_hidden: bool) -> Result<(), Box<dyn std::error::Error>> {
         .caching(false);
 
     egui_software_backend::run_app_with_software_backend(config, move |ctx| {
+        instance.register_context(&ctx);
         GuiApp::new(ctx, start_hidden)
     })
     .map_err(|error| Box::new(error) as Box<dyn std::error::Error>)

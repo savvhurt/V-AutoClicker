@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
@@ -125,8 +125,13 @@ pub fn socket_path() -> io::Result<PathBuf> {
     Ok(ensure_instance_dir()?.join("daemon.sock"))
 }
 
+#[cfg(all(unix, feature = "gui"))]
+pub(crate) fn gui_socket_name(dir: &Path) -> io::Result<PathBuf> {
+    Ok(dir.join("gui.sock"))
+}
+
 #[cfg(windows)]
-fn pipe_name_for(prefix: &str, dir: &std::path::Path) -> String {
+pub(crate) fn pipe_name_for(prefix: &str, dir: &Path) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
 
     for byte in dir.as_os_str().to_string_lossy().as_bytes() {
@@ -218,7 +223,11 @@ pub struct InstanceLock {
 impl InstanceLock {
     pub fn acquire() -> Result<Option<Self>> {
         let dir = ensure_instance_dir().context("failed to prepare the runtime directory")?;
-        let path = dir.join("daemon.lock");
+        Self::acquire_in(&dir, "daemon.lock")
+    }
+
+    pub(crate) fn acquire_in(dir: &Path, name: &str) -> Result<Option<Self>> {
+        let path = dir.join(name);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)

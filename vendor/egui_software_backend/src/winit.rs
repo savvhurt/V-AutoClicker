@@ -355,6 +355,8 @@ struct RunningEguiAppState<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiA
     input_events: Vec<egui::Event>,
     pending_textures: egui::TexturesDelta,
     close_requested: bool,
+    /// Whether `egui_winit::update_viewport_info` has run at least once.
+    viewport_info_initialized: bool,
 }
 
 impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp> Default
@@ -467,6 +469,7 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
             input_events: Vec::new(),
             pending_textures: egui::TexturesDelta::default(),
             close_requested: false,
+            viewport_info_initialized: false,
             software_backend: self.software_backend,
         })
     }
@@ -673,6 +676,22 @@ impl<EguiApp: App, EguiAppFactory: FnMut(Context) -> EguiApp>
     }
 
     fn take_raw_input(&mut self) -> (egui::RawInput, bool) {
+        let is_init = !self.viewport_info_initialized;
+        self.viewport_info_initialized = true;
+        {
+            let viewport = self
+                .egui_winit
+                .egui_input_mut()
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default();
+            egui_winit::update_viewport_info(
+                viewport,
+                &self.egui_context,
+                self.window.deref(),
+                is_init,
+            );
+        }
         let mut raw_input = self.egui_winit.take_egui_input(self.window.deref());
         let close_requested = std::mem::take(&mut self.close_requested);
         if close_requested {
